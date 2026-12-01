@@ -199,3 +199,70 @@ describe('o foco age UMA vez só', () => {
     expect(tela.text()).not.toContain('não está na coluna correta')
   })
 })
+
+/* ============================================================================
+   🚨 O FILTRO DA OS NO CAMINHO NORMAL — o defeito que a Erika achou em 30/11.
+
+   🔵 Ela: *"agendamento não tá abrindo o card correto (...) o botão ir para o
+   card abriu a fila apenas"*. Medido: a OS 17163 do compromisso de 02/12
+   **está** na situação 1316, a coluna que o link pede. Então nada estava
+   "errado" — e era exatamente por isso que falhava: sem `fora` e sem
+   `ausentes` não havia diálogo, e o `focarColuna` só rola até a coluna. Ela
+   caía diante dos **55 cards** da coluna para achar um com o olho.
+
+   🚨 O PARADOXO QUE ESTE ARQUIVO DEIXOU PASSAR: o teste de 26/11 afirmava que
+   a OS na coluna pedida *"não abre diálogo nenhum"* — verdade — e **nada**
+   afirmava que o filtro era aplicado. O ramo de ERRO filtrava (linha do
+   `busca=17140`); o ramo normal, não.
+
+   🔵 Ele, 30/11: *"o foco é o filtro já com o número da OS para que ela veja o
+   card apenas da OS do agendamento"*.
+   ============================================================================ */
+describe('?os= — o filtro entra no caminho normal (30/11)', () => {
+  it('🚨 a OS que ESTÁ na coluna pedida ENTRA NA BUSCA', async () => {
+    estado.query = { situacao: String(AGENDADO), os: '17133' }
+    await montar()
+    expect(estado.pedidos.some((p) => p.includes('busca=17133'))).toBe(true)
+  })
+
+  it('⚠️ e o filtro entra ANTES do primeiro pedido: um carregamento, não dois',
+     async () => {
+    estado.query = { situacao: String(AGENDADO), os: '17133' }
+    await montar()
+    const doQuadro = estado.pedidos.filter((p) => p.includes('/api/paineis/operacao?'))
+    expect(doQuadro.length).toBe(1)
+    expect(doQuadro[0]).toContain('busca=17133')
+  })
+
+  it('🚨 sem ?os= a busca continua VAZIA — inerte para quem abre pelo menu',
+     async () => {
+    estado.query = { situacao: String(AGENDADO) }
+    await montar()
+    expect(estado.pedidos.some((p) => p.includes('busca='))).toBe(false)
+  })
+
+  it('a OS fora da coluna também entra na busca desde o primeiro pedido',
+     async () => {
+    estado.query = { situacao: String(AGENDADO), os: '17140' }
+    await montar()
+    expect(estado.pedidos.some((p) => p.includes('busca=17140'))).toBe(true)
+  })
+
+  it('⚠️ várias OS: a busca casa UM termo, então vai a primeira e a tela NOMEIA as outras',
+     async () => {
+    /* Medido em 30/11: 25 de 30 compromissos têm uma OS só; 5 têm 2 a 5.
+       `_onde_casa` compara a string inteira contra o `numero_ordem`, então
+       mandar "17133,17140" não casaria card nenhum -- e filtro que esconde
+       tudo é pior que filtro nenhum. */
+    estado.query = { situacao: String(AGENDADO), os: '17133,17140' }
+    const tela = await montar()
+    expect(estado.pedidos.some((p) => p.includes('busca=17133'))).toBe(true)
+    expect(tela.text()).toContain('17140')
+  })
+
+  it('🚨 ?os= com lixo não filtra nada, em vez de buscar o lixo', async () => {
+    estado.query = { situacao: String(AGENDADO), os: 'abc' }
+    await montar()
+    expect(estado.pedidos.some((p) => p.includes('busca='))).toBe(false)
+  })
+})

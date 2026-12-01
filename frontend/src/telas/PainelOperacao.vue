@@ -51,6 +51,10 @@ const abertas = ref({})
 
 /* 🔵 D9: o interruptor nasce LIGADO -- ver o comentário no `template`. */
 const soAbertas = ref(true)
+/* 🔵 30/11: as OUTRAS OS do compromisso, quando o link traz várias.
+   A busca casa UM termo, então a tela nomeia as que ficaram de fora do
+   filtro -- esconder que existem seria a tela mentir por omissão. */
+const outrasDoLink = ref([])
 
 /* Só o dia, sem hora: a data matriz é um corte de calendário. */
 /* Só o dia e o mês, para caber no card. ⚠️ O ano entra quando for outro:
@@ -1342,6 +1346,38 @@ function ondeCadaOsEsta() {
   return mapa
 }
 
+/* 🚨 O FILTRO DA OS, E ELE ENTRA ANTES DO PRIMEIRO CARREGAMENTO — o defeito
+   que a Erika achou em 30/11.
+
+   🔵 Ela: *"o botão ir para o card abriu a fila apenas"*. Medido: a OS 17163
+   do compromisso de 02/12 **está** na situação 1316, a coluna que o link pede.
+   Então não havia `fora` nem `ausentes`, não havia diálogo, e o `focarColuna`
+   só rola até a coluna -- ela caía diante dos **55 cards** daquela coluna para
+   achar um com o olho. O ramo de ERRO filtrava (`busca = primeiro.os`); o ramo
+   NORMAL, não. O botão chamava-se "Ir para o card" e ia para a COLUNA.
+
+   🔵 Ele: *"o foco é o filtro já com o número da OS para que ela veja o card
+   apenas da OS do agendamento"*.
+
+   ⚠️ ANTES do `carregar()`, não depois: preencher a busca e recarregar faria
+   duas idas ao servidor e um piscar do quadro inteiro. `busca` não tem
+   watcher -- quem recarrega é o `carregar()`, e aqui ele ainda não rodou.
+
+   ⚠️ SÓ DÍGITOS ENTRAM. `?os=abc` não vira busca: filtrar por lixo esvaziaria
+   o quadro e pareceria defeito do clique. */
+function filtroDoLink() {
+  const pedidas = String(route.query.os || '')
+    .split(',').map((n) => n.trim()).filter((n) => /^[0-9]+$/.test(n))
+  if (!pedidas.length) return
+  /* 🚨 A BUSCA CASA UM TERMO: o `_onde_casa` compara a string inteira contra o
+     `numero_ordem`, então "17133,17140" não casaria card nenhum -- e filtro
+     que esconde tudo é pior que filtro nenhum. Medido em 30/11: 25 de 30
+     compromissos têm uma OS só; os 5 com várias levam a primeira, e as outras
+     vão para o aviso. */
+  busca.value = pedidas[0]
+  if (pedidas.length > 1) outrasDoLink.value = pedidas.slice(1)
+}
+
 function focarDoLink() {
   if (jaFocou) return
   jaFocou = true
@@ -1399,6 +1435,10 @@ function desligarSoAbertas() {
 }
 
 onMounted(async () => {
+  /* 🚨 A ORDEM É A CORREÇÃO: o filtro ANTES do carregamento, o foco depois.
+     Invertido, o quadro viria inteiro e só então filtraria -- duas idas e um
+     piscar. */
+  filtroDoLink()
   await carregar()
   focarDoLink()
   window.addEventListener('keydown', aoTeclar)
@@ -1488,6 +1528,14 @@ onBeforeUnmount(() => {
     </header>
 
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
+    <!-- 🔵 30/11: quando o compromisso tem várias OS, o filtro leva uma e
+         esta linha NOMEIA as outras, com o caminho para vê-las. -->
+    <p v-if="outrasDoLink.length" class="aviso" role="status">
+      Este agendamento tem mais de uma OS. O filtro mostra a
+      <strong>{{ busca }}</strong>; as outras são
+      <strong>{{ outrasDoLink.join(', ') }}</strong> — troque o número na
+      busca para ver cada uma.
+    </p>
     <!-- 🚨 A RECUSA DE MOVER É DITA, e com `alert`: a escrita no ERP não
          aconteceu, e o card já voltou para o lugar. Falha silenciosa aqui
          faria a pessoa pensar que gravou. -->

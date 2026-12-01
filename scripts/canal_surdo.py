@@ -1,0 +1,349 @@
+"""O vigia do canal surdo: socket `open` que envia e não recebe.
+
+🔵 Nasceu do `C4` de 19/11 (*"alerta para saída parada em 'enviada' além de X
+minutos, e para silêncio de webhook além de Y minutos"*), proposto naquele dia
+e **nunca construído**. Em 30/11 o mesmo defeito voltou e quem o viu, de novo,
+foi ele olhando a tela: duas vezes no mesmo dia.
+
+🚨 **A CAUSA que este vigia persegue** (issue #2778 da Evolution API): desde
+fins de setembro de 2026 o WhatsApp manda stanzas `<status>` de topo que o
+Baileys `7.0.0-rc.9` não confirma. ~50 min depois o servidor fecha o stream
+pelo ack pendente; na reconexão o mesmo `<status>` volta e segue sem ack. A
+sessão fica **`open`**, o envio continua funcionando, e as entrantes ficam
+retidas no servidor do WhatsApp. Consertado na **2.3.8** (ack + descarte, com
+`readStatus: false` nada se perde). Este vigia existe para o caso de voltar
+por outra porta.
+
+Dois caminhos, o mesmo texto -- igual ao `agentes_mudos.py`:
+
+  · **sem argumento** — imprime. Serve ao gancho `SessionStart` e à mão.
+  · **`--avisar-whatsapp`** — além de imprimir, manda UMA mensagem para
+    `MOVIZAP_CANAL_AVISO_NUMERO`. É o cron, e é o que faz o alerta existir
+    mesmo que ninguém abra sessão.
+
+🚨 EM SILÊNCIO QUANDO ESTÁ TUDO EM DIA: nenhuma linha, nenhuma mensagem. Aviso
+que aparece todo dia vira aviso que ninguém lê.
+
+⚠️ **POR QUE AVISAR POR WHATSAPP NÃO É CONTRADIÇÃO AQUI, e qual é o limite.**
+Copiar o molde sem pensar seria erro: o canal está com defeito, e o aviso sai
+pelo canal. Mas este defeito é **surdez**, não mudez -- medido duas vezes em
+30/11, o envio seguiu funcionando e recebendo `SEND_MESSAGE` enquanto a entrada
+estava morta. Então o aviso passa. **O limite:** se o Evolution estiver fora
+por inteiro (como em 26/11, quando um `apt upgrade` reiniciou o Docker), o envio
+falha e o alerta só existe na saída impressa. Por isso a falha de envio **não**
+engole o alerta: ele já foi impresso antes.
+"""
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import logging  # noqa: E402
+logging.disable(logging.CRITICAL)  # o log do pool não pode sujar a saída
+
+from movizap import banco  # noqa: E402
+from movizap.config import settings  # noqa: E402
+
+AVISAR = "--avisar-whatsapp" in sys.argv
+# `--sempre` ignora a janela comercial: para exercitar o vigia fora do horário
+# sem ter de esperar as 09h. Não entra no cron.
+SEMPRE = "--sempre" in sys.argv
+# `--divergencia` lista NOMINALMENTE o que a régua 6 achou, em vez de só
+# contar. É o que o texto do alerta promete, e promessa de tela tem de
+# existir (`M12`).
+DIVERGENCIA = "--divergencia" in sys.argv
+br = ZoneInfo("America/Sao_Paulo")
+
+# 🔵 Limiares aprovados por ele em 30/11. Declarados no `config.py` para que
+# mudá-los não exija mexer em código -- e porque configuração que nenhum módulo
+# declara é dado inalcançável.
+MIN_SILENCIO = settings.canal_silencio_min
+MIN_PRESA = settings.canal_presa_min
+HORA_DE, HORA_ATE = 9, 18
+CONTAINER = "movisat_evolution"
+# Janela de log um pouco maior que o passo do cron, para nenhum ciclo cair na
+# fenda entre duas execuções.
+LOG_MIN = 20
+
+agora = datetime.now(br)
+em_horario = SEMPRE or (agora.weekday() < 5 and HORA_DE <= agora.hour < HORA_ATE)
+
+linhas: list[str] = []
+# 🚨 A ASSINATURA VEM DAQUI, NÃO DO TEXTO. Em 30/11 09:50 eu descobri, pelo
+# log do cron, que a supressão não suprimia nada: eu havia montado a assinatura
+# com `ln[:60]`, que carrega a CONTAGEM ("3 saída(s)" × "2 saída(s)") e a hora.
+# Toda execução virava notícia nova e ele mandou 3 mensagens em 16 min --
+# exatamente o spam que eu disse ter evitado. O comentário estava certo e o
+# código fazia o contrário. Agora cada régua carimba o seu código ao disparar.
+codigos: set[str] = set()
+
+
+def achou(codigo: str, texto: str) -> None:
+    """Registra um achado: o texto vai para a saída, o código para a assinatura."""
+    linhas.append(texto)
+    codigos.add(codigo)
+
+
+def _log_do_container(minutos: int) -> str | None:
+    """Devolve o log recente, ou None se não deu para ler.
+
+    ⚠️ None é diferente de "sem erro": não poder ler o log **é** um achado, e
+    quem chama tem de dizer isso em voz alta em vez de tratar como silêncio.
+    """
+    try:
+        r = subprocess.run(
+            ["docker", "logs", "--since", f"{minutos}m", CONTAINER],
+            capture_output=True, text=True, timeout=30, errors="replace")
+    except Exception:  # noqa: BLE001
+        return None
+    # 🚨 ACHADO AO EXERCITAR, 30/11 09:32: sem esta linha a régua FICAVA MUDA
+    # quando não conseguia ler o log -- justamente o que a docstring dizia que
+    # ela evitava. `docker logs` num container inexistente, ou sem permissão,
+    # NÃO lança: devolve código != 0 e o erro no stderr, e eu tratava isso
+    # como "log sem nenhum ciclo". Silêncio por cegueira parecia silêncio por
+    # saúde.
+    if r.returncode != 0:
+        return None
+    return (r.stdout or "") + (r.stderr or "")
+
+
+try:
+    banco.abrir()
+
+    # ---------------------------------------------- régua 1: a impressão digital
+    # 🚨 É A MAIS PRECOCE: em 30/11 o `stream errored out` com ack
+    # `class="status"` caiu às 07:55:41 e a última entrante foi 07:53:44 -- o
+    # sinal chegou DOIS MINUTOS antes do dano, numa cadência de 3000 s.
+    log = _log_do_container(LOG_MIN)
+    if log is None:
+        achou("r1-cega", "AVISO MoviZap Canal: não consegui ler o log do container "
+              f"{CONTAINER} -- a régua do ack de status está CEGA.")
+    else:
+        ciclos = [ln for ln in log.splitlines()
+                  if "stream errored out" in ln and '"class":"status"' in ln]
+        if ciclos:
+            achou("r1-ciclo",
+                f"ALERTA MoviZap Canal: {len(ciclos)} 'stream errored out' com ack "
+                f"class=status nos últimos {LOG_MIN} min. É o defeito do <status> "
+                f"sem ack (issue #2778): a sessão fica 'open', envia e PARA DE "
+                f"RECEBER em minutos.")
+
+    # ------------------------------------------ régua 2: silêncio de entrada
+    if em_horario:
+        ult = banco.um("SELECT MAX(recebida_em) AS q FROM mensagem "
+                       "WHERE direcao = 'entrada'")
+        quando = ult["q"] if ult else None
+        if quando is None:
+            achou("r2-sem-base", "AVISO MoviZap Canal: não há nenhuma mensagem de "
+                  "entrada na base -- vigia sem linha de base.")
+        else:
+            paradoy = (agora - quando.astimezone(br)).total_seconds() / 60
+            if paradoy >= MIN_SILENCIO:
+                achou("r2-silencio",
+                    f"ALERTA MoviZap Canal: {paradoy:.0f} min sem nenhuma mensagem "
+                    f"de entrada (limiar {MIN_SILENCIO}). Última às "
+                    f"{quando.astimezone(br):%d/%m %H:%M:%S}.")
+
+    # -------------------------------------------- régua 3: saída presa
+    # ⚠️ 'enviada' significa que saiu e o recibo não voltou. O recibo chega
+    # como `messages.update`, pelo MESMO caminho de entrada -- então saída
+    # presa é sintoma de surdez, não de falha de envio.
+    # 🚨 ACHADO AO EXERCITAR, 30/11 09:31: com piso de 6 h esta régua disparou
+    # num canal SADIO, porque encontrou as 18 presas de ANTES do conserto das
+    # 09:26. Alerta que acusa entulho do passado é o alerta que ninguém lê --
+    # e era o defeito que o molde `agentes_mudos.py` avisa em voz alta.
+    # A pergunta certa é "está preso AGORA", não "esteve preso algum dia":
+    # então a janela é de `MIN_PRESA` até `PISO_PRESA` atrás. Fora dela é
+    # backlog operacional conhecido, não sinal vivo.
+    PISO_PRESA = 60
+    corte = agora - timedelta(minutes=MIN_PRESA)
+    presas = banco.varios(
+        "SELECT m.id, m.conversa_id, m.criada_em "
+        "FROM mensagem m "
+        "WHERE m.direcao = 'saida' AND m.entrega = 'enviada' "
+        "  AND m.criada_em < %s AND m.criada_em > %s "
+        "ORDER BY m.id", (corte, agora - timedelta(minutes=PISO_PRESA)))
+    if presas:
+        mais_velha = min(p["criada_em"] for p in presas).astimezone(br)
+        achou("r3-presa",
+            f"ALERTA MoviZap Canal: {len(presas)} saída(s) presas em 'enviada' entre "
+            f"{MIN_PRESA} e {PISO_PRESA} min atrás (a mais velha é de "
+            f"{mais_velha:%d/%m %H:%M:%S}). O recibo chega pelo caminho de entrada: "
+            f"isto é sintoma de surdez.")
+
+    # ------------------------- régua 6: O PONTO CEGO DE 30/11
+    # 🚨 POR QUE ELA EXISTE. Em 30/11 o Evolution RECEBEU 10 mensagens de
+    # cliente e NÃO AVISOU o painel -- provavelmente porque, na ressincronização
+    # pós-QR, o nó vem com `attrs.offline` e o Baileys grava como `append`, e só
+    # `notify` dispara MESSAGES_UPSERT. As cinco réguas acima olham SURDEZ e
+    # ficaram todas caladas: a entrada estava funcionando, o estado era `open`,
+    # nada estava preso. Quem achou o buraco foi ELE, colando a conversa do
+    # celular. Esta régua é a que teria achado sozinha.
+    #
+    # 📏 Compara CONJUNTO DE IDENTIFICADORES, não contagem: medido em 30/11, o
+    # `mensagem.id_externo` do MoviZap é o mesmo `key->>'id'` do Evolution, e as
+    # 56 entrantes do dia tinham todas o campo preenchido. Diferença de conjunto
+    # é exata e NOMEIA a mensagem que falta; contagem só diria que há um buraco.
+    #
+    # ⚠️ A janela termina `ATRASO_R6` min atrás: mensagem de 10 segundos atrás
+    # pode estar em trânsito, e acusá-la seria alarme falso a cada rodada.
+    JANELA_R6, ATRASO_R6 = 65, 3
+    # `reactionMessage` e `secretEncryptedMessage` NÃO viram linha em `mensagem`
+    # por desenho (reação vai para `mensagem_reacao`; a cifrada o painel não
+    # abre), então entram aqui como exceção legítima -- foi o que inflou a minha
+    # primeira contagem de 10 para 13.
+    TIPOS_SEM_LINHA = ("reactionMessage", "secretEncryptedMessage")
+
+    de_r6 = agora - timedelta(minutes=JANELA_R6)
+    ate_r6 = agora - timedelta(minutes=ATRASO_R6)
+    sql_evo = (
+        "select \"key\"->>'id' || '|' || coalesce(nullif(\"pushName\",''), "
+        "\"key\"->>'remoteJid') || '|' || \"messageType\" "
+        "from \"Message\" where (\"key\"->>'fromMe')::boolean = false "
+        f"and \"messageTimestamp\" between {int(de_r6.timestamp())} "
+        f"and {int(ate_r6.timestamp())} "
+        f"and \"messageType\" not in {TIPOS_SEM_LINHA}")
+    try:
+        r = subprocess.run(
+            ["docker", "exec", "movisat_postgres", "psql", "-U", "evolution",
+             "-d", "evolution_db", "-t", "-A", "-c", sql_evo],
+            capture_output=True, text=True, timeout=30, errors="replace")
+        falhou_r6 = r.returncode != 0
+    except Exception:  # noqa: BLE001
+        falhou_r6, r = True, None
+
+    if falhou_r6:
+        # 🚨 A LIÇÃO DO DEFEITO 2: cegueira grita, não cala.
+        achou("r6-cega", "AVISO MoviZap Canal: não consegui ler o banco do "
+              "Evolution -- a régua de divergência Evolution x MoviZap está CEGA.")
+    else:
+        no_evo = {}
+        for linha in (r.stdout or "").splitlines():
+            if not linha.strip():
+                continue
+            partes = linha.split("|")
+            if len(partes) >= 3:
+                no_evo[partes[0]] = (partes[1], partes[2])
+        no_painel = {
+            x["id_externo"] for x in banco.varios(
+                "SELECT id_externo FROM mensagem "
+                "WHERE direcao = 'entrada' AND id_externo IS NOT NULL "
+                "  AND criada_em BETWEEN %s AND %s", (de_r6, ate_r6))}
+        sumidas = [(k, v) for k, v in no_evo.items() if k not in no_painel]
+        if sumidas:
+            quem = ", ".join(sorted({v[0] for _, v in sumidas}))
+            achou("r6-divergencia",
+                  f"ALERTA MoviZap Canal: {len(sumidas)} mensagem(ns) de cliente "
+                  f"que o Evolution RECEBEU e o painel NÃO MOSTRA, nos últimos "
+                  f"{JANELA_R6} min. De: {quem}. O canal pode parecer saudável e "
+                  f"ainda assim haver conversa esperando resposta invisível. "
+                  f"Para listar: scripts/canal_surdo.py --divergencia")
+            if DIVERGENCIA:
+                for k, (nome, tipo) in sorted(sumidas, key=lambda x: x[0]):
+                    achou("r6-divergencia",
+                          f"   - {nome} ({tipo}) id_externo={k}")
+
+    # -------------------------- réguas 4 e 5: estado e a lição de 19/11
+    canais = banco.varios(
+        "SELECT id, nome, tipo, instancia FROM canal "
+        "WHERE ativo AND instancia IS NOT NULL ORDER BY id")
+except Exception as e:  # noqa: BLE001
+    print(f"ALERTA MoviZap Canal: não consegui consultar o banco "
+          f"({e.__class__.__name__}: {e}).")
+    sys.exit(0)
+
+try:
+    from movizap import evolution
+    for c in canais:
+        # 🚨 O `informativos` está `close` desde 24/11 por decisão dele e pede
+        # QR novo. Alertar sobre ele todo dia é o aviso que ninguém lê.
+        if c["tipo"] != "atendimento":
+            continue
+        # ⚠️ `evolution.estado` -- o nome foi LIDO da definição. Eu havia
+        # escrito `estado_instancia` de cabeça, com um `hasattr` de guarda, e
+        # isso teria CEGADO esta régua em silêncio (`M15`).
+        estado = (evolution.estado(c["instancia"]) or "").lower()
+        if estado and estado != "open":
+            achou("r4-estado", f"ALERTA MoviZap Canal: a instância {c['instancia']} "
+                          f"(canal {c['id']}, {c['nome']}) está '{estado}'.")
+        # A lição de 19/11: o pareamento já apagou esta decisão uma vez e os
+        # grupos ficaram fora das 07:42 às 15:58.
+        atuais = evolution.settings_atuais(c["instancia"]) or {}
+        esperado = c["tipo"] != "atendimento"
+        if "groupsIgnore" in atuais and bool(atuais["groupsIgnore"]) != esperado:
+            achou("r5-groupsignore",
+                f"ALERTA MoviZap Canal: groupsIgnore da {c['instancia']} está "
+                f"{atuais['groupsIgnore']} e deveria ser {esperado} "
+                f"(canal.tipo = {c['tipo']}). É a regressão de 19/11.")
+except Exception as e:  # noqa: BLE001
+    achou("r45-cega", f"AVISO MoviZap Canal: não consegui falar com o Evolution "
+                  f"({e.__class__.__name__}: {e}) -- as réguas de estado e de "
+                  f"groupsIgnore ficaram cegas.")
+
+if not linhas:
+    # 🚨 O SILÊNCIO É A REGRA.
+    sys.exit(0)
+
+for linha in linhas:
+    print(linha)
+
+if not AVISAR:
+    sys.exit(0)
+
+# ------------------------------------------------------------ aviso por WhatsApp
+numero = (settings.canal_aviso_numero or "").strip()
+if not numero:
+    print("(MOVIZAP_CANAL_AVISO_NUMERO vazio no .env: nada foi enviado.)",
+          file=sys.stderr)
+    sys.exit(0)
+
+# 🚨 REPETIÇÃO MATA VIGIA. Com cron de 10 min, um defeito em curso mandaria
+# mensagem a cada 10 min até alguém silenciar o vigia -- e vigia silenciado é
+# vigia inexistente. É a mesma regra que o molde escreve em voz alta: "aviso que
+# aparece todo dia vira aviso que ninguém lê".
+#
+# ⚠️ A supressão é só do ENVIO. A saída impressa sai sempre, em toda execução:
+# quem lê o log ou abre sessão continua vendo o estado real. O que se evita é
+# repetir no WhatsApp a mesma notícia que já foi dada.
+SILENCIO_REPETICAO_MIN = 60
+_marca = Path("/home/claude/logs/.canal_surdo_ultimo_aviso")
+# A assinatura é o conjunto de réguas que dispararam, não o texto: o texto
+# muda de minuto em minuto (contagens, horas) e faria toda execução parecer
+# notícia nova.
+# 🚨 SO OS CODIGOS DAS REGUAS -- nenhuma contagem, nenhuma hora, nenhum texto.
+assinatura = "|".join(sorted(codigos))
+try:
+    if _marca.exists():
+        antes, _, assin_antes = _marca.read_text(encoding="utf-8").partition("\n")
+        # `.strip()` é higiene de ida-e-volta em arquivo, não afrouxamento da
+        # regra: quem grava não põe `\n` final, mas um editor ou um `echo`
+        # põem, e um `\n` perdido não pode derrotar a supressão.
+        antes, assin_antes = antes.strip(), assin_antes.strip()
+        idade = (agora - datetime.fromisoformat(antes)).total_seconds() / 60
+        if assin_antes == assinatura and idade < SILENCIO_REPETICAO_MIN:
+            print(f"(mesmo alerta já avisado há {idade:.0f} min; "
+                  f"não reenvio antes de {SILENCIO_REPETICAO_MIN} min.)",
+                  file=sys.stderr)
+            sys.exit(0)
+except Exception as e:  # noqa: BLE001
+    # 🚨 Falha ao LER a marca não pode engolir o aviso: na dúvida, avisa.
+    print(f"(não consegui ler a marca de repetição: {e.__class__.__name__}; "
+          f"vou avisar de qualquer forma.)", file=sys.stderr)
+
+try:
+    from movizap import evolution as evo2
+    texto = "MoviZap - Canal de atendimento\n\n" + "\n".join(linhas)
+    evo2.enviar_texto(settings.evolution_instancia, numero, texto)
+    try:
+        _marca.parent.mkdir(parents=True, exist_ok=True)
+        _marca.write_text(f"{agora.isoformat()}\n{assinatura}", encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass  # não gravar a marca só causa repetição, não perde alerta
+    print(f"(aviso enviado para {numero[:7]}…)", file=sys.stderr)
+except Exception as e:  # noqa: BLE001
+    # Falhar aqui não pode esconder o alerta: ele já foi impresso acima.
+    print(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})",
+          file=sys.stderr)

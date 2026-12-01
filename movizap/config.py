@@ -165,6 +165,18 @@ class Settings:
     # mensagem para ninguém.
     ligacoes_aviso_numero: str = _ler("MOVIZAP_LIGACOES_AVISO_NUMERO")
 
+    # 🔵 30/11: o `C4`, proposto em 19/11 e nunca construído. Quem recebe o
+    # aviso do vigia do canal (`scripts/canal_surdo.py --avisar-whatsapp`).
+    # Vazio = só imprime. Ele, em 30/11: *"por enquanto somente o
+    # +5518998116168 - em breve não será necessário mais números, se a
+    # correção funcionar"*.
+    canal_aviso_numero: str = _ler("MOVIZAP_CANAL_AVISO_NUMERO")
+    # Limiares dele na mesma passagem, tirados da linha de base de 7 dias:
+    # 09h-18h em dia útil tem de 6 a 89 entrantes por hora, ou seja uma a cada
+    # 2-3 min; 20 min de silêncio é anomalia, não calmaria.
+    canal_silencio_min: int = int(_ler("MOVIZAP_CANAL_SILENCIO_MIN", "20"))
+    canal_presa_min: int = int(_ler("MOVIZAP_CANAL_PRESA_MIN", "10"))
+
     def dsn(self) -> str:
         """String de conexão do Postgres.
 
