@@ -71,6 +71,33 @@ LOG_MIN = 20
 agora = datetime.now(br)
 em_horario = SEMPRE or (agora.weekday() < 5 and HORA_DE <= agora.hour < HORA_ATE)
 
+
+# 🚨 CARIMBO E ORDEM — achado em 01/12, lendo 24 h de log do próprio vigia.
+# Dois defeitos no MESMO arquivo, e nenhum deles aparecia na tela de ninguém:
+#
+# 1. **Sem hora.** O log nasceu do `>>` do cron, copiado do molde
+#    `agentes_mudos.py`, que também não carimba. O que foi desenhado foram os
+#    dois destinos onde a hora é implícita -- a mensagem de WhatsApp (chega com
+#    a hora do celular) e a saída impressa do `SessionStart` ("agora" é quando
+#    se lê). O arquivo não foi desenhado: ele sobrou. Em 01/12 isso custou
+#    datar ocorrência por INFERÊNCIA, cruzando com as horas de dentro do texto.
+# 2. 🚨 **Linhas trocadas.** O alerta saía em `stdout`, que é bufferizado em
+#    BLOCO quando o destino é arquivo, e as notas de envio e de supressão em
+#    `stderr`, que não tem buffer. As duas correndo para o mesmo `>>` punham a
+#    nota ANTES do alerta a que ela pertence. Quem lia o log cru lia pares
+#    invertidos -- e foi exatamente o que me fez tomar a 1ª linha do arquivo
+#    por órfã.
+#
+# ⚠️ A hora do carimbo é a do INÍCIO da execução (`agora`), a MESMA que as
+# réguas usam para medir "21 min sem entrante". Carimbar com um `now()` novo
+# faria o log divergir da conta que o texto apresenta: o log mentiria em
+# segundos, e `M12` vale para arquivo também.
+# O padrão do carimbo é o do `fpsl_pagamento.log`, que já o usa na casa.
+def diga(texto: str) -> None:
+    """Imprime com carimbo e `flush`, uma linha por linha do texto."""
+    for ln in texto.splitlines() or [""]:
+        print(f"[{agora:%d/%m/%Y %H:%M:%S}] {ln}", flush=True)
+
 linhas: list[str] = []
 # 🚨 A ASSINATURA VEM DAQUI, NÃO DO TEXTO. Em 30/11 09:50 eu descobri, pelo
 # log do cron, que a supressão não suprimia nada: eu havia montado a assinatura
@@ -251,8 +278,8 @@ try:
         "SELECT id, nome, tipo, instancia FROM canal "
         "WHERE ativo AND instancia IS NOT NULL ORDER BY id")
 except Exception as e:  # noqa: BLE001
-    print(f"ALERTA MoviZap Canal: não consegui consultar o banco "
-          f"({e.__class__.__name__}: {e}).")
+    diga(f"ALERTA MoviZap Canal: não consegui consultar o banco "
+         f"({e.__class__.__name__}: {e}).")
     sys.exit(0)
 
 try:
@@ -288,7 +315,7 @@ if not linhas:
     sys.exit(0)
 
 for linha in linhas:
-    print(linha)
+    diga(linha)
 
 if not AVISAR:
     sys.exit(0)
@@ -296,8 +323,7 @@ if not AVISAR:
 # ------------------------------------------------------------ aviso por WhatsApp
 numero = (settings.canal_aviso_numero or "").strip()
 if not numero:
-    print("(MOVIZAP_CANAL_AVISO_NUMERO vazio no .env: nada foi enviado.)",
-          file=sys.stderr)
+    diga("(MOVIZAP_CANAL_AVISO_NUMERO vazio no .env: nada foi enviado.)")
     sys.exit(0)
 
 # 🚨 REPETIÇÃO MATA VIGIA. Com cron de 10 min, um defeito em curso mandaria
@@ -324,14 +350,13 @@ try:
         antes, assin_antes = antes.strip(), assin_antes.strip()
         idade = (agora - datetime.fromisoformat(antes)).total_seconds() / 60
         if assin_antes == assinatura and idade < SILENCIO_REPETICAO_MIN:
-            print(f"(mesmo alerta já avisado há {idade:.0f} min; "
-                  f"não reenvio antes de {SILENCIO_REPETICAO_MIN} min.)",
-                  file=sys.stderr)
+            diga(f"(mesmo alerta já avisado há {idade:.0f} min; "
+                 f"não reenvio antes de {SILENCIO_REPETICAO_MIN} min.)")
             sys.exit(0)
 except Exception as e:  # noqa: BLE001
     # 🚨 Falha ao LER a marca não pode engolir o aviso: na dúvida, avisa.
-    print(f"(não consegui ler a marca de repetição: {e.__class__.__name__}; "
-          f"vou avisar de qualquer forma.)", file=sys.stderr)
+    diga(f"(não consegui ler a marca de repetição: {e.__class__.__name__}; "
+         f"vou avisar de qualquer forma.)")
 
 try:
     from movizap import evolution as evo2
@@ -342,8 +367,7 @@ try:
         _marca.write_text(f"{agora.isoformat()}\n{assinatura}", encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass  # não gravar a marca só causa repetição, não perde alerta
-    print(f"(aviso enviado para {numero[:7]}…)", file=sys.stderr)
+    diga(f"(aviso enviado para {numero[:7]}…)")
 except Exception as e:  # noqa: BLE001
     # Falhar aqui não pode esconder o alerta: ele já foi impresso acima.
-    print(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})",
-          file=sys.stderr)
+    diga(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})")

@@ -423,6 +423,63 @@ def teste_nome_legivel_desduplica():
     assert formularios.nome_legivel("", "DEAL_UF_CRM_123", usados) == "deal-uf-crm-123"
 
 
+def teste_o_administrativo_nao_serve_mais_as_duas_opcoes_financeiras(cliente):
+    """🔵 01/12, dele: *"no formulario administrativo: remover do tipo: boleto,
+    nota, assunto finan"*.
+
+    🚨 PELA ROTA, de propósito, e não por `formularios.definicao()`. Em 23/11 a
+    suíte ficou VERDE com a definição devolvendo a coluna nova e a internet
+    recebeu a chave AUSENTE: `_publico_do_formulario` monta o payload campo por
+    campo, e o botão Buscar sumiu dos 6 contratuais sem nenhum vermelho. O que
+    conta é o que sai pela porta ([[feedback_rota_nova_pede_teste_http]]).
+
+    🚨 SÃO DOZE, E DUAS SAEM -- não três: as três palavras dele batem em dois
+    valores, porque `1336` é "Boletos **e/ou** Notas Fiscais".
+
+    ⚠️ OS VALORES CONTINUAM OS NÚMEROS DO BITRIX e a trava os fixa: as quatro
+    solicitações já recebidas guardam o número cru (`6298`, `1356`, `5464`).
+    Trocá-los por slug, como se fez no SUPORTE, deixaria as respostas órfãs sem
+    erro nenhum.
+    """
+    r = cliente.get("/api/publico/formulario/administrativo")
+    assert r.status_code == 200, r.text[:200]
+    tipo = [c for c in r.json()["campos"]
+            if c["nome"] == "DEAL_UF_CRM_1646660778389"]
+    assert len(tipo) == 1, "o campo Tipo de Solicitação saiu do payload"
+    valores = [o["value"] for o in tipo[0]["opcoes"]]
+
+    assert valores == ["1334", "1352", "1354", "1356", "6298", "1360",
+                       "1362", "1364", "5462", "5464", "6072", "6076"], valores
+    # ⚠️ Nomeado além da lista: ler o 1336 ausente numa lista de 12 exige
+    # contar, e contagem é o que não se lê num vermelho às 18h.
+    assert "1336" not in valores, "Boletos e/ou Notas Fiscais voltou ao ar"
+    assert "1338" not in valores, "Outros assuntos financeiros voltou ao ar"
+
+    # 🚨 A REGRA DO `5462` TEM DE SOBREVIVER: ela é a única do formulário
+    # além da PF/PJ, e `opcoes` SUBSTITUI a lista inteira -- tirar o 5462 sem
+    # perceber deixaria a regra apontando para uma opção que não existe, e o
+    # campo Produto/Serviço nunca mais apareceria.
+    assert "5462" in valores
+    assert any(c["nome"] == "DEAL_UF_CRM_1771949617"
+               for c in r.json()["campos"]), "o campo Produto/Serviço sumiu"
+
+
+def teste_as_duas_opcoes_que_sairam_continuam_no_financeiro(cliente):
+    """⚠️ O DESTINO TAMBÉM É A PROVA: tirar do administrativo só não perde
+    nada para o cliente porque as duas existem iguais no financeiro, com os
+    MESMOS valores -- e uma solicitação já recebida (a 7355) guarda `1336`
+    naquele formulário. Se alguém as tirar de lá também, o caminho do boleto
+    deixa de existir e esta trava fica vermelha
+    ([[feedback_o_destino_tambem_e_o_defeito]]).
+    """
+    r = cliente.get("/api/publico/formulario/financeiro")
+    assert r.status_code == 200, r.text[:200]
+    tipo = [c for c in r.json()["campos"]
+            if c["nome"] == "DEAL_UF_CRM_1646660778389"][0]
+    valores = {o["value"] for o in tipo["opcoes"]}
+    assert {"1336", "1338"} <= valores, sorted(valores)
+
+
 def teste_resumo_do_card_pega_as_duas_primeiras_respostas():
     assert paineis._resumo({"a": "um", "b": "dois", "c": "tres"}) == "um · dois"
     # ⚠️ Número não entra no resumo: card não é ficha, e valor solto sem

@@ -48,7 +48,29 @@ NOSSOS = [
     ("ADITIVO",             "14",  "aditivo",                "Aditivo contratual",                    "Contratual", "contratual"),
     ("SUBSTITUICAO",        "16",  "substituicao-veiculos",  "Substituição de veículos",              "Contratual", "contratual"),
     ("RESCISAO",            "10",  "rescisao",               "Rescisão contratual",                   "Contratual", "contratual"),
-    ("ADMINISTRATIVO",      "36",  "administrativo",         "Solicitações administrativas",          "Administrativo", "financeiro"),
+    # 🔵 01/12, dele: *"os cards dele abrem no 'Contratual'... nascerão no
+    # contratual, ponto"* e *"todos desse formulario administrativo"* -- os 12
+    # tipos, sem excecao, nao so os de contrato.
+    #
+    # 🚨 ERA `financeiro`, E A PREMISSA DO PEDIDO ESTAVA INVERTIDA: medido em
+    # 01/12, os 4 cards ja criados nasceram em `PNL_1.4 Financeiro > Nova
+    # solicitacao` (etapa 875), nenhum no Contratual. O pedido nao era
+    # "conserte o que mudou", era "mude".
+    #
+    # ⚠️ UMA PALAVRA MOVE A FILA TAMBEM: `destino_padrao` DERIVA o destino do
+    # painel, e o destino e reescrito a cada carga como o painel. Entao esta
+    # linha ja entrega `PNL_1.5 Contratual > Elaborar contrato` (etapa 885, a
+    # primeira por ordem) -- sem migracao, sem deploy, sem tocar no
+    # `ABA_POR_FORMULARIO`.
+    #
+    # ⚠️ E A COLUNA NAO SE CRIA: a 885 JA EXISTE e e onde nascem Aditivo,
+    # Ficha cadastral, Rescisao e Substituicao. *"usar o que ja existe"*
+    # (dele, 01/12). Criar outra faria duas "Elaborar contrato" na mesma aba.
+    #
+    # ⚠️ O CUSTO, DITO: o formulario tambem passa a se LISTAR no painel
+    # Contratual, porque painel e fila saem da mesma palavra. Mover a fila sem
+    # mover o painel exigiria `ABA_POR_FORMULARIO`, que e codigo.
+    ("ADMINISTRATIVO",      "36",  "administrativo",         "Solicitações administrativas",          "Administrativo", "contratual"),
     ("FINANCEIRO",          "34",  "financeiro",             "Solicitações financeiras",              "Financeiro", "financeiro"),
     ("CREDENCIAMENTO",      "164", "credenciamento-tecnico", "Credenciamento de parceiros técnicos",  "Operações", "operacao"),
     ("PAGAMENTO_TECNICOS",  "184", "pagamento-tecnicos",     "Pagamento de parceiros técnicos",       "Financeiro", "financeiro"),
@@ -152,6 +174,48 @@ ETAPAS = {
 # ⚠️ `fora` TIRA o campo (ele deixa de existir, nao fica escondido). O resto
 # muda o campo que fica.
 AJUSTES = {
+    # 🔵 01/12: *"no formulario administrativo: remover do tipo: boleto, nota,
+    # assunto finan"* e *"nosso foco e so o form administrativo // entao as
+    # opcoes saem de la"*.
+    #
+    # 🚨 SAEM DUAS OPCOES, NAO TRES: as tres palavras dele batem em dois
+    # valores, porque `1336` e "Boletos **e/ou** Notas Fiscais" -- boleto e
+    # nota sempre foram a mesma opcao. Sobram 12 das 14.
+    #
+    # ⚠️ NADA SE PERDE PARA O CLIENTE: as duas que saem existem iguais no
+    # `/f/financeiro` (`1336` e `1338`, os mesmos valores), que e o lugar
+    # delas. Quem procurar boleto vai ao formulario financeiro.
+    #
+    # 🚨 OS VALORES CONTINUAM OS NUMEROS DO BITRIX, e isto NAO e descuido nem
+    # inercia -- e o oposto do que se fez no SUPORTE, onde os valores viraram
+    # slug. Aqui as solicitacoes JA RECEBIDAS guardam o numero cru no
+    # `valores` (medido em 01/12: `6298` em duas, `1356` numa, `5464` numa).
+    # Trocar por slug deixaria as quatro respostas orfas, sem erro nenhum.
+    #
+    # ⚠️ `1356` TRATATIVA ADMINISTRATIVA FICA: tambem existe no financeiro,
+    # mas o nome e administrativo e ele nao a citou. Tem card vivo nela
+    # (solicitacao 7410, PRESTES-MAIA).
+    #
+    # ⚠️ A LISTA INTEIRA, porque `opcoes` SUBSTITUI -- nao existe "tirar uma
+    # opcao" no mecanismo. Tirar uma linha daqui tira a opcao do ar.
+    "ADMINISTRATIVO": {
+        "campos": {
+            "tipo-de-solicitacao": {"opcoes": [
+                {"value": "1334", "label": "Alteração cadastral"},
+                {"value": "1352", "label": "Sugestões e idéias"},
+                {"value": "1354", "label": "Solicitação de desenvolvimento (Projeto)"},
+                {"value": "1356", "label": "Tratativa administrativa"},
+                {"value": "6298", "label": "Troca de tecnologia"},
+                {"value": "1360", "label": "Reclamação de serviço prestado"},
+                {"value": "1362", "label": "Reclamação de atendimento"},
+                {"value": "1364", "label": "Reclamação de qualidade"},
+                {"value": "5462", "label": "Compra de Equipamento"},
+                {"value": "5464", "label": "Ressarcimento de Equipamento"},
+                {"value": "6072", "label": "Ativação de Backup"},
+                {"value": "6076", "label": "Desativação de Backup"},
+            ]},
+        },
+    },
     # 🔵 23/11: *"formulario de pagamento de parceiros esta errado, ele nao
     # precisa de cpf e cnpj, obviamente pois nao puxa de base alguma, devem ser
     # somente preencheiveis"*.

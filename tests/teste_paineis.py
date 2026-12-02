@@ -104,14 +104,27 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
     12/11 ele decidiu o contrário: *"pode gerar card para Pós-venda"* e, sobre
     a etapa, *"isso, nova solicitação"*. A migração 108 é quem mudou o banco.
     O pós-venda passou de 2 para 4, e ninguém mais fica de fora.
+
+    🚨 O MAPA MUDOU DE NOVO EM 01/12, e o registro é esta trava outra vez: o
+    ADMINISTRATIVO saiu do Financeiro e foi para o Contratual. 🔵 Dele:
+    *"os cards dele abrem no 'Contratual'... nascerão no contratual, ponto"* e
+    *"todos desse formulario administrativo"* -- os 12 tipos, sem exceção.
+    Contratual passou de 4 para 5 e Financeiro de 4 para 3. Quem mudou o banco
+    foi o `painel` no `scripts/carregar_formularios.py`, não migração: o mapa
+    é dado.
+
+    ⚠️ A CONTA NÃO BASTA e por isso o ADMINISTRATIVO é NOMEADO abaixo, junto
+    do Contato e do IDEIAS: 5 e 3 continuariam fechando se alguém trocasse o
+    administrativo pelo aditivo de painel. Conta igual com mapa errado é
+    exatamente o que uma trava de contagem não vê.
     """
     por_painel = {
         (r["painel"] or "sem_painel"): r["n"] for r in banco.varios(
             "SELECT painel, count(*) AS n FROM formulario GROUP BY painel")}
     assert por_painel.get("operacao") == 4
     assert por_painel.get("pos_venda") == 4
-    assert por_painel.get("contratual") == 4
-    assert por_painel.get("financeiro") == 4
+    assert por_painel.get("contratual") == 5
+    assert por_painel.get("financeiro") == 3
 
     # 🚨 A GUARDA SIMÉTRICA, que substitui a de "nomear os dois sem painel":
     # agora NENHUM formulário pode ficar sem painel. 🔵 12/11: *"a ideia é que
@@ -132,6 +145,20 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
             "SELECT painel, ativo FROM formulario WHERE codigo = %s",
             (codigo,))
         assert linha["painel"] == "pos_venda", (codigo, linha["painel"])
+
+    # ⚠️ O de 01/12, nomeado pela mesma razão: e junto com ele a FILA, porque
+    # `destino_padrao` deriva o destino do painel e foi a fila que ele pediu
+    # ("os cards"), não a prateleira. Painel certo com destino velho é o
+    # defeito de 11/11 -- card nascendo na fila antiga, sem erro nenhum.
+    linha = banco.um(
+        """SELECT f.painel, e.titulo, a.codigo_tela
+             FROM formulario f
+             LEFT JOIN pipeline_etapa e ON e.id = f.etapa_destino_id
+             LEFT JOIN painel_aba a ON a.id = e.aba_id
+            WHERE f.codigo = 'ADMINISTRATIVO'""")
+    assert linha["painel"] == "contratual", linha["painel"]
+    assert linha["codigo_tela"] == "PNL_1.5", linha["codigo_tela"]
+    assert linha["titulo"] == "Elaborar contrato", linha["titulo"]
 
 
 def teste_os_quatro_da_operacao_sao_os_que_ele_nomeou():

@@ -42,13 +42,30 @@ AVISAR = "--avisar-whatsapp" in sys.argv
 RESUMO = "--resumo" in sys.argv
 br = ZoneInfo("America/Sao_Paulo")
 
+# 🚨 CARIMBO E ORDEM — 01/12. Este é o MOLDE, e o descuido nasceu aqui: o log
+# do cron saía sem hora nenhuma, e com as linhas trocadas (alerta em `stdout`,
+# bufferizado em bloco quando o destino é arquivo; notas de envio e supressão
+# em `stderr`, sem buffer -- a nota chegava ao arquivo ANTES do alerta a que
+# pertence). O `canal_surdo.py` herdou os dois junto com o acerto, e foi lendo
+# o log DELE que a coisa apareceu. Padrão do carimbo: o do `fpsl_pagamento.log`.
+# ⚠️ Hora fixada no INÍCIO da execução, para o carimbo não divergir das contas
+# que o texto apresenta ("951 h atrás").
+_agora_log = datetime.now(br)
+
+
+def diga(texto: str) -> None:
+    """Imprime com carimbo e `flush`, uma linha por linha do texto."""
+    for ln in texto.splitlines() or [""]:
+        print(f"[{_agora_log:%d/%m/%Y %H:%M:%S}] {ln}", flush=True)
+
+
 try:
     banco.abrir()
     mudos = ligacoes.agentes_mudos()
     avisos = ligacoes.agentes_com_aviso()
     vencendo = ligacoes.certs_vencendo()
 except Exception as e:  # noqa: BLE001
-    print(f"ALERTA MoviZap Ligações: não consegui consultar os agentes ({e.__class__.__name__}).")
+    diga(f"ALERTA MoviZap Ligações: não consegui consultar os agentes ({e.__class__.__name__}).")
     sys.exit(0)
 
 linhas: list[str] = []
@@ -90,8 +107,8 @@ if not linhas:
     try:
         vivos = ligacoes.agentes_vivos_resumo()
     except Exception as e:  # noqa: BLE001
-        print(f"ALERTA MoviZap Ligações: não consegui montar o resumo "
-              f"({e.__class__.__name__}).")
+        diga(f"ALERTA MoviZap Ligações: não consegui montar o resumo "
+             f"({e.__class__.__name__}).")
         sys.exit(0)
     linhas.append(
         f"MoviZap Ligações, {datetime.now(br):%d/%m}: tudo em dia. "
@@ -101,7 +118,7 @@ if not linhas:
            if vivos["sem_agente"] else "."))
 
 for linha in linhas:
-    print(linha)
+    diga(linha)
 
 if not AVISAR:
     sys.exit(0)
@@ -109,7 +126,7 @@ if not AVISAR:
 # ------------------------------------------------------------ aviso por WhatsApp
 numero = (settings.ligacoes_aviso_numero or "").strip()
 if not numero:
-    print("(MOVIZAP_LIGACOES_AVISO_NUMERO vazio no .env: nada foi enviado.)", file=sys.stderr)
+    diga("(MOVIZAP_LIGACOES_AVISO_NUMERO vazio no .env: nada foi enviado.)")
     sys.exit(0)
 
 # 🚨 Fala direto com o Evolution, não pela rota do painel: o vigia tem de
@@ -119,8 +136,7 @@ try:
     from movizap import evolution
     texto = "MoviZap - Backup de Ligações\n\n" + "\n".join(linhas)
     evolution.enviar_texto(settings.evolution_instancia, numero, texto)
-    print(f"(aviso enviado para {numero[:7]}…)", file=sys.stderr)
+    diga(f"(aviso enviado para {numero[:7]}…)")
 except Exception as e:  # noqa: BLE001
     # Falhar aqui não pode esconder o alerta: ele já foi impresso acima.
-    print(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})",
-          file=sys.stderr)
+    diga(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})")
