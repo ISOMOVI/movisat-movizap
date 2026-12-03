@@ -44,7 +44,20 @@ vi.mock('./api/cliente.js', () => ({
         .sort((a, b) => b.length - a.length)[0]
       return Promise.resolve(chave ? respostas[chave] : {})
     },
-    post: (rota, corpo) => { puts.push([rota, corpo]); return Promise.resolve(respostas['/api/tecnicos/101'] || {}) },
+    /* 🔵 02/12: o mock do POST passa a olhar a ROTA, como o do `get`.
+       🔴 Ele devolvia SEMPRE `respostas['/api/tecnicos/101']`, e por isso o
+       fluxo novo do credenciamento -- que faz um POST e usa o `contato_id` da
+       RESPOSTA -- navegava para `/tecnicos/ficha/undefined`. Mock que ignora a
+       rota responde a pergunta errada com cara de resposta.
+       ⚠️ O fallback antigo fica, para as travas de criar tecnico. */
+    post: (rota, corpo) => {
+      puts.push([rota, corpo])
+      const chave = Object.keys(respostas)
+        .filter((k) => rota.startsWith(k))
+        .sort((a, b) => b.length - a.length)[0]
+      return Promise.resolve(
+        (chave && respostas[chave]) || respostas['/api/tecnicos/101'] || {})
+    },
     put: (rota, corpo) => { puts.push([rota, corpo]); return Promise.resolve({}) },
     del: () => Promise.resolve({}),
   },
@@ -194,24 +207,74 @@ describe('a lista', () => {
     ])
   })
 
-  it('o credenciamento recebido leva a solicitação na query', async () => {
+  /* 🔵 02/12 — O FLUXO MUDOU, e a trava mudou com ele.
+     🔴 Antes o botão só aparecia com `contato_id` na lista, e **2 de 2**
+     solicitações reais vinham com ele NULO: o formulário de credenciamento não
+     resolve cliente (`busca_cliente = false`), porque quem preenche é técnico
+     novo. A linha dizia *"sem contato ligado"* e não havia caminho nenhum do
+     formulário até a ficha.
+     🚨 Agora o clique **pergunta ao servidor** quem é o contato, e navega com
+     o que ele responde -- casar por CNPJ ou criar é decisão de lá, nunca da
+     tela. ⚠️ Por isso esta trava deixou de exigir `puts.length === 0`. */
+  it('o credenciamento recebido pergunta o contato ao servidor e navega',
+     async () => {
     sessao.telas = [{ codigo: 'TEC_1.2' }]
     respostas['/api/tecnicos/candidatos'] = {
       formulario: { codigo: 'CREDENCIAMENTO' },
       itens: [{
         id: 9001, criada_em: '2026-11-04T08:00:00-03:00', contato_id: 102,
+        casado_por: 'CNPJ da ficha',
         valores: {}, resumo: { empresa: 'Zz Candidata Ltda', cnpj: '9', cidade: 'X' },
       }],
     }
+    respostas['/api/tecnicos/da-solicitacao/9001/contato'] = {
+      contato_id: 102, criado: false, casado_por: 'CNPJ da ficha',
+    }
     const tela = montarLista()
     await assentar(tela)
+    /* ⚠️ A PROCEDÊNCIA FICA À VISTA: dizer de onde veio o contato é o que
+       permite desconfiar antes de credenciar o técnico errado. */
+    expect(tela.text()).toContain('CNPJ da ficha')
     await tela.findAll('button').find((b) => b.text() === 'Conferir e credenciar')
       .trigger('click')
     await assentar(tela)
+    expect(puts.map((p) => p[0]))
+      .toContain('/api/tecnicos/da-solicitacao/9001/contato')
     expect(navegacao.empurrados).toEqual([
       { path: '/tecnicos/ficha/102', query: { solicitacao: '9001' } },
     ])
-    expect(puts.length).toBe(0)       // conferir não grava
+  })
+
+  /* 🔵 02/12: O TÉCNICO NOVO — o caso que não tinha caminho. */
+  it('sem contato ligado, o botão DIZ que vai criar, e usa o id do servidor',
+     async () => {
+    sessao.telas = [{ codigo: 'TEC_1.2' }]
+    respostas['/api/tecnicos/candidatos'] = {
+      formulario: { codigo: 'CREDENCIAMENTO' },
+      itens: [{
+        id: 9002, criada_em: '2026-12-02T08:00:00-03:00', contato_id: null,
+        valores: {}, resumo: { empresa: 'Zz Oficina Nova', cnpj: '8', cidade: 'Y' },
+      }],
+    }
+    /* 🚨 O id vem do SERVIDOR, e é um que a tela nunca viu: se ela usasse o
+       `contato_id` da lista (nulo), navegaria para `ficha/null`. */
+    respostas['/api/tecnicos/da-solicitacao/9002/contato'] = {
+      contato_id: 777, criado: true, nome: 'Zz Oficina Nova',
+      casado_por: 'contato novo, criado do formulario',
+    }
+    const tela = montarLista()
+    await assentar(tela)
+    const botao = tela.findAll('button')
+      .find((b) => b.text() === 'Criar contato e credenciar')
+    /* ⚠️ O RÓTULO AVISA QUE VAI ESCREVER NO CADASTRO. Um botão que não
+       avisa faria a pessoa criar técnico sem querer. */
+    expect(botao).toBeTruthy()
+    expect(tela.text()).not.toContain('sem contato ligado')
+    await botao.trigger('click')
+    await assentar(tela)
+    expect(navegacao.empurrados).toEqual([
+      { path: '/tecnicos/ficha/777', query: { solicitacao: '9002' } },
+    ])
   })
 
   it('🚨 sem a chave, não há botão de criar — e a tela diz o que acontece',

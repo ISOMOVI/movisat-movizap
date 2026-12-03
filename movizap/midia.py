@@ -57,7 +57,25 @@ TIPOS = {
 # 🚨 Teto por arquivo. O WhatsApp já limita, mas o limite é DELE, não nosso:
 # sem teto próprio um payload gigante viraria disco cheio e o painel inteiro
 # cai junto. 32 MB dá folga sobre o maior arquivo que o WhatsApp entrega.
-TETO_BYTES = 32 * 1024 * 1024
+# 🔵 02/12, DELE: *"o limite do arquivo video, rar, e pdf deve estar em
+# 75mb"* e *"mesmos limites do Movizap interno"*.
+#
+# 📏 MEDIDO, e e o caso que ele trouxe: o log de 02/12 as 15:46:08 diz
+# `midia de 41519314 bytes fora do teto (33554432)`. O
+# `CONFIGURADOR X3TECH v3.27.rar` tinha **41,5 MB**, o teto era **32 MB**, e a
+# mensagem 229916 ficou com `midia_id` NULO -- a tela mostrava
+# *"sem arquivo guardado"* e nenhum botao de baixar. Nao era o tipo: era o peso.
+#
+# ⚠️ O TETO CONTINUA EXISTINDO, e nao e teimosia: ele guarda disco e memoria
+# (o arquivo chega em base64, inteiro, na memoria do processo). 75 MB foi o
+# numero dele.
+TETO_75 = 75
+#
+# 🚨 ESTE E O TETO DO QUE CHEGA, e foi ELE que derrubou o configurador.
+# ⚠️ O WhatsApp tem teto PROPRIO no lado de quem envia (hoje ~100 MB para
+# documento), e aquele nao e nosso: arquivo recusado la nunca chega aqui, e
+# subir este numero nao muda aquilo.
+TETO_BYTES = TETO_75 * 1024 * 1024
 
 EXTENSAO_PADRAO = {
     "imagem": ".jpg",

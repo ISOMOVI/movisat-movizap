@@ -383,14 +383,16 @@ def ultima_passagem(numero_os: int) -> dict | None:
 # ===========================================================================
 
 PASTA_ANEXOS_OBS = pathlib.Path("/home/claude/movizap_observacao_anexos")
-TETO_ANEXO_OBS = 10 * 1024 * 1024        # o mesmo do formulário
+TETO_ANEXO_OBS = 75 * 1024 * 1024        # o mesmo do formulário (02/12)
 
-# 🚨 LISTA BRANCA, nunca lista negra: o que não está aqui não entra. Lista
-# negra é aposta de que alguém lembrou de todas as extensões perigosas.
-EXTENSOES_DA_OBS = {
-    ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic",
-    ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt",
-}
+# 🔵 02/12, DELE: *"arquivo que vier é para baixar, a responsabilidade é do
+# operador e do navegador dele"* · *"mesmos limites do Movizap interno"*.
+#
+# ⚠️ A frase que estava aqui — *"lista branca, nunca lista negra"* — continua
+# verdadeira como principio; o que mudou e que ele decidiu, com o numero na
+# mao, que a restricao por extensao custa mais do que resolve neste lugar.
+# O conjunto VAZIO e lido como *"nenhuma restricao"* pelo `guardar_anexo`.
+EXTENSOES_DA_OBS = set()
 
 
 def guardar_anexo(observacao_id: int, nome: str, dados: bytes,
@@ -405,7 +407,9 @@ def guardar_anexo(observacao_id: int, nome: str, dados: bytes,
 
     limpo = pathlib.Path(nome or "").name.strip() or "arquivo"
     extensao = pathlib.Path(limpo).suffix.lower()
-    if extensao not in EXTENSOES_DA_OBS:
+    # ⚠️ Conjunto vazio = nenhuma restricao (02/12). Sem esta guarda, o `not in`
+    # recusaria TODO arquivo -- o oposto do que ele pediu.
+    if EXTENSOES_DA_OBS and extensao not in EXTENSOES_DA_OBS:
         raise DadoInvalido(
             f"{extensao or 'arquivo sem extensão'} não é um tipo aceito aqui. "
             f"Aceito: {', '.join(sorted(EXTENSOES_DA_OBS))}.")

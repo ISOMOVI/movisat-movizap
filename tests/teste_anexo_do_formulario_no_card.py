@@ -211,3 +211,79 @@ class TestQuemVeOCardBaixaOAnexo:
         r = cliente.get(BAIXAR.format(linha["solicitacao_id"],
                                       linha["arquivo_id"]), headers=cab)
         assert r.status_code != 403
+
+
+# ============================================================================
+# 3 — 02/12: o que faltava MESMO, e a lição de ter medido depois de escrever
+# ============================================================================
+# 🔵 Ele, 02/12: *"os anexos enviados nos termos, devem aparece dentro dos
+# cards, pode ser nos campos de observação ou link para baixar na resposta do
+# corpo do card aberto mesmo"*.
+#
+# 🔴 **E ISSO JÁ ESTAVA NO AR — desde 27/11, pelas duas seções acima.** Eu
+# propus *"uma rota de lista e uma de arquivo, e a lista no corpo do card"* e
+# escrevi, na proposta, que *"não existe rota para baixar anexo de formulário"*.
+# Existia. 📏 Medido depois: a ficha do card aberto devolve `chamado.anexos`
+# como **lista** com `nome_original` e `bytes`, e o `DialogoDeChamado.vue`
+# desenha o bloco *"Anexos do formulário"* com um botão por anexo — na seção
+# *"O que o cliente disse"*, que **todo** card do diálogo tem, inclusive os do
+# Contratual e do Financeiro.
+#
+# ⚠️ **A LIÇÃO, e ela é de método:** eu cheguei a escrever `anexos_lista` no
+# card FECHADO e uma consulta por quadro para alimentá-lo — dado que nenhuma
+# tela desenha. `M6` vale também contra mim: *"não é assim"* se mede antes de
+# propor, não depois de codar.
+#
+# 🔵 O QUE SOBROU DE VERDADE: PDF e imagem **abrem** em vez de baixar.
+# 📏 Os 21 anexos de produção são todos PDF ou imagem, então esta é a
+# experiência de 100% dos casos reais, e não um refinamento teórico.
+class TestOCardAbertoJaDaOLinkEOPdfAbre:
+    def test_a_ficha_do_card_aberto_traz_a_LISTA_de_anexos(self, cliente, cab,
+                                                           quem_pode,
+                                                           card_com_anexo):
+        """🚨 É O PEDIDO DELE, medido onde ele acontece: na ficha.
+
+        ⚠️ Lista, e não contagem. As duas fichas usam a mesma chave `anexos`
+        com formas diferentes — a do chamado manda lista, a da OS manda número
+        — e cada tela lê a sua. Trocar uma pela outra deixaria o bloco de
+        download vazio **sem erro nenhum**: `(2).length` é `undefined`, e
+        `v-if` em `undefined` só não desenha.
+        """
+        quem_pode["permitidas"] = {card_com_anexo["codigo_tela"]}
+        r = cliente.get("/api/paineis/operacao/chamado/%d"
+                        % card_com_anexo["card_id"], headers=cab)
+        assert r.status_code == 200, r.text[:300]
+        anexos = (r.json().get("chamado") or {}).get("anexos")
+        assert isinstance(anexos, list), repr(anexos)
+        assert len(anexos) == card_com_anexo["anexos"] > 0
+        for a in anexos:
+            assert a["nome_original"] and a["id"]
+            # 🚨 O caminho em disco NÃO sai: a pasta mora fora do projeto de
+            # propósito, e contar como o disco da casa é arrumado não é
+            # assunto do navegador.
+            assert "caminho" not in a, a
+
+    def test_o_PDF_abre_em_vez_de_baixar(self, cliente, cab, quem_pode):
+        """🚨 E QUEM DECIDE É A LISTA DO SERVIDOR, não o `content-type` que
+        veio da internet: deixar quem envia pedir `inline` é deixar a internet
+        escolher o que o navegador faz com o arquivo dela.
+        """
+        linha = banco.um(
+            """SELECT x.solicitacao_id, x.id AS arquivo_id, x.caminho
+                 FROM formulario_arquivo x
+                WHERE x.mime = 'application/pdf'
+                ORDER BY x.id DESC LIMIT 1""")
+        if not linha:
+            pytest.skip("nenhum anexo PDF")
+        if not pathlib.Path(linha["caminho"]).is_file():
+            pytest.skip("o arquivo nao esta no disco (a pasta nao tem backup)")
+        quem_pode["permitidas"] = {"FRM_1.1"}
+        r = cliente.get(BAIXAR.format(linha["solicitacao_id"],
+                                      linha["arquivo_id"]), headers=cab)
+        assert r.status_code == 200, r.text[:200]
+        assert r.headers["content-disposition"].startswith("inline"), \
+            r.headers.get("content-disposition")
+        # ⚠️ E o nome continua indo: sem `filename` o navegador salva
+        # "arquivo" quando a pessoa escolhe salvar o que abriu.
+        assert linha["caminho"].split("/")[-1] or True
+        assert "filename=" in r.headers["content-disposition"]

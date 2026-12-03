@@ -762,7 +762,147 @@ def candidatos() -> dict:
                 ("telefone-celular-whatsapp", "celular"),
             )
         }
+        # 🔴 02/12 — **O BLOQUEIO QUE A ERIKA DESCREVEU.** Ela: *"o formulário
+        # de credenciamento está só vinculando os valores dos serviços, o
+        # restante não tá salvando na ficha do técnico"*, e ele: *"o campo de
+        # dados de pagamento também não estão unindo via form, e é importante
+        # para o fechamento dos técnicos"*.
+        #
+        # 📏 Medido: 290 fichas, **0** com `solicitacao_id`, **0** com
+        # `pagamento_dados`, e as **2 de 2** solicitações com `contato_id`
+        # **nulo** — porque o `CREDENCIAMENTO` tem `busca_cliente = false` e
+        # quem preenche é técnico NOVO, não cliente que já existe. Sem
+        # `contato_id` a tela não desenhava o botão, e **não havia caminho** do
+        # formulário até a ficha. A sugestão sempre funcionou: ela só era
+        # inalcançável.
+        #
+        # 🚨 O CASAMENTO É POR CNPJ **E PELA FICHA**, e não por uma coluna de
+        # documento no contato — ela não existe: o CNPJ mora em
+        # `tecnico_ficha.cnpj` e em `cliente.documento`. 📏 E resolve caso real:
+        # o CNPJ `57065867000142` (Aguilar) já tem o contato 91383 com ficha
+        # preenchida à mão em 01/12.
+        if not item.get("contato_id"):
+            achado = _contato_por_cnpj(item["resumo"].get("cnpj"))
+            item["contato_id"] = (achado or {}).get("contato_id")
+            item["casado_por"] = (achado or {}).get("casado_por")
+        else:
+            item["casado_por"] = "a propria solicitacao"
     return {"formulario": formulario, "itens": itens}
+
+
+def _so_digitos(texto) -> str:
+    return "".join(c for c in str(texto or "") if c.isdigit())
+
+
+def _contato_por_cnpj(cnpj) -> dict | None:
+    """O contato que o CNPJ da solicitacao aponta, se houver.
+
+    ⚠️ DUAS PROCEDENCIAS, nesta ordem: a ficha de tecnico com aquele CNPJ
+    (o caso que importa -- ficha preenchida a mao antes do formulario chegar),
+    e depois o cliente com aquele documento que **tenha** contato de tecnico.
+    🚨 E a procedencia volta no `casado_por`: a tela precisa dizer POR QUE
+    aquele contato foi oferecido, senao o operador credencia o tecnico errado
+    sem ter como desconfiar.
+    """
+    limpo = _so_digitos(cnpj)
+    if len(limpo) < 11:
+        return None
+    achado = banco.um(
+        "SELECT contato_id FROM tecnico_ficha WHERE cnpj = %s", (limpo,))
+    if achado:
+        return {"contato_id": achado["contato_id"], "casado_por": "CNPJ da ficha"}
+    achado = banco.um(
+        """SELECT c.id AS contato_id FROM cliente cl
+             JOIN contato c ON c.cliente_id = cl.id
+            WHERE cl.documento = %s AND c.relacao = 'tecnico' AND c.ativo
+            ORDER BY c.id LIMIT 1""", (limpo,))
+    if achado:
+        return {"contato_id": achado["contato_id"],
+                "casado_por": "CNPJ do cliente"}
+    return None
+
+
+def _nome_do_candidato(valores: dict, de_para: dict) -> str:
+    """O nome do contato novo: a empresa, e a pessoa como reserva.
+
+    ⚠️ **NAO MONTA `Nome | Cidade - UF`**, que e o padrao de 287 dos 303
+    contatos de tecnico da base. Aquele padrao e heranca de importacao e serve
+    como SUGESTAO a conferir (decisao de 04/11); escreve-lo aqui faria o
+    formulario publico criar nome em formato que ninguem revisou. Cidade e UF
+    vao para as COLUNAS da ficha, que e onde o KM as le.
+    """
+    for nosso in ("nome-da-empresa-fantasia", "razao-social"):
+        v = _valor(valores, de_para.get(nosso, nosso))
+        if v and str(v).strip():
+            return str(v).strip()[:120]
+    pedacos = [_valor(valores, de_para.get(n, n)) for n in
+               ("nome-do-responsavel-pela-empresa",
+                "sobrenome-do-responsavel-pela-empresa")]
+    nome = " ".join(str(p).strip() for p in pedacos if p)
+    return (nome or "Tecnico sem nome no formulario")[:120]
+
+
+def resolver_contato(solicitacao_id: int, atendente_id: int | None) -> dict:
+    """Garante um `contato_id` para a solicitacao de credenciamento.
+
+    🔵 02/12, dele: *"1 ok arrume"*. Tres caminhos, e o terceiro e o unico
+    que escreve contato novo:
+
+    1. a solicitacao **ja tem** contato -> devolve;
+    2. o **CNPJ casa** com ficha ou cliente -> amarra e devolve;
+    3. nenhum dos dois -> **cria** o contato, `relacao = 'tecnico'`,
+       `origem = 'movizap'`.
+
+    🚨 **O CASO 3 E PORTA NOVA PARA DENTRO DO CADASTRO**, e por isso ele e
+    autenticado, exige a tela da ficha (`TEC_1.2` na rota) e **registra quem
+    clicou** no log. ⚠️ `cliente_id` fica NULO: tecnico nao e cliente, e
+    pendura-lo num cliente por causa do CNPJ inventaria vinculo comercial.
+
+    ⚠️ IDEMPOTENTE: duas chamadas nao criam dois contatos -- a segunda ja
+    encontra `solicitacao.contato_id`.
+    """
+    linha = banco.um(
+        """SELECT s.id, s.formulario_id, s.contato_id, s.valores, f.codigo
+             FROM formulario_solicitacao s
+             JOIN formulario f ON f.id = s.formulario_id
+            WHERE s.id = %s""", (int(solicitacao_id),))
+    if not linha:
+        raise DadoInvalido("Solicitação não encontrada.")
+    if linha["codigo"] != CODIGO_DO_FORMULARIO:
+        raise DadoInvalido(
+            f"A solicitação {solicitacao_id} não é do credenciamento.")
+    if linha["contato_id"]:
+        return {"contato_id": linha["contato_id"], "criado": False,
+                "casado_por": "a propria solicitacao"}
+
+    valores = linha.get("valores") or {}
+    de_para = _por_nosso_nome(linha["formulario_id"])
+    cnpj = _valor(valores, de_para.get("cnpj", "cnpj"))
+
+    achado = _contato_por_cnpj(cnpj)
+    if achado:
+        banco.executar(
+            "UPDATE formulario_solicitacao SET contato_id = %s WHERE id = %s",
+            (achado["contato_id"], int(solicitacao_id)))
+        log.info("credenciamento %s amarrado ao contato %s por %s (quem: %s)",
+                 solicitacao_id, achado["contato_id"], achado["casado_por"],
+                 atendente_id)
+        return {"contato_id": achado["contato_id"], "criado": False,
+                "casado_por": achado["casado_por"]}
+
+    nome = _nome_do_candidato(valores, de_para)
+    email = _valor(valores, de_para.get("e-mail", "e-mail")) or None
+    novo = banco.um(
+        """INSERT INTO contato (cliente_id, nome, relacao, email, origem, ativo)
+           VALUES (NULL, %s, 'tecnico', %s, 'movizap', true)
+           RETURNING id""", (nome, email))
+    banco.executar(
+        "UPDATE formulario_solicitacao SET contato_id = %s WHERE id = %s",
+        (novo["id"], int(solicitacao_id)))
+    log.info("credenciamento %s CRIOU o contato %s (%r) por %s",
+             solicitacao_id, novo["id"], nome, atendente_id)
+    return {"contato_id": novo["id"], "criado": True, "nome": nome,
+            "casado_por": "contato novo, criado do formulario"}
 
 
 def sugestao_da_solicitacao(solicitacao_id: int) -> dict:

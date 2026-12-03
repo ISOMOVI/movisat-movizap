@@ -74,6 +74,16 @@ def card_de_os_fora_da_operacao():
 
     🚨 Medido, não escrito à mão.
     """
+    # 🔴 02/12: A PREMISSA DESTA FIXTURE QUEBROU EM PRODUCAO, e nao por
+    # mudanca de codigo. 📏 Medido: a **OS 17184** tem card em DUAS abas --
+    # 5726 no Financeiro (12:09) e 5727 na Operacao (12:12) --, porque
+    # `idx_pipeline_card_os_unica` e unico por `(aba_id, numero_os)`, nao por
+    # OS. Com os dois cards, quem tem `PNL_1.1` **pode** observar aquela OS
+    # pelo card da Operacao, e a rota devolvia 200 onde a trava pedia 403.
+    #
+    # ⚠️ O 200 estava CERTO e a pergunta estava errada: o caso que ela quer
+    # medir e *"OS cujo unico card esta fora da Operacao"*. Entao a escolha
+    # passa a exigir isso -- a OS nao pode ter card TAMBEM na Operacao.
     linha = banco.um(
         """SELECT c.numero_os, a.codigo_tela
              FROM pipeline_card c
@@ -81,6 +91,11 @@ def card_de_os_fora_da_operacao():
             WHERE c.numero_os IS NOT NULL
               AND c.solicitacao_id IS NULL
               AND a.codigo_tela <> 'PNL_1.1'
+              AND NOT EXISTS (
+                    SELECT 1 FROM pipeline_card x
+                      JOIN painel_aba y ON y.id = x.aba_id
+                     WHERE x.numero_os = c.numero_os
+                       AND y.codigo_tela = 'PNL_1.1')
             ORDER BY c.id DESC LIMIT 1""")
     if not linha:
         pytest.skip("nenhum card so-de-OS fora da Operacao para medir")

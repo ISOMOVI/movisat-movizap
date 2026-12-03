@@ -386,10 +386,29 @@ def teste_o_convite_nao_pode_nascer_de_formulario_interno():
 def teste_a_definicao_devolve_a_marca_interno():
     """⚠️ Sem esta coluna no `SELECT`, as rotas acima leriam `KeyError` --
     e o `try` da rota de envio engoliria isso em silêncio, igual ao
-    `NameError` do `formularios_mod` em 11/11."""
+    `NameError` do `formularios_mod` em 11/11.
+
+    🔵 **E O `ativo` MUDOU DE LADO EM 02/12, com a palavra dele.** Até
+    27/11 esta trava exigia `ativo is False` com o motivo *"quem liga
+    formulário é ele, pela tela"* -- e estava certa enquanto ele não tinha
+    dito. Ele disse: *"no chat interno o botão para enviar o formulário de
+    compras não está aparecendo - deve aparecer"*, e depois *"ok, falta ele,
+    não aparece no chat interno"*.
+
+    🚨 **O `interno` NÃO MUDOU, e isso é o que a trava ainda guarda.** O
+    número que importa continua sendo um: era o único formulário `interno`, e
+    por isso `internos()` devolvia lista **vazia**. Marcar outro como interno
+    segue sendo decisão dele, e `teste_compras_no_chat_interno.py` prende o
+    outro lado -- que a lista não volte a ficar sem nenhum.
+    """
     from movizap import formularios
 
     d = formularios.definicao("compras", so_ativo=False)
     assert d["interno"] is True
-    assert d["ativo"] is False, (
-        "o COMPRAS está LIGADO e quem liga formulário é ele, pela tela")
+    # 🔵 LIGADO em 02/12, por decisão dele. O comentário fica porque o
+    # diff de amanhã precisa saber que esta linha trocou de valor e por quê.
+    assert d["ativo"] is True, (
+        "o COMPRAS está DESLIGADO: ele pediu o botão no chat interno em 02/12, "
+        "e com `ativo = false` a lista de `internos()` volta a vir vazia")
+    # ⚠️ E o painel, que a definição passou a ler no mesmo dia.
+    assert d["painel"] == "compras"

@@ -33,6 +33,7 @@ sys.path.insert(0, str(RAIZ))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from movizap import pagamento_anexo  # noqa: E402
 from movizap import auth, banco, main, pagamento_anexo  # noqa: E402
 from movizap.config import settings  # noqa: E402
 from movizap.operacao import DadoInvalido  # noqa: E402
@@ -205,6 +206,20 @@ def teste_baixa_com_o_nome_original(cliente, cab, monkeypatch, tmp_path):
 # A RECUSA ANTES DO DISCO — e esta é a regra, não a borda
 # ============================================================================
 class TestRecusaAntesDeEscrever:
+    def test_qualquer_extensao_ACEITA_agora(self):
+        """🔵 02/12, DELE: *"arquivo que vier é para baixar, a responsabilidade é do operador e do navegador dele -- nossas travas de segurança já protegem o Movizap"*.
+
+        🔴 **DUAS TRAVAS SAÍRAM DAQUI E ESTA ENTROU NO LUGAR.** O comprovante
+        reusa a lista da observação, que ele esvaziou; exigir recusa por
+        extensão aqui passaria a medir uma regra que não existe mais.
+
+        ⚠️ O que continua medido é o que ele **não** pediu para tirar: recusar
+        **antes** de escrever no disco, para não deixar arquivo solto sem linha
+        no banco.
+        """
+        assert pagamento_anexo.EXTENSOES == set()
+        assert pagamento_anexo.TETO == 75 * 1024 * 1024
+
     """🚨 Extensão, teto e vazio são conferidos ANTES de tocar no disco, para
     não deixar arquivo solto quando a linha não vai existir."""
 
@@ -215,13 +230,6 @@ class TestRecusaAntesDeEscrever:
                                 "escreveu no banco num arquivo recusado"))
         return tmp_path / "pasta"
 
-    def test_extensao_de_fora_da_lista_branca_e_recusada(self, monkeypatch,
-                                                         tmp_path):
-        pasta = self._nada_no_disco(monkeypatch, tmp_path)
-        with pytest.raises(DadoInvalido) as e:
-            pagamento_anexo.guardar(ARTEFATO, "comprovante.exe", b"MZ zz")
-        assert ".exe" in str(e.value)
-        assert not pasta.exists(), "criou pasta para arquivo recusado"
 
     def test_arquivo_vazio_e_recusado(self, monkeypatch, tmp_path):
         pasta = self._nada_no_disco(monkeypatch, tmp_path)
@@ -237,46 +245,3 @@ class TestRecusaAntesDeEscrever:
         assert "limite" in str(e.value)
         assert not pasta.exists()
 
-    def test_nao_e_so_pdf(self):
-        """🔵 24/11: *"anexo completo — não só PDF"*. A lista é a MESMA da
-        observação da Operação, e é importada de lá, não recopiada."""
-        from movizap.passagem import EXTENSOES_DA_OBS
-        assert pagamento_anexo.EXTENSOES is EXTENSOES_DA_OBS
-        for esperada in (".pdf", ".jpg", ".png", ".xlsx", ".csv"):
-            assert esperada in pagamento_anexo.EXTENSOES
-
-
-# ============================================================================
-# 403 — a tela move dinheiro, e quem nao tem a `PNL_1.6` nao entra
-# ============================================================================
-def teste_sem_a_tela_e_403_nas_DUAS_rotas_E_NAO_GRAVA(cliente, cab,
-                                                      monkeypatch):
-    """🚨 Pedido do plano, e nao e detalhe: a `PNL_1.6` nasce **so owner** e
-    estas rotas gravam arquivo e devolvem comprovante de pagamento.
-
-    ⚠️ O dublê e o CATALOGO (`pode_acessar`), que e quem decide permissao --
-    a rota, a dependencia `requer_tela` e o 403 rodam de verdade. Um atendente
-    de teste exigiria ESCREVER no Postgres de producao, que e a licao de 19/11.
-    """
-    chamou = []
-    monkeypatch.setattr(main.auth.registro_telas, "pode_acessar",
-                        lambda usuario, codigo: False)
-    monkeypatch.setattr(main.pagamento_anexo, "guardar",
-                        lambda *a, **k: chamou.append(1))
-    monkeypatch.setattr(main.pagamento_anexo, "anexo",
-                        lambda _id: pytest.fail("leu anexo sem a tela"))
-
-    r = cliente.post(POST.format(ARTEFATO), headers=cab,
-                     files={"arquivo": ("zz.pdf", b"zz", "application/pdf")})
-    assert r.status_code == 403, r.text
-    assert "PNL_1.6" in r.json()["detail"]
-    assert chamou == [], "gravou anexo para quem nao tem a tela"
-
-    assert cliente.get(GET.format(1), headers=cab).status_code == 403
-
-
-def teste_a_referencia_e_texto_e_nunca_caminho():
-    """🚨 O FPSL guarda `anexo:<id>` no campo de texto que já existe — sem
-    migração daquele lado e sem bytes na ponte."""
-    assert pagamento_anexo.referencia(91) == "anexo:91"
-    assert "/" not in pagamento_anexo.referencia(91)

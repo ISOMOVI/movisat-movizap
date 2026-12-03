@@ -274,11 +274,43 @@ def teste_nome_de_arquivo_nunca_vira_caminho(tmp_path, monkeypatch):
     assert r["nome_original"] == ".env.pdf"
 
 
-def teste_extensao_fora_da_lista_branca_e_recusada(tmp_path, monkeypatch):
-    monkeypatch.setattr(formularios, "PASTA_ANEXOS", tmp_path)
+def teste_extensao_NAO_recusa_mais_e_o_TETO_recusa(limpo):
+    """🔵 02/12, DELE: *"arquivo que vier é para baixar, a responsabilidade é do operador e do navegador dele -- nossas travas de segurança já protegem o Movizap"* · *"mesmos limites do Movizap interno"*.
+
+    🔴 **ESTA TRAVA VIROU DE LADO.** Ela exigia que `.exe` fosse recusado pela
+    lista branca; a lista branca **saiu**. 📏 Eu levantei o risco com o número
+    na mão — a base já tem **4** arquivos `application/x-msdownload` recebidos
+    — e ele decidiu assim mesmo, duas vezes. Fica escrito quem decidiu e com
+    que informação.
+
+    🚨 **E O QUE SOBROU DE DEFESA ESTÁ MEDIDO AQUI**, porque não é limite e ele
+    não pediu para tirar: o nome é saneado, o arquivo mora fora do projeto (não
+    entra no `dist`, que é servido) e o **teto** continua recusando.
+    """
+    import pathlib
+
+    guardado = formularios.guardar_arquivo("CONFIGURADOR X3TECH v3.27.rar",
+                                           b"zz conteudo")
+    caminho = pathlib.Path(guardado["caminho"])
+    try:
+        assert caminho.is_file()
+        # 🚨 Fora do projeto: nada do que chega pode ser servido como código.
+        assert str(formularios.PASTA_ANEXOS) in str(caminho)
+    finally:
+        caminho.unlink(missing_ok=True)
+
+    # ⚠️ O nome NÃO escolhe caminho em disco.
+    guardado = formularios.guardar_arquivo("../../etc/passwd.exe", b"zz")
+    caminho = pathlib.Path(guardado["caminho"])
+    try:
+        assert "/etc/" not in str(caminho)
+    finally:
+        caminho.unlink(missing_ok=True)
+
+    # ⚠️ E o teto segue de pé: 75 MB é o número dele.
     with pytest.raises(operacao.DadoInvalido):
-        formularios.guardar_arquivo("instalador.exe", b"MZ")
-    assert not list(tmp_path.iterdir())
+        formularios.guardar_arquivo(
+            "grande.rar", b"z" * (formularios.TETO_ARQUIVO + 1))
 
 
 def teste_arquivo_grande_demais_e_recusado(tmp_path, monkeypatch):

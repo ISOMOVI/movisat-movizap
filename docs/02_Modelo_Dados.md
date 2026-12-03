@@ -4281,3 +4281,144 @@ aba acusa.
 
 **Travas:** `tests/teste_painel_compras.py` (8, com a lista de colunas e a de
 campos inteiras) e `src/ajuda_por_painel_2711.teste.js` (10).
+
+
+---
+
+## `pipeline_card.titulo` e `pipeline_card.origem_card_id` — o card com nome próprio (migração 124, 02/12)
+
+```
+pipeline_card  (… , titulo TEXT NULL, origem_card_id INTEGER NULL
+                       → pipeline_card(id) ON DELETE SET NULL)
+
+idx_pipeline_card_origem (origem_card_id) WHERE origem_card_id IS NOT NULL
+CHECK pipeline_card_origem_nao_e_ela_mesma
+      (origem_card_id IS NULL OR origem_card_id <> id)
+```
+
+🔵 Pedido dele, 02/12: *"No financeiro, depois de abrir a outra aba do FPSL para
+subir o termo, abrir na tela do Movizap uma caixa de diálogo que pergunta: 'O
+termo foi enviado pelo painel?' SIM = move para coluna de finalizado / NÃO =
+gera um card de nova solicitação para o Operacional chamado 'Termo assinado',
+ali proponha os dados do card para que a operação passe ele no painel"*.
+
+### Por que `titulo` existe: a tentativa que a medição derrubou
+
+O plano óbvio era o card novo **reusar a mesma solicitação** do card do
+Financeiro — viria com o nome do cliente, as respostas e os anexos de graça.
+📏 **Medido antes de escrever:** existe `ux_pipeline_card_solicitacao`, UNIQUE em
+`solicitacao_id`. Dois cards não dividem uma solicitação — e é regra boa, é ela
+que impede o semeador de duplicar card de OS.
+
+🚨 Então o card novo nasce **sem solicitação** — e card sem solicitação **não tem
+nome**: `CorpoDoCard.vue` escreve `card.formulario || 'Card ' + card.id`, e o
+dele sairia *"Card 5731"* numa coluna da Operação. A ordem que a tela usa agora é
+`titulo > formulario > "Card N"`.
+
+### Por que `origem_card_id` existe, e por que é UM ponteiro
+
+⚠️ Sem ele o card da Operação é um bilhete anônimo: *"Termo assinado"* de qual
+contrato, de qual cliente, com qual anexo? O ponteiro é o caminho de volta à
+solicitação que tem as respostas e o PDF.
+
+🚨 **E é UM, não dois.** O caminho de volta se **descobre**
+(`WHERE origem_card_id = N`, que é o que o índice serve) — dois ponteiros a
+manter em sincronia divergem na primeira exceção.
+
+🚨 **`ON DELETE SET NULL`, nunca `CASCADE`:** apagar o card do Financeiro não
+pode apagar a tarefa que ele criou para a Operação. A tarefa continua
+precisando ser feita; ela só perde a procedência.
+
+### O que vai no card gerado, e o que não vai
+
+| campo | valor | de onde |
+|---|---|---|
+| `titulo` | `Termo assinado` | fixo, `pipeline.TITULO_DO_CARD_GERADO` |
+| aba · etapa | Operação · `Chamados` | lidos do banco **pelo título**, nunca por id no código |
+| `cliente_id` | o do card de origem | copiado |
+| `termo` | o número do termo do card de origem | copiado — é com ele que a Operação acha o contrato no FPSL |
+| `origem_card_id` | o card do Financeiro | o ponteiro |
+| `solicitacao_id` | **NULL** | `ux_pipeline_card_solicitacao` é UNIQUE |
+| `desfecho` | **NULL** nos dois cards | ver abaixo |
+
+### As duas coisas que este gesto NÃO faz, e as duas são decisão dele
+
+🚨 **O "Sim" move e não finaliza.** Ele disse *"move para coluna de
+finalizado"*, e `Atendimento feito` **é** coluna `final`. Gravar desfecho junto
+escolheria, no lugar dele, QUAL desfecho um termo enviado tem — os dois que
+existem são `resolvido` e `virou_os`, e nenhum é "termo enviado".
+
+🚨 **O "Não" não fecha o card do Financeiro.** Gerar a tarefa da Operação **e**
+arquivar o pedido tiraria do radar de quem pediu justamente o pedido que ainda
+não foi atendido. O card fica aberto, com o ponteiro para o novo.
+
+⚠️ **Fechar o diálogo sem responder não grava nada.** A pergunta volta no
+próximo clique.
+
+⚠️ E o `::text` / `::integer` nos dois `CASE` do `INSERT` não é enfeite: com o
+parâmetro nulo sem tipo, o Postgres recusa a consulta inteira com *"could not
+determine data type"* — e card **sem** termo é o caso normal, não a exceção.
+
+📏 Depois de aplicar, em produção: `titulo IS NOT NULL` → **0**,
+`origem_card_id IS NOT NULL` → **0**. A migração não nomeia nem liga card
+nenhum; o gesto é do código.
+
+**Travas:** `tests/teste_termo_enviado_pelo_painel.py` (13 — 9 na função e 4 por
+HTTP, porque rota nova pede requisição).
+
+
+---
+
+## O terceiro desfecho e as duas colunas finais nos tres paineis (migracao 125, 02/12)
+
+```
+CHECK pipeline_card_desfecho_conhecido
+      desfecho IS NULL OR desfecho IN ('resolvido','virou_os','nao_atendido')
+
+pipeline_etapa  +2 linhas em cada aba de 'compras' e 'contratual':
+                'Atendimento feito' e 'Nao atendido', as duas final = true,
+                no FIM da fila (max(ordem)+1 e +2 da propria aba)
+```
+
+🔵 Ele, 02/12: *"Os paineis de compras, financeiro e contratual, devem ter
+aquelas duas colunas finais de 'Atendimento realizado' e 'Nao atendido', igual
+ao do OP ... Os cards estao so desaparecendo apos o finalizar, devem vir para
+ca, como no Operacional"*.
+
+📏 **Por aba, antes -> depois:** compras **4 -> 6** · contratual **6 -> 8** ·
+financeiro **10 (intacto, ja tinha as duas)** · operacao 2 · pos_venda 8.
+🚨 A conferencia e POR ABA: o total geral nao acusaria coluna posta no painel
+errado.
+
+⚠️ **O nome e o que o Financeiro ja usava** (*Atendimento feito*), nao o
+literal *"realizado"*: ha tres nomes para a mesma ideia -- no OP e *"Atendimento
+finalizado"* e la sao **situacoes do ERP** (15694/16491), nao colunas nossas.
+Usar o do Financeiro faz as tres pipelines ficarem iguais entre si.
+
+🚨 **O terceiro desfecho e o que destrava o gesto.** Sem `nao_atendido` a
+coluna *Nao atendido* seria enfeite: nenhum desfecho a apontaria.
+
+### O card ANDA, e reabrir DESANDA
+
+`resolvido` e `virou_os` -> *Atendimento feito* · `nao_atendido` -> *Nao
+atendido*. 🚨 Os dois primeiros na MESMA coluna de proposito: *"Virou OS"* foi
+**atendido**; o que distingue os dois continua no `desfecho` e no selo.
+
+🚨 **`finalizar` move ANTES de marcar**, porque `mover` recusa card com
+desfecho (regra de 11/11, intacta). ⚠️ **Nao move quem ja esta em coluna
+final** (*Comprado*, *Assinado*): arrastar de la apagaria COMO terminou.
+⚠️ Aba sem a coluna (Treinamentos, Pos-venda) grava o desfecho e nao move.
+
+🔵 **`reabrir` desanda**, lendo de onde o card veio na `pipeline_passagem` --
+era a pergunta dele (*"card finalizado que se reabre volta para onde?"*), e a
+resposta sai do dado. ⚠️ As duas passagens ficam no historico.
+
+📏 **Retroativo, medido e aplicado:** **9** cards que ja tinham desfecho fora
+de coluna final andaram (6 no *Nova solicitacao* do Financeiro -- os que ele
+apontou -- e 3 no *Elaborar contrato* do Contratual), cada um com a passagem
+registrada. **12** da Operacao **ficaram**: aquela aba so tem *Chamados* e
+*Servico Realizado*, nenhuma coluna do mapa.
+
+**Travas:** `tests/teste_card_anda_ao_finalizar.py` (14) · e cinco listas exatas
+estendidas em `teste_painel_contratual.py` (6->8 colunas, 3->5 fins) e
+`teste_painel_compras.py` (4->6 colunas, 1->3 finais, 4->6 etapas no quadro).

@@ -42,6 +42,30 @@ log = logging.getLogger("movizap.pipeline")
 DESFECHOS = {
     "resolvido": "Resolvido",
     "virou_os": "Virou OS",
+    # 🔵 02/12 (migracao 125), dele: *"Os paineis de compras, financeiro e
+    # contratual, devem ter aquelas duas colunas finais de 'Atendimento
+    # realizado' e 'Nao atendido' ... Os cards estao so desaparecendo apos o
+    # finalizar, devem vir para ca, como no Operacional"*.
+    # 🚨 SEM ESTE TERCEIRO, A COLUNA *Nao atendido* SERIA ENFEITE: nenhum
+    # gesto a alcancaria, porque `resolvido` e `virou_os` nao significam "nao
+    # atendido". Coluna que nenhum desfecho aponta e coluna morta.
+    "nao_atendido": "Não atendido",
+}
+
+# Para onde o card ANDA quando e finalizado, por desfecho.
+#
+# 🚨 OS DOIS PRIMEIROS VAO PARA A MESMA COLUNA, e e proposito: *"Virou OS"*
+# **foi atendido** -- virou ordem de servico. O que distingue os dois continua
+# escrito no `desfecho` do card e no selo que a tela mostra; a coluna responde
+# outra pergunta, que e *"foi atendido ou nao?"*.
+#
+# ⚠️ O TITULO, nunca o id: `883` e `884` sao o que o Financeiro tem hoje, e
+# id escrito no codigo e a primeira coisa que mente quando alguem recadastra uma
+# coluna. A aba que nao tiver a coluna simplesmente nao move (ver `finalizar`).
+COLUNA_DO_DESFECHO = {
+    "resolvido": "Atendimento feito",
+    "virou_os": "Atendimento feito",
+    "nao_atendido": "Não atendido",
 }
 
 
@@ -135,7 +159,9 @@ def etapa(etapa_id: int) -> dict | None:
 # O card
 # ----------------------------------------------------------------------------
 def criar(aba_id: int, etapa_id: int, *, solicitacao_id: int | None = None,
-          cliente_id: int | None = None, atendente_id: int | None = None) -> dict:
+          cliente_id: int | None = None, atendente_id: int | None = None,
+          titulo: str | None = None, origem_card_id: int | None = None,
+          termo: str | None = None) -> dict:
     """Cria o card numa etapa, e registra a primeira passagem.
 
     🚨 **IDEMPOTENTE POR SOLICITAÇÃO**, e é o que impede o chamado de virar dois
@@ -154,11 +180,28 @@ def criar(aba_id: int, etapa_id: int, *, solicitacao_id: int | None = None,
         raise DadoInvalido("Esta etapa não é da aba informada.")
 
     linha = banco.um(
+        # 🔵 02/12 (migracao 124): `titulo` e `origem_card_id`.
+        # ⚠️ Os tres novos sao OPCIONAIS e nascem nulos: o caminho do
+        # formulario, que e quem chama isto desde 05/11, nao muda em nada.
+        # 🚨 `termo` vem junto porque o card gerado precisa do NUMERO para a
+        # Operacao achar o contrato -- e o `pipeline_card_termo_tem_data` exige
+        # que `termo` e `termo_em` existam ou faltem JUNTOS.
         """INSERT INTO pipeline_card
-               (aba_id, etapa_id, solicitacao_id, cliente_id, criado_por)
-           VALUES (%s, %s, %s, %s, %s)
+               (aba_id, etapa_id, solicitacao_id, cliente_id, criado_por,
+                titulo, origem_card_id, termo, termo_em, termo_por)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
+                   -- ⚠️ `::text` nos dois CASE: parametro nulo sem tipo faz o
+                   -- Postgres recusar a consulta inteira com *"could not
+                   -- determine data type"* -- e o card sem termo e o caso
+                   -- NORMAL, nao a excecao.
+                   CASE WHEN %s::text IS NULL THEN NULL ELSE now() END,
+                   -- ⚠️ O `::integer` E NECESSARIO: sem ele o Postgres resolve o
+                   -- tipo do CASE pelo primeiro parametro, que e o `termo`
+                   -- (texto), e recusa gravar em `termo_por`, que e inteiro.
+                   CASE WHEN %s::text IS NULL THEN NULL ELSE %s::integer END)
            RETURNING id, criado_em""",
-        (int(aba_id), int(etapa_id), solicitacao_id, cliente_id, atendente_id))
+        (int(aba_id), int(etapa_id), solicitacao_id, cliente_id, atendente_id,
+         titulo, origem_card_id, termo, termo, termo, atendente_id))
     banco.executar(
         """INSERT INTO pipeline_passagem
                (card_id, de_etapa, para_etapa, para_titulo, quem)
@@ -178,6 +221,135 @@ def da_solicitacao(solicitacao_id: int) -> dict | None:
                   criado_em, desfecho, desfecho_em
              FROM pipeline_card WHERE solicitacao_id = %s""",
         (int(solicitacao_id),))
+
+
+# ----------------------------------------------------------------------------
+# 🔵 02/12 -- "O termo foi enviado pelo painel?"
+# ----------------------------------------------------------------------------
+# Pedido dele: *"No financeiro, depois de abrir a outra aba do FPSL para subir o
+# termo, abrir na tela do Movizap uma caixa de dialogo que pergunta: 'O termo
+# foi enviado pelo painel?' SIM = move para coluna de finalizado / NAO = gera um
+# card de nova solicitacao para o Operacional chamado 'Termo assinado'"*.
+TITULO_DO_CARD_GERADO = "Termo assinado"
+# 🚨 OS DOIS DESTINOS SAIEM DO BANCO PELO TITULO, nunca por id escrito aqui:
+# `883` e `1` sao o que a producao tem hoje, e id no codigo e a primeira coisa
+# que mente quando alguem recadastra uma coluna.
+ETAPA_DO_SIM = "Atendimento feito"
+PAINEL_DO_NAO = "operacao"
+ETAPA_DO_NAO = "Chamados"
+
+
+def _etapa_por_titulo(aba_id: int, titulo: str) -> dict | None:
+    return banco.um(
+        """SELECT id, aba_id, titulo, final FROM pipeline_etapa
+            WHERE aba_id = %s AND ativo AND titulo = %s""",
+        (int(aba_id), titulo))
+
+
+def termo_enviado(card_id: int, enviado: bool,
+                  atendente_id: int | None) -> dict:
+    """A resposta da pergunta. `enviado` verdadeiro move; falso gera o card.
+
+    🚨 **O SIM MOVE E NAO FINALIZA.** Ele disse *"move para coluna de
+    finalizado"* -- e "Atendimento feito" **e** uma coluna `final`. Gravar
+    desfecho junto seria decidir, no lugar dele, QUAL desfecho um termo enviado
+    tem: hoje os dois sao *Resolvido* e *Virou OS*, e nenhum e "termo enviado".
+    Essa escolha esta na lista de decisoes dele e nao se antecipa aqui.
+
+    🚨 **O NAO NAO FECHA O CARD DO FINANCEIRO.** Gerar a tarefa da Operacao
+    **e** arquivar o pedido tiraria do radar de quem pediu exatamente o pedido
+    que ainda nao foi atendido. O card fica aberto, com o ponteiro para o novo.
+
+    ⚠️ **IDEMPOTENTE NO "NAO"**: dois cliques nao geram dois cards. A
+    segunda chamada devolve o card que ja existe, pelo `origem_card_id`.
+    """
+    card = banco.um(
+        """SELECT c.id, c.aba_id, c.etapa_id, c.cliente_id, c.solicitacao_id,
+                  c.termo, c.desfecho, a.painel
+             FROM pipeline_card c JOIN painel_aba a ON a.id = c.aba_id
+            WHERE c.id = %s""", (int(card_id),))
+    if not card:
+        raise DadoInvalido("Este card não existe.")
+    # ⚠️ A pergunta e do FINANCEIRO. Sem esta recusa, a mesma rota moveria
+    # card de qualquer aba para uma coluna que talvez nao exista nela.
+    if card["painel"] != "financeiro":
+        raise DadoInvalido("Esta pergunta é do painel do Financeiro.")
+
+    if enviado:
+        destino = _etapa_por_titulo(card["aba_id"], ETAPA_DO_SIM)
+        if not destino:
+            raise DadoInvalido(
+                "A coluna %r não existe nesta aba." % ETAPA_DO_SIM)
+        if card["etapa_id"] == destino["id"]:
+            return {"ok": True, "etapa_id": destino["id"],
+                    "etapa_titulo": destino["titulo"], "card_gerado": None}
+        movido = mover(card_id, destino["id"], atendente_id)
+        return {"ok": True, "etapa_id": movido["etapa_id"],
+                "etapa_titulo": destino["titulo"], "card_gerado": None}
+
+    # ---- o NAO: a tarefa da Operacao -------------------------------------
+    ja = banco.um(
+        """SELECT id, aba_id, etapa_id FROM pipeline_card
+            WHERE origem_card_id = %s AND titulo = %s""",
+        (int(card_id), TITULO_DO_CARD_GERADO))
+    if ja:
+        return {"ok": True, "etapa_id": card["etapa_id"],
+                "etapa_titulo": None, "card_gerado": ja["id"], "repetido": True}
+
+    aba = banco.um(
+        """SELECT a.id, a.codigo_tela FROM painel_aba a
+            WHERE a.painel = %s AND a.ativo ORDER BY a.ordem, a.id LIMIT 1""",
+        (PAINEL_DO_NAO,))
+    if not aba:
+        raise DadoInvalido("O painel da Operação não existe.")
+    destino = _etapa_por_titulo(aba["id"], ETAPA_DO_NAO)
+    if not destino:
+        raise DadoInvalido("A coluna %r não existe na Operação." % ETAPA_DO_NAO)
+
+    novo = criar(aba["id"], destino["id"],
+                 # 🚨 SEM SOLICITACAO, e nao por economia:
+                 # `ux_pipeline_card_solicitacao` e UNIQUE, entao dois cards
+                 # nao dividem uma. O caminho de volta as respostas e ao PDF e
+                 # o `origem_card_id`.
+                 solicitacao_id=None,
+                 cliente_id=card["cliente_id"],
+                 atendente_id=atendente_id,
+                 titulo=TITULO_DO_CARD_GERADO,
+                 origem_card_id=int(card_id),
+                 termo=card["termo"])
+    log.info("termo nao enviado: card %s gerou o card %s na Operacao",
+             card_id, novo["id"])
+    return {"ok": True, "etapa_id": card["etapa_id"], "etapa_titulo": None,
+            "card_gerado": novo["id"], "repetido": False}
+
+
+def par_do_card(card_id: int) -> dict:
+    """O par de ponteiros: quem gerou este card, e o que este card gerou.
+
+    ⚠️ Duas leituras pequenas na abertura do card, e nao duas colunas
+    mantidas em sincronia: ponteiro de ida e de volta divergem na primeira
+    excecao, e aqui o de volta **se descobre** (`WHERE origem_card_id = N`).
+    """
+    def _retrato(linha):
+        if not linha:
+            return None
+        return {"id": linha["id"], "titulo": linha["titulo"],
+                "aba": linha["codigo_tela"], "painel": linha["painel"],
+                "etapa": linha["etapa_titulo"], "aba_titulo": linha["aba_titulo"]}
+
+    base = """SELECT c.id, c.titulo, a.codigo_tela, a.painel,
+                     a.titulo AS aba_titulo, e.titulo AS etapa_titulo
+                FROM pipeline_card c
+                JOIN painel_aba a ON a.id = c.aba_id
+                JOIN pipeline_etapa e ON e.id = c.etapa_id """
+    return {
+        "origem": _retrato(banco.um(
+            base + """WHERE c.id = (SELECT origem_card_id FROM pipeline_card
+                                     WHERE id = %s)""", (int(card_id),))),
+        "gerado": _retrato(banco.um(
+            base + "WHERE c.origem_card_id = %s ORDER BY c.id LIMIT 1",
+            (int(card_id),))),
+    }
 
 
 def mover(card_id: int, para_etapa: int, atendente_id: int | None) -> dict:
@@ -239,7 +411,8 @@ def finalizar(card_id: int, desfecho: str, atendente_id: int | None) -> dict:
     if desfecho not in DESFECHOS:
         raise DadoInvalido("Desfecho desconhecido.")
     card = banco.um(
-        "SELECT id, desfecho FROM pipeline_card WHERE id = %s", (int(card_id),))
+        """SELECT id, desfecho, etapa_id, aba_id
+             FROM pipeline_card WHERE id = %s""", (int(card_id),))
     if not card:
         raise DadoInvalido("Este card não existe.")
     if card["desfecho"]:
@@ -249,17 +422,58 @@ def finalizar(card_id: int, desfecho: str, atendente_id: int | None) -> dict:
             f"Este card já foi finalizado como "
             f"'{DESFECHOS.get(card['desfecho'], card['desfecho'])}'.")
 
+    # 🔵 02/12 -- O CARD ANDA PARA A COLUNA FINAL, e e o pedido dele:
+    # *"Os cards estao so desaparecendo apos o finalizar, devem vir para ca"*.
+    #
+    # 🚨 **MOVE ANTES DE MARCAR, e a ordem e obrigatoria:** o `mover` recusa
+    # card que ja tem desfecho (*"arquivado nao se move"*, regra de 11/11 que
+    # continua valendo). Marcar primeiro deixaria o card parado com desfecho --
+    # exatamente o defeito que ele achou.
+    #
+    # ⚠️ **NAO MOVE QUEM JA ESTA NUMA COLUNA FINAL.** O *Comprado* do Compras
+    # e o *Assinado* do Contratual **sao** conclusoes, com o vocabulario daquele
+    # setor; arrastar o card de la para *Atendimento feito* apagaria a
+    # informacao de COMO terminou. Quem anda e quem estava no meio da fila.
+    #
+    # ⚠️ E a aba que nao tem a coluna (Treinamentos, Pos-venda) nao move e nao
+    # estoura: o card fica onde esta e o desfecho e gravado igual.
+    # 🔵 02/12, SEM EXCECAO -- ele foi explicito ao corrigir a primeira
+    # versao disto: *"Os itens finalizados, nao devem ficar esmaecidos na
+    # propria coluna, devem ir para atendimento finalizado ou nao atendido - em
+    # financeiro, contratual e compras"*.
+    #
+    # 🔴 A VERSAO ANTERIOR ABRIA UMA EXCECAO QUE ELE DERRUBOU: eu nao movia
+    # quem ja estava numa coluna `final`, para "nao apagar COMO terminou" --
+    # *Comprado* e *Assinado* ficavam com o card esmaecido dentro. Era
+    # exatamente o esmaecido que ele nao quer nesses tres paineis. ⚠️ O "como
+    # terminou" nao se perde: fica no `desfecho`, no selo da tela e na
+    # `pipeline_passagem`, que guarda de qual coluna ele saiu.
+    #
+    # ⚠️ E QUEM DECIDE O ALCANCE E O CADASTRO, nao uma lista de paineis escrita
+    # aqui: anda quem tem a coluna do mapa na propria aba. Hoje isso e
+    # exatamente Financeiro, Contratual e Compras (migracao 125); a Operacao e
+    # as abas de Pos-venda nao tem o par, e la o card continua no pe da coluna,
+    # que e o comportamento que ele aprovou em 11/11.
+    andou = None
+    destino = _etapa_por_titulo(card["aba_id"], COLUNA_DO_DESFECHO[desfecho])
+    if destino and destino["id"] != card["etapa_id"]:
+        mover(card_id, destino["id"], atendente_id)
+        andou = {"etapa_id": destino["id"], "titulo": destino["titulo"]}
+
     linha = banco.um(
         """UPDATE pipeline_card
               SET desfecho = %s, desfecho_em = now(), desfecho_por = %s
             WHERE id = %s
         RETURNING desfecho, desfecho_em""",
         (desfecho, atendente_id, int(card_id)))
-    log.info("pipeline: card %s finalizado como %s por %s",
-             card_id, desfecho, atendente_id)
+    log.info("pipeline: card %s finalizado como %s por %s (andou: %s)",
+             card_id, desfecho, atendente_id, andou)
     return {"ok": True, "desfecho": linha["desfecho"],
             "desfecho_em": linha["desfecho_em"],
-            "rotulo": DESFECHOS[desfecho]}
+            "rotulo": DESFECHOS[desfecho],
+            # ⚠️ A TELA PRECISA SABER QUE O CARD MUDOU DE COLUNA, senao ela
+            # redesenha o quadro e o card "pula" sem explicacao.
+            "andou_para": andou}
 
 
 def reabrir(card_id: int, atendente_id: int | None) -> dict:
@@ -281,8 +495,41 @@ def reabrir(card_id: int, atendente_id: int | None) -> dict:
         """UPDATE pipeline_card
               SET desfecho = NULL, desfecho_em = NULL, desfecho_por = NULL
             WHERE id = %s""", (int(card_id),))
-    log.info("pipeline: card %s reaberto por %s", card_id, atendente_id)
-    return {"ok": True, "mudou": True}
+
+    # 🔵 02/12 -- REABRIR DESANDA O PASSO QUE O FINALIZAR DEU.
+    #
+    # 🚨 Sem isto, reabrir deixaria o card **parado numa coluna final e sem
+    # desfecho** -- um card aberto no lugar onde a tela procura concluidos. Era
+    # a pergunta que estava na lista dele (*"card finalizado que se reabre
+    # volta para onde?"*), e a resposta sai do DADO, nao de um palpite: a
+    # `pipeline_passagem` guarda de onde ele veio.
+    #
+    # ⚠️ So desanda se ele estiver numa das colunas do mapa, e o passo de
+    # volta sai da `pipeline_passagem`. 🔵 02/12: desde que a excecao caiu, a
+    # volta pode ser para uma coluna **final** -- card finalizado em *Assinado*
+    # anda para *Atendimento feito*, e reabrir o devolve para *Assinado*. E o
+    # certo: e de la que ele saiu.
+    voltou = None
+    card = banco.um(
+        """SELECT c.etapa_id, c.aba_id, e.titulo, e.final
+             FROM pipeline_card c JOIN pipeline_etapa e ON e.id = c.etapa_id
+            WHERE c.id = %s""", (int(card_id),))
+    if card and card["final"] and card["titulo"] in COLUNA_DO_DESFECHO.values():
+        veio = banco.um(
+            """SELECT de_etapa FROM pipeline_passagem
+                WHERE card_id = %s AND para_etapa = %s AND de_etapa IS NOT NULL
+                ORDER BY em DESC, id DESC LIMIT 1""",
+            (int(card_id), card["etapa_id"]))
+        if veio and veio["de_etapa"]:
+            anterior = etapa(veio["de_etapa"])
+            if anterior and anterior["aba_id"] == card["aba_id"]:
+                mover(card_id, anterior["id"], atendente_id)
+                voltou = {"etapa_id": anterior["id"],
+                          "titulo": anterior["titulo"]}
+
+    log.info("pipeline: card %s reaberto por %s (voltou: %s)",
+             card_id, atendente_id, voltou)
+    return {"ok": True, "mudou": True, "voltou_para": voltou}
 
 
 def aba_do_card(card_id: int) -> dict | None:
@@ -308,6 +555,33 @@ def aba_da_solicitacao(solicitacao_id: int) -> dict | None:
              JOIN painel_aba a ON a.id = c.aba_id
             WHERE c.solicitacao_id = %s
             ORDER BY c.id LIMIT 1""", (int(solicitacao_id),))
+
+
+def abas_que_alcancam_solicitacao(solicitacao_id: int) -> list[str]:
+    """Os codigos de tela que tem direito aos anexos daquela solicitacao.
+
+    🔵 02/12, dele: *"negativo, abre dentro do card ou com o link, como
+    pedi"* -- os anexos do termo precisam abrir **no card da Operacao**, e nao
+    so no card do Financeiro que os recebeu.
+
+    🚨 SAO DUAS PROCEDENCIAS, E A SEGUNDA E O MOTIVO DISTO EXISTIR: a aba do
+    card que **tem** a solicitacao, e a aba de todo card **gerado a partir
+    dele** (`origem_card_id`, migracao 124). O card *"Termo assinado"* nasce
+    sem solicitacao -- `ux_pipeline_card_solicitacao` e UNIQUE --, entao sem
+    esta segunda linha quem tem a Operacao levaria **403** no anexo que o card
+    dele mostra: a porta trancada de sempre, tela certa e permissao de outro.
+
+    ⚠️ E NAO E "deixa passar": a lista sai do PARENTESCO entre cards, nao de
+    um curinga. Quem nao tem nenhuma dessas abas continua de fora.
+    """
+    return [r["codigo_tela"] for r in banco.varios(
+        """SELECT DISTINCT a.codigo_tela
+             FROM pipeline_card c
+             JOIN painel_aba a ON a.id = c.aba_id
+            WHERE c.solicitacao_id = %s
+              OR c.origem_card_id IN (SELECT id FROM pipeline_card
+                                       WHERE solicitacao_id = %s)""",
+        (int(solicitacao_id), int(solicitacao_id)))]
 
 
 TETO_DO_TERMO = 20
@@ -508,6 +782,12 @@ def cards_da_aba(aba_id: int, teto: int = 200) -> list[dict]:
                   -- nao entra sozinho: sem estas tres linhas a coluna existe
                   -- no banco e a tela nunca a ve.
                   c.termo, c.termo_em,
+                  -- 🔵 02/12 (migracao 124): o NOME proprio do card e o
+                  -- ponteiro de quem o gerou. 🚨 Campo novo nao entra
+                  -- sozinho: sem estas duas linhas a coluna existe no
+                  -- banco e o card "Termo assinado" apareceria como
+                  -- *"Card 5731"*.
+                  c.titulo AS titulo_do_card, c.origem_card_id,
                   qt.nome AS termo_por_nome,
                   s.valores, s.criada_em AS solicitada_em,
                   f.titulo AS formulario, f.slug,

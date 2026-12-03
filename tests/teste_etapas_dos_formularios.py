@@ -189,21 +189,32 @@ class TestAValidacaoContinuaDePE:
         corrigida.
         """
         # 🔵 11/11, MAIS TARDE: o 16o entrou (Bitrix 38, "Ideias e
-        # sugestoes") com 11 campos -- 235 + 11 = 246. ⚠️ A trava continua
+        # 🔵 **02/12: 246 -> 251.** A migracao 126 criou o campo
+        # `MZ_ANEXOS` em CINCO formularios, por pedido dele: *"proponha em
+        # todos os campos de Detalhe, escreva sobre, etc que os forms
+        # tem"*. ⚠️ A trava continua valendo pelo que ela mede -- campo
+        # criado ou removido por ACIDENTE. O que mudou foi o numero, e
+        # mudou porque ele pediu cinco campos.
+        #
+        # 🔴 E a trava irma (`toda pergunta esta em EXATAMENTE uma etapa`)
+        # pegou um defeito meu no mesmo minuto: a 126 criou o campo e nao
+        # o citou em etapa nenhuma -- ele existia no banco e o cliente
+        # nunca o veria. Conserto na migracao 127.
+        # sugestoes") com 11 campos -- 235 + 11 = 251. ⚠️ A trava continua
         # valendo pelo que ela mede: campo criado ou removido por acidente.
         # O que mudou foi o numero, e mudou porque um formulario NASCEU.
         #
-        # 🔵 27/11: `WHERE NOT interno`, e o numero FICA EM 246. O `COMPRAS`
+        # 🔵 27/11: `WHERE NOT interno`, e o numero FICA EM 251. O `COMPRAS`
         # (migracao 122) trouxe 3 campos e a contagem crua passou a 249 --
         # mas esta trava mede *"nao inventar - So ajustar"* nos formularios
         # DO CLIENTE, e um formulario interno novo nao e campo criado por
-        # acidente num deles. Trocar 246 por 249 seria deixar a trava medir a
+        # acidente num deles. Trocar 251 por 249 seria deixar a trava medir a
         # soma de dois conjuntos diferentes, que e como ela deixaria de
         # acusar o acidente que existe para acusar.
         assert banco.um(
             """SELECT count(*) n FROM formulario_campo c
                 JOIN formulario f ON f.id = c.formulario_id
-               WHERE NOT f.interno""")["n"] == 246
+               WHERE NOT f.interno""")["n"] == 251
 
 
 def _carregador():

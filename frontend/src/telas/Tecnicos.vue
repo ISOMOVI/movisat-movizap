@@ -109,6 +109,33 @@ watch(busca, () => {
 /* A ficha é outra tela. `solicitacao` vai na query quando se abre um
    credenciamento recebido — é o que faz a ficha nascer preenchida para
    conferir, sem gravar nada. */
+/* 🔵 02/12 — O BOTAO QUE NUNCA MAIS FALTA.
+   🔴 Antes: `v-if="podeEscrever && c.contato_id"`, e o `contato_id` vinha
+   **nulo em 2 de 2** solicitacoes -- o formulario de credenciamento nao resolve
+   cliente (`busca_cliente = false`), porque quem preenche e tecnico NOVO.
+   Resultado: a linha dizia *"sem contato ligado"* e nao havia caminho nenhum do
+   formulario ate a ficha. ⚠️ A sugestao sempre funcionou; ela era
+   inalcancavel. */
+const resolvendo = ref(null)
+
+async function credenciar(c) {
+  if (resolvendo.value) return
+  resolvendo.value = c.id
+  erro.value = ''
+  try {
+    /* 🚨 O SERVIDOR DECIDE: casa por CNPJ, ou cria o contato. A tela nao
+       escolhe nem adivinha -- ela so diz, no rotulo do botao, qual dos dois vai
+       acontecer, para a pessoa saber antes de clicar. */
+    const r = await api.post(`/api/tecnicos/da-solicitacao/${c.id}/contato`)
+    abrirFicha(r.contato_id, c.id)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi
+      ? e.message : 'Nao consegui preparar o credenciamento.'
+  } finally {
+    resolvendo.value = null
+  }
+}
+
 function abrirFicha(contatoId, solicitacaoId = null) {
   router.push({
     path: `/tecnicos/ficha/${contatoId}`,
@@ -210,7 +237,8 @@ async function criar() {
         <div class="tabela--rolavel">
           <table class="tabela">
             <thead>
-              <tr><th>Quando</th><th>Empresa</th><th>CNPJ</th><th>Cidade</th><th></th></tr>
+              <tr><th>Quando</th><th>Empresa</th><th>CNPJ</th><th>Cidade</th>
+                  <th>Contato</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="c in candidatos.itens" :key="c.id">
@@ -220,15 +248,22 @@ async function criar() {
                 <td><strong>{{ c.resumo?.empresa || '—' }}</strong></td>
                 <td class="mono pequeno">{{ c.resumo?.cnpj || '—' }}</td>
                 <td>{{ c.resumo?.cidade || '—' }}</td>
+                <!-- ⚠️ A PROCEDÊNCIA DO CASAMENTO FICA À VISTA: dizer de onde
+                     veio o contato é o que permite desconfiar antes de
+                     credenciar o técnico errado. -->
+                <td class="pequeno fraco">{{ c.casado_por || '—' }}</td>
                 <td>
-                  <button v-if="podeEscrever && c.contato_id"
+                  <button v-if="podeEscrever"
                           class="botao botao--pequeno botao--contorno" type="button"
-                          @click="abrirFicha(c.contato_id, c.id)">
-                    Conferir e credenciar
+                          :disabled="resolvendo === c.id"
+                          @click="credenciar(c)">
+                    <!-- 🚨 O RÓTULO DIZ O QUE VAI ACONTECER. *"Criar contato"*
+                         é escrita nova no cadastro, e um botão que não avisa
+                         isso faria a pessoa criar técnico sem querer. -->
+                    {{ c.contato_id ? 'Conferir e credenciar'
+                                    : 'Criar contato e credenciar' }}
                   </button>
-                  <span v-else-if="!c.contato_id" class="pequeno fraco">
-                    sem contato ligado
-                  </span>
+                  <span v-else class="pequeno fraco">sem permissão</span>
                 </td>
               </tr>
             </tbody>

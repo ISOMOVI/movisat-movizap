@@ -2529,7 +2529,10 @@ def responder(conversa_id: int, texto: str, atendente_id: int | None,
 # sozinho, e ele já tinha dito -- no dia anterior -- que limite, filtro e teto
 # são decisão dele até prova em contrário. Mudar este número é pedir, nunca
 # aplicar.
-TETO_ARQUIVO_MB = 25
+# 🔵 02/12: 25 -> 75 MB, *"mesmos limites do Movizap interno"*.
+# ⚠️ Teto de ENVIO: quem decide se o WhatsApp aceita e o WhatsApp. Subir aqui
+# so para de recusar antes de tentar.
+TETO_ARQUIVO_MB = 75
 TETO_ARQUIVO = TETO_ARQUIVO_MB * 1024 * 1024
 
 # O vocabulário de `mensagem.tipo` a partir da família do MIME. É o NOSSO

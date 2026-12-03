@@ -41,6 +41,16 @@ const quadro = ref(null)
    06/11. */
 const rolo = ref(null)
 const carregando = ref(true)
+/* 🚨 O INTERRUPTOR DAS FINALIZADAS, e ele vai ao SERVIDOR -- ao
+   contrario da busca e da ordem desta tela, que peneiram no cliente. O
+   `quadro_da_aba` DESCARTA o card com desfecho quando `so_abertas` esta
+   ligado, e esta tela nunca mandava o parametro: o padrao do servidor e
+   `1`, entao os finalizados ficavam inalcancaveis daqui.
+   🔴 02/12, dele: *"estao sumindo sim, principalmente na inicial do
+   financeiro e na do assinado do contratual"* -- medido no mesmo dia: 6
+   cards na *Nova solicitacao* do Financeiro e 10 no *Assinado* do
+   Contratual, todos com desfecho e nenhum visivel. */
+const soAbertas = ref(true)
 const erro = ref('')
 const abertas = ref({})
 const cardAberto = ref(null)
@@ -188,7 +198,10 @@ async function carregar() {
   carregando.value = true
   erro.value = ''
   try {
-    quadro.value = await api.get(`/api/paineis/aba/${codigo.value}`)
+    const q = new URLSearchParams({
+      so_abertas: soAbertas.value ? '1' : '0',
+    })
+    quadro.value = await api.get(`/api/paineis/aba/${codigo.value}?${q}`)
     for (const coluna of quadro.value.colunas) {
       if (abertas.value[coluna.chave] === undefined) {
         abertas.value[coluna.chave] = true
@@ -356,6 +369,19 @@ async function soltarNaColuna(coluna) {
           </select>
         </label>
 
+        <!-- 🚨 ESTE RECARREGA, e os outros dois nao: busca e ordem
+             peneiram o quadro que ja esta na mao, e este pede outro quadro ao
+             servidor. ⚠️ Nasce LIGADO, como na Operacao: quem abre a tela quer a
+             fila de trabalho, e o historico se pede. -->
+        <label class="controles__interruptor">
+          <input type="checkbox" v-model="soAbertas" @change="carregar">
+          <!-- 🔵 02/12: A PALAVRA E A DELE — *"também falta o flag de filtro de
+               'só ativos'"*. ⚠️ A Operação chama o mesmo filtro de *"só as
+               abertas"* e **continua assim**: aquele rótulo é de 12/11 e mexer
+               nele seria trocar texto que ele não pediu para trocar. -->
+          <span>só ativos</span>
+        </label>
+
         <!-- 🚨 Com a busca ativa a pílula diz "x de y": contagem que cai sem
              explicação é a tela mentindo por omissão (`M12`). -->
         <span class="pilula">
@@ -515,6 +541,16 @@ async function soltarNaColuna(coluna) {
   font-size: 16px;
 }
 .controles__busca input { min-width: 220px; }
+/* 🚨 A REGRA MORA AQUI, e nao e preciosismo: o `<style>` desta tela e
+   `scoped`, e a `.painel__interruptor` da Operacao nao atravessa. Copiar o
+   nome de la daria marcacao SEM ESTILO e nenhuma trava pegaria -- e a
+   armadilha da `.pilula`, de novo. */
+.controles__interruptor {
+  display: flex; align-items: center; gap: var(--e-1);
+  min-height: var(--altura-toque);
+  font-size: var(--txt-xs); color: var(--texto-fraco);
+  cursor: pointer;
+}
 
 /* ⚠️ A ABA ATUAL E MARCADA POR BORDA, e nao so por cor: cor sozinha nao
    carrega informacao, e foi a regua que o item ativo do menu adotou em

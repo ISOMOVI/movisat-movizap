@@ -40,7 +40,8 @@ PASTA = pathlib.Path("/home/claude/movizap_pagamento_comprovantes")
 
 # 🚨 O MESMO TETO DA OBSERVAÇÃO E DO FORMULÁRIO. Comprovante é recibo, não
 # acervo: 10 MB já aceita PDF digitalizado e foto de celular.
-TETO = 10 * 1024 * 1024
+# 🔵 02/12: 10 -> 75 MB, junto com a observacao e o formulario.
+TETO = 75 * 1024 * 1024
 
 # 🔵 *"anexo completo — não só PDF"*: o conjunto da observação, inteiro.
 EXTENSOES = EXTENSOES_DA_OBS
@@ -55,7 +56,8 @@ def guardar(artefato_id: int, nome: str, dados: bytes,
     """
     limpo = pathlib.Path(nome or "").name.strip() or "arquivo"
     extensao = pathlib.Path(limpo).suffix.lower()
-    if extensao not in EXTENSOES:
+    # ⚠️ Conjunto vazio = nenhuma restricao (02/12): reusa a da observacao.
+    if EXTENSOES and extensao not in EXTENSOES:
         raise DadoInvalido(
             f"{extensao or 'arquivo sem extensão'} não é um tipo aceito aqui. "
             f"Aceito: {', '.join(sorted(EXTENSOES))}.")

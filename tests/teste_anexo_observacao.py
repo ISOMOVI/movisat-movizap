@@ -70,15 +70,25 @@ class TestGuardar:
         assert a["bytes"] == len(b"%PDF-1.4 teste")
         assert Path(a["caminho"]).is_file()
 
-    def test_extensao_fora_da_lista_BRANCA_recusa(self, recado):
-        """🚨 Lista branca, nunca negra: o que não está nela não entra."""
-        with pytest.raises(DadoInvalido) as e:
-            passagem.guardar_anexo(recado, "script.exe", b"MZ")
-        assert ".exe" in str(e.value)
+    def test_qualquer_extensao_ACEITA_agora(self, recado):
+        """🔵 02/12, DELE: *"arquivo que vier é para baixar, a responsabilidade é do operador e do navegador dele -- nossas travas de segurança já protegem o Movizap"*.
 
-    def test_arquivo_sem_extensao_recusa(self, recado):
-        with pytest.raises(DadoInvalido):
-            passagem.guardar_anexo(recado, "arquivo", b"dados")
+        🔴 **ESTA TRAVA VIROU DE LADO.** Ela exigia que `.exe` e arquivo sem
+        extensão fossem recusados pela lista branca — e a lista **saiu**.
+        📏 Eu levantei o risco com o número na mão (a base já tem **4** arquivos
+        `application/x-msdownload` recebidos) e ele decidiu assim mesmo. Fica
+        escrito quem decidiu e com que informação.
+
+        ⚠️ O que esta trava mede **agora** é que esvaziar a lista não virou o
+        contrário: `extensao not in set()` é sempre `True`, então sem a guarda
+        `if EXTENSOES_DA_OBS and ...` ela passaria a recusar **tudo** — em
+        silêncio, e no sentido oposto ao pedido.
+        """
+        guardado = passagem.guardar_anexo(recado, "CONFIGURADOR v3.27.rar",
+                                          b"zz conteudo")
+        assert guardado["nome_original"].endswith(".rar")
+        sem_ext = passagem.guardar_anexo(recado, "arquivo", b"dados")
+        assert sem_ext["nome_original"] == "arquivo"
 
     def test_vazio_recusa(self, recado):
         with pytest.raises(DadoInvalido) as e:

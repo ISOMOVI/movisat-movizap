@@ -69,6 +69,58 @@ def _checar_quem(tipo: str, usuario: dict, eu: int | None) -> None:
                             detail="Você não tem permissão para esta alteração.")
 
 
+# 🚨 O ENDEREÇO PÚBLICO DOS FORMULÁRIOS. É o mesmo host que o credenciamento
+# usa (`forms.movisat.com.br/f/<slug>`), e está escrito num lugar só porque link
+# errado numa mensagem rápida **vai direto para o cliente**.
+HOST_DOS_FORMULARIOS = "https://forms.movisat.com.br/f/"
+
+
+def _formularios_para_enviar(onde: str) -> list[dict]:
+    """Os formulários ATIVOS, já como link pronto para colar na conversa.
+
+    🔵 02/12, dele: *"ao clicar em 'mensagens rapidas' a aba formularios está em
+    branco, dali deveriam ter os links dos formularios que seriam enviados
+    direto para o chat"* · e, escolhendo o caminho: *"o melhor caminho para
+    chegar aos existentes que exiba na tela"*.
+
+    📏 **A ABA NÃO ESTAVA QUEBRADA: ESTAVA VAZIA.** `mensagem_rapida` tinha 14
+    do tipo `nota`, 3 do tipo `padrao` e **ZERO** do tipo `formulario` — o
+    mecanismo (um link colado à mão, cadastrado por owner/admin) sempre
+    funcionou, e ninguém cadastrou um. Havia **16 formulários ativos** do outro
+    lado.
+
+    🚨 **POR ISSO A LISTA SAI DA TABELA `formulario`, E NÃO DE CADASTRO.**
+    Semear 15 linhas criaria duas listas para manter em sincronia, e formulário
+    novo continuaria não aparecendo sozinho. Assim ele aparece no dia em que
+    nasce — e desaparece no dia em que é desligado.
+
+    ⚠️ **O CADASTRO MANUAL NÃO MORREU:** quem quiser um link que **não** é
+    formulário nosso (campanha, PDF, página) continua cadastrando pelo tipo
+    `formulario`, e as duas fontes convivem na mesma aba. É por isso que estes
+    vêm com `id` nulo e `origem: "formulario"` -- a tela não pode oferecer
+    *editar* no que não é linha de `mensagem_rapida`.
+
+    ⚠️ **O INTERNO VÊ O INTERNO.** `formulario.interno` existe desde 27/11: o
+    `COMPRAS` é o único, e link de formulário interno não vai para cliente.
+    Na conversa com o cliente ele fica de fora; no chat interno, dentro.
+    """
+    interno = onde == "interno"
+    linhas = banco.varios(
+        """SELECT slug, titulo, setor, interno FROM formulario
+            WHERE ativo
+              AND (%s OR NOT interno)
+            ORDER BY lower(titulo)""", (interno,))
+    return [{
+        "id": None,
+        "tipo": "formulario",
+        "apelido": linha["titulo"],
+        "conteudo": HOST_DOS_FORMULARIOS + linha["slug"],
+        "origem": "formulario",
+        "setor": linha["setor"],
+        "interno": linha["interno"],
+    } for linha in linhas]
+
+
 def para_usar(eu: int | None, onde: str = "cliente") -> dict:
     """O que o botão da conversa oferece: só ativas, agrupadas por tipo."""
     tipos = TIPOS_POR_LUGAR.get(onde, TIPOS)
@@ -79,7 +131,13 @@ def para_usar(eu: int | None, onde: str = "cliente") -> dict:
             ORDER BY ordem, lower(apelido)""", (list(tipos), eu or 0))
     grupos = {t: [] for t in tipos}
     for linha in linhas:
+        linha["origem"] = "cadastro"
         grupos[linha["tipo"]].append(linha)
+    # 🔵 02/12: os formulários que EXISTEM entram depois dos cadastrados à mão.
+    # ⚠️ Depois, e não antes: o que alguém cadastrou deliberadamente vem
+    # primeiro, e o catálogo completo vem embaixo.
+    if "formulario" in grupos:
+        grupos["formulario"].extend(_formularios_para_enviar(onde))
     return grupos
 
 

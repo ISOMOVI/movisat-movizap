@@ -28,7 +28,9 @@ TETO_TEXTO = 4000
 #
 # ⚠️ O TETO É CONFERIDO LENDO, na rota, e não pelo `content-length` que o
 # navegador manda — cabeçalho é o que o cliente DIZ, não o que ele envia.
-TETO_ARQUIVO_MB = 25
+# 🔵 02/12: 25 -> 75 MB. ⚠️ Este e o *"Movizap interno"* que ele usou como
+# regua -- e ele nunca teve lista branca de extensao, so teto.
+TETO_ARQUIVO_MB = 75
 TETO_ARQUIVO = TETO_ARQUIVO_MB * 1024 * 1024
 
 # 🔵 TETO MEU, ROTULADO COMO MEU. Não há decisão do usuário sobre quantas

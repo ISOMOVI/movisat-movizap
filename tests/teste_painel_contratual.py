@@ -37,7 +37,7 @@ from movizap.config import settings  # noqa: E402
 
 CODIGO = "PNL_1.5"
 
-# 🔵 As seis, na ordem dele.
+# 🔵 As seis de 06/11, na ordem dele.
 AS_SEIS = [
     "Elaborar contrato",
     "Aguardando pendencias",
@@ -46,7 +46,32 @@ AS_SEIS = [
     "Não assinado",
     "Desistiu de cancelar",
 ]
+# 🔵 **02/12 — AS DUAS GENERICAS ENTRARAM, por decisao dele** (migracao 125):
+# *"Os paineis de compras, financeiro e contratual, devem ter aquelas duas
+# colunas finais de 'Atendimento realizado' e 'Nao atendido', igual ao do OP"*.
+# 🔴 Eu havia retido a entrega alegando que nome de coluna era decisao dele --
+# e ele deu a instrucao **e os nomes** na mesma frase: *"foi por deliberacao
+# sua, pois eu pedi elas sim!"*.
+#
+# ⚠️ **O NOME E O QUE O FINANCEIRO JA USA** (*Atendimento feito*), e nao o
+# literal *"realizado"*: 📏 medido, ha TRES nomes para a mesma ideia -- no OP
+# e *"Atendimento finalizado"* (e la sao **situacoes do ERP**, 15694/16491, nao
+# colunas nossas), no Financeiro e *"Atendimento feito"* (etapas nossas, com as
+# palavras dele de 06/11). Usar o do Financeiro e o que faz as tres pipelines
+# ficarem **iguais entre si**, que e o pedido. Uma linha de SQL renomeia.
+#
+# ⚠️ **AO LADO, NAO NO LUGAR.** As tres proprias ficam: sao o vocabulario do
+# setor, ele nao pediu troca, e tirar coluna move card de lugar. Entao a lista
+# inteira passou de SEIS para OITO -- e continua sendo comparada **inteira**,
+# posicao por posicao, porque coluna a mais muda o GESTO: o `<select>` de mover
+# ganha destino.
+AS_DUAS_NOVAS = ["Atendimento feito", "Não atendido"]
+AS_OITO = AS_SEIS + AS_DUAS_NOVAS
+# 🚨 Cinco fins agora, e os tres antigos continuam fins: o `final` e quem diz
+# ao quadro onde o card termina, e *Assinado* nao deixou de ser conclusao
+# porque *Atendimento feito* nasceu.
 OS_TRES_FINS = {"Assinado", "Não assinado", "Desistiu de cancelar"}
+OS_CINCO_FINS = OS_TRES_FINS | set(AS_DUAS_NOVAS)
 # 🚨 As duas linhas da mensagem dele que NÃO são coluna.
 A_MOLDURA = ("Regras de automação e gatilhos", "pesquisar")
 
@@ -103,7 +128,7 @@ def teste_as_seis_colunas_sao_as_dele_e_na_ordem_dele():
     assert aba["painel"] == "contratual"
     assert aba["titulo"] == "Contratual"
     etapas = [e["titulo"] for e in pipeline.etapas(aba["id"])]
-    assert etapas == AS_SEIS
+    assert etapas == AS_OITO
     # ⚠️ Ordem NÃO é alfabética: um `sorted()` destruiria o fluxo em silêncio.
     assert etapas != sorted(etapas)
 
@@ -132,7 +157,9 @@ def teste_a_moldura_da_mensagem_dele_NAO_virou_coluna():
 
 def teste_sao_seis_e_nenhuma_coluna_a_mais():
     aba = pipeline.aba_por_codigo(CODIGO)
-    assert len(pipeline.etapas(aba["id"])) == 6
+    # 🔵 02/12: SEIS -> OITO (migracao 125). O nome do teste fala das seis
+    # de 06/11 e elas continuam sendo seis; o que cresceu foi a aba.
+    assert len(pipeline.etapas(aba["id"])) == len(AS_OITO) == 8
 
 
 def teste_os_tres_fins_sao_os_tres_e_so_eles():
@@ -140,7 +167,7 @@ def teste_os_tres_fins_sao_os_tres_e_so_eles():
     terminar -- e isso é falso."""
     aba = pipeline.aba_por_codigo(CODIGO)
     finais = {e["titulo"] for e in pipeline.etapas(aba["id"]) if e["final"]}
-    assert finais == OS_TRES_FINS
+    assert finais == OS_CINCO_FINS
 
 
 def teste_a_grafia_e_a_DELE():
@@ -164,7 +191,7 @@ def teste_o_quadro_abre_com_as_seis_colunas_dele():
     q = paineis.quadro_da_aba(CODIGO)
     assert q is not None
     assert q["painel"] == "contratual"
-    assert [c["titulo"] for c in q["colunas"]] == AS_SEIS
+    assert [c["titulo"] for c in q["colunas"]] == AS_OITO
     # 🚨 ERA `assert q["total"] == 0`, E ELA ESTAVA CERTA EM 06/11: o painel
     # nasceu desenhado e **vazio por decisão dele**, com a origem dos cards em
     # aberto. ⚠️ Em 11/11 ele decidiu a origem, e a trava passou a **reprovar
@@ -188,7 +215,7 @@ def teste_a_rota_devolve_o_quadro_para_o_owner(cliente, token_owner):
     r = cliente.get(f"/api/paineis/aba/{CODIGO}",
                     headers={"Authorization": f"Bearer {token_owner}"})
     assert r.status_code == 200
-    assert [c["titulo"] for c in r.json()["colunas"]] == AS_SEIS
+    assert [c["titulo"] for c in r.json()["colunas"]] == AS_OITO
 
 
 def teste_sem_login_e_401(cliente):

@@ -59,7 +59,23 @@ TIPOS_TEXTO_LONGO = ("text", "product")
 
 ESTADOS = ("nova", "em_andamento", "concluida")
 
-TETO_CURTO = 255
+# 🔵 02/12, DELE: *"O limite de caracteres dos formularios onde pede
+# descricao e 255 aumente para 1000"* -- e, confrontado com a medicao,
+# *"ok, mas ha erro de limites em alguns forms, se houve, 1000"*.
+#
+# 🚨 O 255 NAO TINHA COPIA EM LUGAR NENHUM, e isso foi medido antes de
+# mexer: a resposta mora em `formulario_solicitacao.valores`, que e `jsonb`,
+# e a tela do cliente nao tem `maxlength`. Entao subir aqui sobe de verdade
+# -- nao ha porta larga com armario estreito atras.
+#
+# ⚠️ ELE SOBE PARA OS 64 CAMPOS `string`, e nao so para os de descricao:
+# o tipo nao distingue "Detalhe o maximo a ocorrencia" de "Cidade". Dar teto
+# por campo seria cadastro novo, e cadastro e decisao dele -- um numero so,
+# que ele escolheu, e o que esta no pedido.
+TETO_CURTO = 1000
+# ⚠️ E ESTE NAO MUDOU: os dois tetos sao dois. `text` e `product` valem
+# 4.000 desde que nasceram, e "unificar" os tetos tiraria 3.000 caracteres
+# dos 6 campos `text` sem ninguem pedir.
 TETO_LONGO = 4000
 # Teto de segurança por envio: 60 campos cobre o maior formulário (36 campos)
 # com folga, e barra um POST inventado com mil chaves.
@@ -72,15 +88,34 @@ TETO_CAMPOS_NO_ENVIO = 60
 # arquivo entraria no git e no `dist` -- e o `dist` é servido. E aqui o arquivo
 # vem de QUALQUER UM na internet.
 PASTA_ANEXOS = pathlib.Path("/home/claude/movizap_formularios_anexos")
-TETO_ARQUIVO = 10 * 1024 * 1024
-TETO_ENVIO = 25 * 1024 * 1024
+# 🔵 02/12: 10 -> 75 MB por arquivo, *"mesmos limites do Movizap interno"*.
+TETO_ARQUIVO = 75 * 1024 * 1024
+# ⚠️ O ENVELOPE e o total de UM envio, e ele nao falou deste numero. Dois
+# arquivos de 75 MB passam; e o que impede um POST inventado com cem anexos.
+# Se ele quiser outro valor, e esta linha.
+TETO_ENVIO = 150 * 1024 * 1024
 
-# ⚠️ Lista BRANCA, por extensão. O `content-type` quem manda é o cliente, então
-# ele não decide nada aqui -- é guardado só para o painel saber como abrir.
-EXTENSOES_PERMITIDAS = (
-    ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic",
-    ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt",
-)
+# 🔵 02/12, DELE: *"arquivo que vier e para baixar, a responsabilidade e do
+# operador e do navegador dele -- nossas travas de seguranca ja protegem o
+# Movizap"*, e *"mesmos limites do Movizap interno"* -- que nunca teve lista de
+# extensao, so teto de tamanho.
+#
+# 🔴 EU LEVANTEI O RISCO E ELE DECIDIU, com o numero medido na mao: a base ja
+# tem **4** arquivos `application/x-msdownload` recebidos. A recusa por extensao
+# sai; fica registrado quem decidiu e com que informacao.
+#
+# 🚨 O QUE **NAO** SAIU, porque nao e limite e sim defesa, e nenhuma delas ele
+# pediu para tirar:
+#   1. o nome e saneado (`Path(nome).name`): `fileName` pode vir com barra, e
+#      nada do cliente escolhe caminho em disco;
+#   2. o arquivo mora FORA do projeto, entao nunca entra no `dist`, que e
+#      servido -- nada do que chega pode ser executado pelo servidor;
+#   3. a rota de download e autenticada e manda `attachment` para tudo que nao
+#      e PDF nem imagem: o navegador baixa em vez de interpretar.
+# ⚠️ `EXTENSOES_PERMITIDAS` fica como `()` em vez de desaparecer: a tupla vazia
+# e lida como *"nenhuma restricao"* pelo `guardar_arquivo`, e apagar o nome
+# quebraria quem o importa.
+EXTENSOES_PERMITIDAS = ()
 
 
 class FormularioNaoExiste(LookupError):
@@ -141,6 +176,15 @@ def definicao(slug: str, so_ativo: bool = True) -> dict:
         """SELECT id, codigo, slug, titulo, setor, botao, descricao, ativo,
                   gera_os, problema_id, tipo_os_id, prioridade_id,
                   formato, etapas, busca_cliente,
+                  -- 🔵 02/12: o `painel`, e ele FALTAVA no SELECT.
+                  -- 🔴 A rota de envio interno devolve `"painel":
+                  -- d.get("painel")` com o comentario *"o modal diz isso a
+                  -- pessoa"* -- e vinha **None** sempre, porque a definicao
+                  -- nunca leu a coluna. O modal escrevia *"Nasceu o card
+                  -- 5729"* e engolia o *"no painel Compras"*: o `v-if` do
+                  -- `painelPorExtenso` so nao desenhava, sem erro nenhum.
+                  -- 📏 Medido exercitando o caminho em 02/12, nao lido.
+                  painel,
                   -- 🔵 27/11: a marca de formulario INTERNO (migracao 122).
                   -- 🚨 Sem ela no SELECT as rotas publicas leriam KeyError ao
                   -- conferir a trava, e o `try` da rota de envio engoliria
@@ -303,6 +347,34 @@ def _um_valor(campo: dict, bruto) -> str:
         return limpo
 
     if tipo == "list":
+        # 🔵 02/12, DELE: *"deixe o campo de texto e o botão de adicionar livres
+        # da validação"* · *"vamos de A que eu já disse"*.
+        #
+        # 🔴 **O DEFEITO QUE ISTO FECHA, e ele é de tela.** O
+        # `CamposDoFormulario.vue` testa o ramo do **REPETIDOR DESENHA CAIXA DE
+        # TEXTO** antes do ramo da lista (`repetido()` = `multiplo && tipo !=
+        # 'file'`), então `multiplo` ganha de `tipo`: um campo `list` múltiplo é
+        # desenhado como caixa livre e as opções **nunca aparecem**. Aqui o
+        # servidor exigia que o valor fosse um dos ids — e texto digitado nunca
+        # casa com um id. 📏 Resultado medido no formulário administrativo,
+        # *"Compra de Equipamento"*: pedia item, não oferecia item, e recusava o
+        # que fosse escrito.
+        #
+        # ⚠️ **VALE PARA TODO `list` + `multiplo`, e não só para aquele campo.**
+        # 📏 Hoje são **2** na base: *"Solicitação de Produto/Serviço"* do
+        # administrativo (7 opções) e *"Plano desejado"* do `ficha-cadastral`
+        # (3) — o segundo tinha o mesmo defeito e ninguém havia relatado.
+        # Escrever a regra por slug deixaria o próximo nascer quebrado.
+        #
+        # 🚨 O PREÇO ESTÁ DITO: a resposta passa a ser **texto**, e some a
+        # garantia de que o item existe no catálogo. Ele escolheu isto sabendo;
+        # o caminho que preserva o catálogo é desenhar um `<select>` por linha
+        # no repetidor, e dá para fazer depois sem desfazer isto.
+        if campo.get("multiplo"):
+            if len(texto) > TETO_CURTO:
+                raise DadoInvalido(
+                    f"{campo['rotulo']}: passa de {TETO_CURTO} caracteres.")
+            return texto
         ids = {str(o.get("value")) for o in (campo["opcoes"] or [])}
         if texto not in ids:
             raise DadoInvalido(f"{campo['rotulo']}: escolha uma das opções.")
@@ -406,7 +478,10 @@ def guardar_arquivo(nome: str, dados: bytes) -> dict:
         raise DadoInvalido(f"Arquivo maior que {TETO_ARQUIVO // (1024 * 1024)} MB.")
 
     seguro = pathlib.Path(str(nome).replace("\\", "/")).name or "arquivo"
-    if not seguro.lower().endswith(EXTENSOES_PERMITIDAS):
+    # ⚠️ Tupla vazia = nenhuma restricao de extensao (decisao dele, 02/12).
+    # `str.endswith(())` devolve **False** para qualquer texto, entao sem esta
+    # guarda a lista vazia recusaria TODO arquivo -- o oposto do que ele pediu.
+    if EXTENSOES_PERMITIDAS and not seguro.lower().endswith(EXTENSOES_PERMITIDAS):
         raise DadoInvalido(
             "Tipo de arquivo não aceito. Vale: "
             + ", ".join(e.lstrip(".") for e in EXTENSOES_PERMITIDAS) + ".")

@@ -178,12 +178,22 @@ class TestEnvioDeArquivo:
 
 
 class TestOTetoEDoUsuario:
-    def test_o_teto_e_25_MB(self):
-        """Decisão do usuário em 12/08. Eu tinha posto 16 por conta própria,
-        e teto é decisão dele -- regra que ele já tinha dado no dia anterior.
-        Este teste existe para o número não voltar a mudar sozinho."""
-        assert conversas.TETO_ARQUIVO_MB == 25
-        assert conversas.TETO_ARQUIVO == 25 * 1024 * 1024
+    def test_o_teto_e_75_MB(self):
+        """Teto é decisão dele, e ele o mudou duas vezes.
+
+        🔵 12/08: **25 MB** — eu tinha posto 16 por conta própria.
+        🔵 **02/12: 75 MB** — *"mesmos limites do Movizap interno que alias o
+        limite do arquivo video, rar, e pdf deve estar em 75mb"*.
+
+        📏 E o caso que levou ao número: o log de 02/12 às 15:46:08 diz
+        `mídia de 41519314 bytes fora do teto (33554432)` — o
+        `CONFIGURADOR X3TECH v3.27.rar`, 41,5 MB, descartado por **peso**.
+
+        ⚠️ Este teste continua existindo pelo mesmo motivo de 12/08: para o
+        número não mudar **sozinho**. Ele muda quando ele muda.
+        """
+        assert conversas.TETO_ARQUIVO_MB == 75
+        assert conversas.TETO_ARQUIVO == 75 * 1024 * 1024
 
 
 class TestAnexoNaNotaInterna:

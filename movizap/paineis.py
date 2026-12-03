@@ -901,6 +901,13 @@ def _card_do_chamado(c: dict, nomes: dict, da_os: dict | None = None) -> dict:
         # `undefined === 1`, e todo solto ia a rota.
         "etapa_id": c["etapa_id"],
         "solicitacao_id": c["solicitacao_id"],
+        # 🔵 02/12: o card que nao vem de formulario tem NOME. A tela
+        # escolhe `titulo > formulario > "Card N"`, nesta ordem.
+        # ⚠️ `titulo_do_card` na consulta porque `titulo` ja e o nome da
+        # coluna da ABA e da ETAPA nas juncoes vizinhas -- trocar um pelo
+        # outro poria o nome da etapa no card e ninguem veria.
+        "titulo": c.get("titulo_do_card"),
+        "origem_card_id": c.get("origem_card_id"),
         "formulario": c.get("formulario"),
         "slug": c.get("slug"),
         "criada_em": c.get("solicitada_em") or c["criado_em"],

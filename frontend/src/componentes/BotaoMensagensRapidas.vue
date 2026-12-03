@@ -132,7 +132,11 @@ function teclado(evento) {
       <p v-if="carregando" class="linha pequeno fraco"><span class="girando"></span> Lendo…</p>
       <p v-else-if="erro" class="aviso aviso--erro pequeno">{{ erro }}</p>
       <ul v-else-if="itens.length" class="mr__lista" role="listbox">
-        <li v-for="(m, i) in itens" :key="m.id">
+        <!-- ⚠️ A CHAVE NAO PODE SER SO O `id`: desde 02/12 a aba
+             Formularios tambem traz os formularios ATIVOS, que nao sao
+             linha de `mensagem_rapida` e vem com `id` nulo. Quinze chaves
+             `null` iguais fazem o Vue reaproveitar o item errado. -->
+        <li v-for="(m, i) in itens" :key="m.id ?? m.conteudo">
           <button type="button" class="mr__item" :class="{ 'mr__item--aqui': i === aqui }"
                   :aria-selected="i === aqui" @mouseenter="aqui = i" @click="escolher(m)">
             <strong>{{ m.apelido }}</strong>

@@ -106,6 +106,14 @@ const ABA_DO_CONTRATUAL = 'PNL_1.5'
    medido hoje. No dia em que houver um segundo ambiente, isto vira campo do
    servidor, e a trava do `contratual_termo_os_2311.teste.js` avisa. */
 const URL_DO_FPSL_OPERACOES = 'https://fpsl.movisat.com.br/painel/operacoes'
+/* 🔵 02/12 -- A TELA DO FPSL ONDE O TERMO SE SOBE. Medida, nao adivinhada:
+   `/painel/gerar-os` e a *"Gerar OS por contrato"*, a unica do FPSL que recebe
+   o PDF do contrato e gera a OS (`frontend/gerar_os.html`, campo
+   `arquivo accept="application/pdf"`). A `/painel/operacoes` que o Contratual
+   usa e outra coisa: ela LISTA operacoes.
+   ⚠️ Se ele quiser outra tela, muda esta linha e mais nada. */
+const URL_DO_FPSL_GERAR_OS = 'https://fpsl.movisat.com.br/painel/gerar-os'
+const ABA_DO_FINANCEIRO = 'PNL_1.4'
 
 const observacoes = computed(() => ficha.value?.observacoes || [])
 
@@ -157,6 +165,61 @@ const etapaAtual = computed(() => ficha.value?.card?.etapa_id ?? null)
    a cada passagem de etapa), mas ela chega por rede e o botão existe antes
    dela. Sem o `props.card` o diálogo mostraria a pergunta ERRADA pelo tempo da
    leitura -- e tela que muda de texto sozinha é a `M12`. */
+/* 🔵 02/12, dele: *"No financeiro, depois de abrir a outra aba do FPSL para
+   subir o termo, abrir na tela do Movizap uma caixa de dialogo que pergunta: 'O
+   termo foi enviado pelo painel?'"*.
+
+   🚨 **A ORDEM E INVERTIDA EM RELACAO AO CONTRATUAL, e e o pedido dele.** La
+   a pergunta vem ANTES de abrir o FPSL e o "Sim" grava no mesmo clique; aqui
+   ela vem DEPOIS, porque e sobre o que a pessoa acabou de fazer la. Por isso
+   abrir o FPSL nao escreve nada -- abrir e navegar -- e e o retorno que
+   pergunta.
+
+   ⚠️ FECHAR SEM RESPONDER NAO GRAVA NADA: o card fica como estava e a
+   pergunta volta no proximo clique. Gravar algo no fechamento seria decidir
+   pela pessoa que nao decidiu. */
+/* 🔵 02/12 -- PARA ONDE O CARD ANDOU ao ser finalizado (migracao 125).
+   🚨 A tela TEM de dizer isso: o `emit('mudou')` redesenha o quadro e o card
+   aparece noutra coluna. Sem a frase, ele "pula" sem explicacao -- e card que
+   se move sozinho e indistinguivel de defeito. */
+const andouPara = ref(null)
+const perguntandoTermoEnviado = ref(false)
+const respondendoTermo = ref(false)
+const cardGerado = ref(null)
+const ehDoFinanceiro = computed(() => props.aba === ABA_DO_FINANCEIRO)
+/* ⚠️ O par de ponteiros vem da ficha, nao do card: o card da coluna sabe de
+   onde VEIO (`origem_card_id`), e so a ficha sabe o que ele GEROU -- isso se
+   descobre com uma consulta, e consulta por card fechado seria N por quadro. */
+const par = computed(() => ficha.value?.par || {})
+
+async function responderTermoEnviado(enviado) {
+  if (respondendoTermo.value) return
+  respondendoTermo.value = true
+  erro.value = ''
+  try {
+    const r = await api.post(
+      `/api/paineis/financeiro/chamado/${props.card.id}/termo-enviado`,
+      { enviado })
+    cardGerado.value = r.card_gerado || null
+    perguntandoTermoEnviado.value = false
+    await carregarFicha()
+    emit('mudou')
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi
+      ? e.message : 'Nao deu para registrar a resposta.'
+  } finally {
+    respondendoTermo.value = false
+  }
+}
+
+/* ⚠️ Trocar de card limpa a pergunta e o aviso: reaproveitar o estado faria
+   o modal abrir no card B dizendo que o card A gerou uma tarefa. */
+watch(() => props.card.id, () => {
+  perguntandoTermoEnviado.value = false
+  cardGerado.value = null
+  andouPara.value = null
+})
+
 const perguntaDoTermo = computed(() =>
   props.aba === ABA_DO_CONTRATUAL
   && (etapaAtual.value ?? props.card?.etapa_id ?? null) === ETAPA_ASSINADO)
@@ -335,8 +398,12 @@ async function finalizar(desfecho) {
   finalizando.value = true
   erro.value = ''
   try {
-    await api.post(
+    const r = await api.post(
       `/api/paineis/operacao/chamado/${props.card.id}/finalizar`, { desfecho })
+    /* ⚠️ Vem NULO quando o card nao andou -- e isso e o normal em quem ja
+       estava numa coluna final (*Comprado*, *Assinado*). Nulo nao desenha
+       aviso, em vez de desenhar "andou para null". */
+    andouPara.value = r?.andou_para || null
     perguntandoDesfecho.value = false
     await carregarFicha()
     emit('mudou')
@@ -351,7 +418,11 @@ async function finalizar(desfecho) {
 async function reabrir() {
   finalizando.value = true
   try {
-    await api.post(`/api/paineis/operacao/chamado/${props.card.id}/reabrir`)
+    const r = await api.post(
+      `/api/paineis/operacao/chamado/${props.card.id}/reabrir`)
+    /* ⚠️ Reabrir DESANDA o passo, entao a frase tambem muda de direcao. */
+    andouPara.value = r?.voltou_para
+      ? { ...r.voltou_para, voltou: true } : null
     await carregarFicha()
     emit('mudou')
   } catch (e) {
@@ -612,9 +683,35 @@ async function salvarRecado() {
           <span class="faixa__rotulo">Finalizado</span>
           <strong>{{ quando(card.desfecho_em) }}</strong>
         </div>
+        <!-- 🔵 02/12 — O PAR DE PONTEIROS (migração 124).
+             🚨 Sem ele o card gerado é um bilhete anônimo: *"Termo assinado"*
+             de qual contrato? As respostas e o PDF moram na solicitação do card
+             de ORIGEM, e o caminho até ela é este número.
+             ⚠️ NÃO É LINK: trocar de card dentro do modal trocaria a aba por
+             baixo dele. O número é o que liga os dois, e é o que a tela mostra. -->
+        <div v-if="par.gerado" class="faixa__medida">
+          <span class="faixa__rotulo">Gerou</span>
+          <strong>{{ par.gerado.titulo }} · card {{ par.gerado.id }}</strong>
+        </div>
+        <div v-if="par.origem" class="faixa__medida">
+          <span class="faixa__rotulo">Veio do card</span>
+          <strong>{{ par.origem.id }} · {{ par.origem.aba_titulo }}</strong>
+        </div>
       </div>
 
       <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
+      <!-- ⚠️ DIZ O QUE ACONTECEU, com o número: *"pronto"* deixaria a pessoa
+           sem saber se a tarefa nasceu e onde. -->
+      <p v-if="cardGerado" class="aviso" role="status">
+        Nasceu o card {{ cardGerado }} na Operação: Termo assinado.
+      </p>
+      <!-- ⚠️ DIZ A COLUNA PELO NOME: *"movido"* não responde para onde, e
+           quem acabou de finalizar vai procurar o card. -->
+      <p v-if="andouPara" class="aviso" role="status">
+        <template v-if="andouPara.voltou">O card voltou para</template>
+        <template v-else>O card foi para</template>
+        <strong>{{ andouPara.titulo }}</strong>.
+      </p>
 
       <div class="modal__corpo modal__corpo--duas">
         <div class="modal__coluna">
@@ -665,6 +762,15 @@ async function salvarRecado() {
             </dl>
             <p v-else class="nota pequeno">
               Este card não veio de formulário.
+            </p>
+
+            <!-- 🔵 02/12: QUANDO AS RESPOSTAS SAO DE OUTRO CARD, a tela diz.
+                 ⚠️ O card *"Termo assinado"* nao tem solicitacao propria; ele
+                 mostra a do card que o gerou. Desenhar isso calado faria
+                 parecer que alguem respondeu o formulario aqui. -->
+            <p v-if="ficha?.chamado?.de_outro_card" class="nota pequeno">
+              Do card {{ ficha.chamado.de_outro_card.id }} ·
+              {{ ficha.chamado.de_outro_card.aba_titulo }}
             </p>
 
             <!-- 🔵 27/11: OS ANEXOS DO FORMULÁRIO.
@@ -827,6 +933,38 @@ async function salvarRecado() {
             Abrir conversa
           </button>
 
+          <!-- 🔵 02/12 — O FINANCEIRO: subir o termo no FPSL, e depois a
+               pergunta. 🚨 **ÂNCORA, nunca `window.open`** -- bloqueador de
+               pop-up come `window.open` sem aviso, e aí o clique não faria
+               nada e pareceria defeito. 🚨 `rel="noopener"`: sem isto a aba do
+               FPSL ganha `window.opener` e pode navegar a nossa.
+               ⚠️ O `@click` aqui SÓ ABRE A PERGUNTA -- nenhuma escrita. É a
+               inversão que ele pediu: a pergunta é sobre o que a pessoa vai
+               fazer na outra aba, então ela espera o retorno. -->
+          <template v-if="ehDoFinanceiro && !card.desfecho
+                          && !perguntandoDesfecho">
+            <a v-if="!perguntandoTermoEnviado" class="botao botao--contorno"
+               :href="URL_DO_FPSL_GERAR_OS" target="_blank"
+               rel="noopener noreferrer"
+               @click="perguntandoTermoEnviado = true">
+              <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+              Subir termo no FPSL
+            </a>
+            <span v-else class="desfecho__pergunta">
+              <span class="desfecho__rotulo">O termo foi enviado pelo painel?</span>
+              <button class="botao" type="button" :disabled="respondendoTermo"
+                      @click="responderTermoEnviado(true)">Sim</button>
+              <button class="botao botao--contorno" type="button"
+                      :disabled="respondendoTermo"
+                      @click="responderTermoEnviado(false)">Não</button>
+              <!-- ⚠️ Cancelar NÃO GRAVA NADA: a pergunta volta no próximo
+                   clique, e o card fica como estava. -->
+              <button class="botao botao--fantasma" type="button"
+                      :disabled="respondendoTermo"
+                      @click="perguntandoTermoEnviado = false">Cancelar</button>
+            </span>
+          </template>
+
           <!-- 🔵 A pergunta aparece NO LUGAR do botão, e não num terceiro
                diálogo empilhado: empilhar foi o que deixou o modal das
                observações atrás do card em 05/11. -->
@@ -871,6 +1009,14 @@ async function salvarRecado() {
                       :disabled="finalizando"
                       @click="perguntandoDesfecho = false">Cancelar</button>
             </span>
+            <!-- 🔵 02/12 — O TERCEIRO DESFECHO (migração 125): *"Os cards
+                 estão só desaparecendo após o finalizar, devem vir para cá"*.
+                 🚨 Sem ele a coluna *Não atendido* seria enfeite — nenhum gesto
+                 a alcançaria, porque nem *Resolvido* nem *Virou OS* significam
+                 "não atendido".
+                 ⚠️ A pergunta do Contratual (*"Há termo para gerar OS?"*) **não**
+                 ganha o terceiro: lá a pergunta tem duas respostas e os dois
+                 botões são o desenho dele de 23/11. -->
             <span v-else class="desfecho__pergunta">
               <span class="desfecho__rotulo">Resolvido?</span>
               <button class="botao" type="button" :disabled="finalizando"
@@ -878,6 +1024,9 @@ async function salvarRecado() {
               <button class="botao botao--contorno" type="button"
                       :disabled="finalizando"
                       @click="finalizar('virou_os')">Não resolvido</button>
+              <button class="botao botao--contorno" type="button"
+                      :disabled="finalizando"
+                      @click="finalizar('nao_atendido')">Não atendido</button>
               <button class="botao botao--fantasma" type="button"
                       :disabled="finalizando"
                       @click="perguntandoDesfecho = false">Cancelar</button>

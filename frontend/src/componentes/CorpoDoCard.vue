@@ -253,10 +253,16 @@ defineExpose({ ehExcecao, temOS })
     <span class="card__linha">
       <span class="card__ident">
         <!-- ⚠️ CHAMADO NÃO TEM NÚMERO DE OS, e a tela não inventa um: o que
-             identifica o chamado é o formulário de onde ele veio. -->
+             identifica o chamado é o formulário de onde ele veio.
+             🔵 02/12: e o `titulo` vem ANTES do formulário, para o card que
+             não nasce de formulário nenhum. 🚨 O *"Termo assinado"* da Operação
+             não tem solicitação (`ux_pipeline_card_solicitacao` é UNIQUE, então
+             ele não pode dividir a do card do Financeiro) -- sem esta linha
+             ele apareceria na coluna como *"Card 5731"*, e ninguém saberia o
+             que é sem abrir. -->
         <button v-if="!temOS" class="card__os" type="button"
                 @click.stop="$emit('abrir', card)">
-          {{ card.formulario || 'Card ' + card.id }}
+          {{ card.titulo || card.formulario || 'Card ' + card.id }}
         </button>
         <button v-else class="card__os" type="button"
                 @click.stop="$emit('abrir', card)">OS {{ numeroDaOS }}</button>

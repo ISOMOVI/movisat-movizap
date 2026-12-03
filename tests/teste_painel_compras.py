@@ -70,15 +70,25 @@ class TestAColunaUnica:
         # afrouxar: afirmar *"tem a coluna Em cotação"* deixaria passar uma
         # quinta que ninguém pediu, e coluna a mais muda o GESTO -- o
         # `<select>` de mover ganha um destino que não existe no desenho dele.
+        # 🔵 **02/12 — as duas finais genéricas entraram** (migração 125), por
+        # decisão dele: *"Os painéis de compras, financeiro e contratual, devem
+        # ter aquelas duas colunas finais"*. 🔴 Eu havia retido isto alegando
+        # que o nome era decisão dele — e ele deu a instrução **e os nomes** na
+        # mesma frase. ⚠️ *Comprado* ficou: é a conclusão com o nome do setor, e
+        # o card finalizado lá **não anda** (ver `pipeline.finalizar`).
         assert [c["titulo"] for c in colunas] == [
-            "Nova solicitação", "Em cotação", "Aprovado", "Comprado"]
+            "Nova solicitação", "Em cotação", "Aprovado", "Comprado",
+            "Atendimento feito", "Não atendido"]
         assert all(c["ativo"] for c in colunas)
         # 🚨 `final` SÓ NA ÚLTIMA. As três primeiras não são desfecho -- a
         # primeira é onde o card nasce, e as duas do meio são caminho. É o
         # `final` que diz ao quadro onde o card termina: marcar `Em cotação`
         # como final faria o contador de *"parado nesta etapa"* fechar no
         # meio do caminho.
-        assert [c["final"] for c in colunas] == [False, False, False, True]
+        # 🚨 TRES finais agora, e as tres ultimas: *Comprado* nao deixou de ser
+        # conclusao porque as duas genericas nasceram.
+        assert [c["final"] for c in colunas] == [
+            False, False, False, True, True, True]
         # ⚠️ E as duas colunas de situação do ERP ficam NULAS nas quatro:
         # preencher qualquer uma ligaria o semeador de OS a este painel, que
         # é justamente o *"sem vínculo de OS"* dele.
@@ -96,14 +106,16 @@ class TestAColunaUnica:
         q = paineis.quadro_da_aba("PNL_1.7")
         assert q["painel"] == "compras"
         assert q["titulo"] == "Compras"
-        # 🔵 27/11: as quatro, pela função que a rota usa.
+        # 🔵 27/11 + 02/12: as seis, pela função que a rota usa.
         assert [c["titulo"] for c in q["colunas"]] == [
-            "Nova solicitação", "Em cotação", "Aprovado", "Comprado"]
+            "Nova solicitação", "Em cotação", "Aprovado", "Comprado",
+            "Atendimento feito", "Não atendido"]
         # 🚨 E O `<select>` DE MOVER PASSA A TER DESTINO: a tela só o desenha
         # com mais de uma etapa (`etapas.length > 1`). Com uma só ele não
         # aparecia -- e é por isso que a ajuda da tela, que prometia
         # *"arraste o card"*, mentia em Compras até hoje.
-        assert len(q["etapas"]) == 4
+        # 🔵 02/12: QUATRO -> SEIS (migracao 125, as duas finais genericas).
+        assert len(q["etapas"]) == 6
         assert q["abas"] == [{"codigo_tela": "PNL_1.7", "titulo": "Compras"}]
 
 
@@ -121,10 +133,24 @@ class TestOFormulario:
         assert f["interno"] is True
         # 🚨 O *"sem vínculo de OS"* dele, escrito no banco.
         assert f["gera_os"] is False
-        # 🚨 NASCE DESLIGADO. Quem liga formulário é ele, pela FRM_1.1 -- e um
-        # teste que aceitasse `ativo = true` deixaria de acusar o dia em que
-        # alguém ligasse um formulário no lugar dele.
-        assert f["ativo"] is False
+        # 🚨 NASCEU DESLIGADO, e o motivo era bom: quem liga formulário é
+        # ele, pela FRM_1.1, e aceitar `ativo = true` deixaria de acusar o dia
+        # em que alguém ligasse um formulário no lugar dele.
+        #
+        # 🔵 **LIGADO EM 02/12, POR DECISÃO DELE:** *"no chat interno o botão
+        # para enviar o formulário de compras não está aparecendo - deve
+        # aparecer"*. 📏 E a medição mostrou por que o botão não aparecia: o
+        # COMPRAS era o ÚNICO formulário `interno`, então `internos()`, que é
+        # `WHERE ativo AND interno`, devolvia lista **vazia** -- não era o botão
+        # do Compras que faltava, era o menu inteiro.
+        #
+        # ⚠️ O nome do teste fala do NASCIMENTO e continua verdadeiro: ele
+        # nasceu desligado. O que mudou é o hoje, e o `interno`, o `gera_os` e
+        # o destino -- as três coisas que eram o desenho dele -- seguem presos
+        # acima e abaixo desta linha.
+        assert f["ativo"] is True, (
+            "o COMPRAS está desligado de novo: ele pediu o botão no chat "
+            "interno em 02/12, e desligado a lista de internos vem vazia")
         # ⚠️ Não vem do Bitrix: foi `INSERT` direto, e não
         # `gravar_definicao()`, que é idempotente pelo `bitrix_id`.
         assert f["bitrix_id"] is None

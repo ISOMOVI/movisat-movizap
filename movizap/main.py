@@ -5014,6 +5014,34 @@ def sugestao_do_credenciamento(
     return tecnico_ficha.sugestao_da_solicitacao(solicitacao_id)
 
 
+@app.post("/api/tecnicos/da-solicitacao/{solicitacao_id}/contato",
+          status_code=201)
+def contato_do_credenciamento(
+        solicitacao_id: int,
+        usuario: dict = Depends(auth.requer_tela("TEC_1.2"))):
+    """Garante o `contato_id` da solicitação de credenciamento.
+
+    🔵 02/12, dele: *"1 ok arrume"*, depois do retorno da Erika — *"o
+    formulário de credenciamento está só vinculando os valores dos serviços, o
+    restante não tá salvando na ficha do técnico"* — e do apontamento dele
+    sobre os dados de pagamento.
+
+    📏 **O bloqueio era este.** `CREDENCIAMENTO` tem `busca_cliente = false`, e
+    quem preenche é técnico NOVO: as duas solicitações que chegaram tinham
+    `contato_id` **nulo**, a lista mostrava *"sem contato ligado"*, o botão não
+    existia, e a sugestão — que sempre funcionou, com 21 campos, incluindo
+    `pagamento_dados` e `pagamento_forma` — era **inalcançável**.
+
+    🚨 **É `TEC_1.2`, a chave de ESCRITA da ficha, e não a `TEC_1.1` do menu.**
+    Esta rota pode **criar linha em `contato`** a partir de formulário público:
+    é a única porta nova para dentro do cadastro, e ela não fica atrás da
+    permissão de leitura. ⚠️ `POST` e não `GET` exatamente por isso — a de
+    sugestão ao lado é `GET` porque não grava nada.
+    """
+    return tecnico_ficha.resolver_contato(solicitacao_id,
+                                          atendente_id=usuario.get("id"))
+
+
 @app.get("/api/tecnicos")
 def listar_tecnicos(busca: str = "", estado: str | None = None,
                     com_ficha: bool | None = None,
@@ -6463,6 +6491,37 @@ def finalizar_chamado(card_id: int, dados: FinalizarChamado,
                               atendente_id=usuario.get("id"))
 
 
+class TermoEnviadoPeloPainel(BaseModel):
+    # ⚠️ Sem padrao: a pergunta tem duas respostas e nenhuma e a provavel.
+    # Com `= False`, um corpo vazio por engano geraria um card na Operacao.
+    enviado: bool
+
+
+@app.post("/api/paineis/financeiro/chamado/{card_id}/termo-enviado")
+def termo_enviado_pelo_painel(card_id: int, dados: TermoEnviadoPeloPainel,
+                              usuario: dict = Depends(auth.get_usuario)):
+    """🔵 02/12: *"No financeiro, depois de abrir a outra aba do FPSL para
+    subir o termo, abrir na tela do Movizap uma caixa de dialogo que pergunta:
+    'O termo foi enviado pelo painel?' SIM = move para coluna de finalizado /
+    NAO = gera um card de nova solicitacao para o Operacional chamado 'Termo
+    assinado'"*.
+
+    🚨 **A ORDEM E INVERTIDA EM RELACAO AO CONTRATUAL, e e o pedido dele.**
+    La (*"Ha termo para gerar OS?"*) a pergunta vem ANTES de abrir o FPSL, e o
+    "Sim" abre a aba e grava no mesmo clique. Aqui a pergunta vem DEPOIS,
+    porque ela e sobre o que a pessoa acabou de fazer la -- e por isso o gesto
+    de abrir o FPSL nao escreve nada: abrir e navegar.
+
+    ⚠️ **A PERMISSAO E A DA ABA DO CARD**, como as rotas vizinhas; que a aba
+    seja do Financeiro quem confere e o `pipeline.termo_enviado`, porque e
+    regra de negocio e nao de porta.
+    """
+    _exigir_aba((pipeline.aba_do_card(card_id) or {}).get("codigo_tela"),
+                usuario)
+    return pipeline.termo_enviado(card_id, dados.enviado,
+                                  atendente_id=usuario.get("id"))
+
+
 class TermoDoCard(BaseModel):
     # ⚠️ Nulo e legitimo: e como o operador LIMPA o campo.
     termo: str | None = None
@@ -6504,7 +6563,8 @@ def ficha_do_chamado(card_id: int,
                 usuario)
     card = banco.um(
         """SELECT c.id, c.aba_id, c.etapa_id, c.solicitacao_id, c.cliente_id,
-                  c.criado_em, c.desfecho, c.desfecho_em,
+                  c.criado_em, c.desfecho, c.desfecho_em, c.titulo,
+                  c.origem_card_id,
                   qa.nome AS desfecho_por_nome
              FROM pipeline_card c
              LEFT JOIN atendente qa ON qa.id = c.desfecho_por
@@ -6512,16 +6572,37 @@ def ficha_do_chamado(card_id: int,
     if not card:
         raise HTTPException(status_code=404, detail="Este chamado nao existe.")
 
+    # 🔵 02/12, dele: *"negativo, abre dentro do card ou com o link, como
+    # pedi"*. 🚨 O card *"Termo assinado"* nasce SEM solicitação
+    # (`ux_pipeline_card_solicitacao` é UNIQUE), então ele não tinha respostas
+    # nem anexos — a Operação só via o número do card de origem e tinha de
+    # **abrir o outro card** para chegar ao PDF. Agora a ficha segue o ponteiro
+    # e devolve as respostas e os anexos **neste** card.
+    # ⚠️ E DIZ QUE SÃO DE OUTRO CARD (`de_outro_card`): mostrar as respostas do
+    # Financeiro como se tivessem sido respondidas aqui seria a tela mentindo
+    # sobre a procedência (`M12`).
+    sid = card["solicitacao_id"]
+    do_outro = None
+    if not sid and card.get("origem_card_id"):
+        do_outro = banco.um(
+            """SELECT c.id, c.solicitacao_id, a.titulo AS aba_titulo
+                 FROM pipeline_card c JOIN painel_aba a ON a.id = c.aba_id
+                WHERE c.id = %s""", (card["origem_card_id"],))
+        sid = (do_outro or {}).get("solicitacao_id")
+
     chamado = None
-    if card["solicitacao_id"]:
-        d = formularios_mod.uma(card["solicitacao_id"])
+    if sid:
+        d = formularios_mod.uma(sid)
         if d:
             chamado = {
-                "solicitacao_id": card["solicitacao_id"],
+                "solicitacao_id": sid,
                 "formulario": d.get("formulario"),
                 # 🚨 Os campos com ROTULO, nunca as chaves do Bitrix.
                 "respostas": d.get("respostas") or [],
                 "anexos": d.get("anexos") or [],
+                "de_outro_card": ({"id": do_outro["id"],
+                                   "aba_titulo": do_outro["aba_titulo"]}
+                                  if do_outro else None),
             }
     return {
         "card": card,
@@ -6530,6 +6611,13 @@ def ficha_do_chamado(card_id: int,
         "observacoes": _recados_do_chamado(card["solicitacao_id"],
                                            eu=usuario.get("id")),
         "historico": pipeline.historico(card_id),
+        # 🔵 02/12: o PAR DE PONTEIROS (migracao 124). Quem abre o card do
+        # Financeiro ve que ele gerou o *"Termo assinado"*, e quem abre o
+        # *"Termo assinado"* ve de onde ele veio.
+        # 🚨 Sem isto o card gerado e um bilhete anonimo: *"Termo assinado"*
+        # de qual contrato? As respostas e o PDF moram na solicitacao do card de
+        # ORIGEM, porque `solicitacao_id` e UNIQUE e o card novo nao tem nenhuma.
+        "par": pipeline.par_do_card(card_id),
         "desfechos": pipeline.DESFECHOS,
     }
 
@@ -7383,16 +7471,40 @@ def baixar_anexo_da_solicitacao(solicitacao_id: int, arquivo_id: int,
     sendo a `FRM_1.1`, e "não achei aba" **não** vira "deixa passar".
     """
     if not registro_telas.pode_acessar(usuario, "FRM_1.1"):
-        _exigir_aba((pipeline.aba_da_solicitacao(solicitacao_id) or {}).get(
-            "codigo_tela"), usuario)
+        # 🔵 02/12: a lista cresceu para incluir a aba de todo card GERADO a
+        # partir do card desta solicitação (`origem_card_id`). 🚨 Sem isto, o
+        # card *"Termo assinado"* mostraria o anexo e o download daria **403**
+        # para quem tem a Operação -- tela certa, permissão de outro.
+        # ⚠️ Lista vazia continua sendo 403: *"não achei aba"* nunca vira
+        # *"deixa passar"*.
+        alcancam = pipeline.abas_que_alcancam_solicitacao(solicitacao_id)
+        if not any(registro_telas.pode_acessar(usuario, c) for c in alcancam):
+            raise HTTPException(
+                status_code=403, detail="Sem permissão para este card.")
     r = formularios_mod.arquivo(solicitacao_id, arquivo_id)
     if not r:
         raise HTTPException(status_code=404, detail="Anexo não encontrado.")
     caminho = pathlib.Path(r["caminho"])
     if not caminho.is_file():
         raise HTTPException(status_code=410, detail="O arquivo não está mais no disco.")
-    return FileResponse(caminho, filename=r["nome_original"],
-                        media_type=r["mime"] or "application/octet-stream")
+    # 🔵 02/12: *"link para baixar"* -- e PDF e imagem ABREM em vez de
+    # baixar. 📏 Medido nos 21 anexos de producao: **todos** sao PDF ou
+    # imagem, entao esta linha e o comportamento de 100% dos casos reais, e nao
+    # um refinamento teorico. ⚠️ O resto (`.xlsx`, `.docx`, `.csv`) continua
+    # baixando: abrir planilha no navegador nao abre nada.
+    #
+    # 🚨 O `mime` VEM DO BANCO E O CLIENTE O DECLAROU, entao ele nao decide
+    # abrir: a lista de tipos que abrem e escrita aqui. Deixar o `content-type`
+    # de quem envia escolher "inline" seria deixar a internet pedir para o
+    # navegador executar o que ela mandou.
+    tipo = (r["mime"] or "").lower()
+    abre = tipo == "application/pdf" or tipo in (
+        "image/png", "image/jpeg", "image/gif", "image/webp")
+    return FileResponse(
+        caminho, media_type=r["mime"] or "application/octet-stream",
+        headers={"content-disposition": '%s; filename="%s"' % (
+            "inline" if abre else "attachment",
+            (r["nome_original"] or "anexo").replace('"', ""))})
 
 
 class DesafioSempre(BaseModel):
