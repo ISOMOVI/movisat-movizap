@@ -136,9 +136,32 @@ class TestOModelo:
         🚨 A 15696 e a 677 são o caso especial: nelas ele pediu CAMPO DE TEXTO
         (Devolução / Rastreamento), que não é item de marcar -- por isso a
         15696 continua aqui mesmo depois de 11/11.
+
+        🚨 **A 16487 SAIU DESTA LISTA EM 03/12, E ISSO NÃO É AFROUXAR A TRAVA.**
+        Ela era verdadeira até hoje 09:45; então ele pediu, com estas palavras,
+        *"e sempre que ele abrir no OP - abrir com esse cheklist: Desativar
+        placa na Weso / Desativar placa na Oficina / Desativar Central 24h /
+        Desativar Chip de Dados"*. A regra mudou por decisão dele, não por
+        defeito -- é o mesmo caso da trava que parou de CONTAR em 17/11, quando
+        ele acrescentou 15 itens à 251 pela tela e a suíte ficou vermelha por
+        uso legítimo do sistema.
+
+        ⚠️ E as outras SEIS continuam aqui: tirar a lista inteira seria perder
+        a trava. O que a 16487 ganhou está medido por nome e ordem no
+        `TestOEscopoPorProblema`, não por "não está vazia".
         """
-        for etapa in (38, 16487, 15747, 16489, 15694, 16491, 15696):
+        for etapa in (38, 15747, 16489, 15694, 16491, 15696):
             assert checklist.modelos(etapa) == [], f"etapa {etapa}"
+
+    def test_a_16487_SO_tem_o_que_e_escopado_no_ressarcimento(self):
+        """🚨 A metade que a trava acima perdeu, e que é a que importa agora:
+        a 16487 não pode ganhar item **sem escopo**, porque item sem escopo
+        apareceria em toda OS daquela coluna -- instalação, manutenção,
+        rescisão. Era por isso que ela estava na lista de vazias."""
+        sem_escopo = [m for m in checklist.modelos(16487)
+                      if m["problema_id"] is None]
+        assert sem_escopo == [], (
+            "item sem escopo na 16487: ele vazaria para toda OS da coluna")
 
     def test_etapa_fora_das_17_recusa_com_frase(self):
         with pytest.raises(DadoInvalido) as e:
@@ -386,3 +409,139 @@ class TestComoTexto:
         texto = checklist.como_texto(OS2, ETAPA)
         assert "(None" not in texto
         assert "()" not in texto
+
+
+# ---------------------------------------------------------------------------
+# O ESCOPO POR PROBLEMA — migração 128 (03/12)
+# ---------------------------------------------------------------------------
+# 🔵 Pedido dele em 03/12, sobre o ressarcimento que passa a parar em
+# "Pendente de ação da Movisat": *"e sempre que ele abrir no OP - abrir com
+# esse cheklist: Desativar placa na Weso / Desativar placa na Oficina /
+# Desativar Central 24h / Desativar Chip de Dados"*.
+#
+# 🚨 O PERIGO QUE ESTE BLOCO GUARDA É O ITEM QUE VAZA. O modelo da 090 é por
+# SITUAÇÃO, e situação é COLUNA: sem escopo, os 4 itens do ressarcimento
+# apareceriam em TODA OS que passasse pela 16487 -- instalação, manutenção,
+# rescisão. 📏 Medido em 03/12: a 16487 tinha zero modelos e zero itens, então
+# o vazamento apareceria inteiro na primeira abertura, em cima de OS de
+# cliente.
+# ---------------------------------------------------------------------------
+ETAPA_RESSARC = 16487
+PROBLEMA_RESSARC = 7524
+OS3 = 99_901_103          # a OS "de ressarcimento"
+OS4 = 99_901_104          # uma OS qualquer na mesma coluna
+
+
+@pytest.fixture
+def escopo(base):
+    """Um modelo COM escopo e um SEM, na mesma etapa — é a única combinação em
+    que o vazamento aparece."""
+    def _limpar():
+        banco.executar(
+            "DELETE FROM checklist_item WHERE numero_os = ANY(%s)",
+            ([OS3, OS4],))
+        banco.executar("DELETE FROM checklist_modelo WHERE texto LIKE %s",
+                       (MARCA + "%",))
+    _limpar()
+    com = checklist.criar_modelo(ETAPA_RESSARC, f"{MARCA} so ressarcimento",
+                                 ordem=91, problema_id=PROBLEMA_RESSARC)
+    sem = checklist.criar_modelo(ETAPA_RESSARC, f"{MARCA} toda OS", ordem=92)
+    yield {"com": com, "sem": sem}
+    _limpar()
+
+
+def _meus_textos(numero_os, etapa=ETAPA_RESSARC):
+    return sorted(i["texto"] for i in checklist.itens(numero_os, etapa)
+                  if i["texto"].startswith(MARCA))
+
+
+class TestOEscopoPorProblema:
+    def test_a_migracao_128_poe_os_4_itens_dele_na_16487(self):
+        """🔵 Os quatro textos são dele, literais, e a ORDEM é a que ele
+        escreveu. 🚨 Se alguém apagar um, aqui reprova -- é a mesma régua da
+        trava do seed da 090."""
+        itens = [m for m in checklist.modelos(ETAPA_RESSARC,
+                                             incluir_inativos=True)
+                 if m["problema_id"] == PROBLEMA_RESSARC]
+        assert [i["texto"] for i in sorted(itens, key=lambda x: x["ordem"])] == [
+            "Desativar placa na Weso",
+            "Desativar placa na Oficina",
+            "Desativar Central 24h",
+            "Desativar Chip de Dados",
+        ]
+
+    def test_o_card_do_problema_recebe_os_DOIS_modelos(self, escopo):
+        """O escopado mais os sem escopo: quem é ressarcimento vê tudo o que
+        vale para ele."""
+        checklist.do_card(OS3, ETAPA_RESSARC, None, PROBLEMA_RESSARC)
+        assert _meus_textos(OS3) == [f"{MARCA} so ressarcimento",
+                                     f"{MARCA} toda OS"]
+
+    def test_card_de_OUTRO_problema_NAO_recebe_o_escopado(self, escopo):
+        """🚨 A TRAVA QUE IMPORTA MAIS. Apagar o filtro do `do_card` faz esta
+        reprovar -- e é o defeito que poria "Desativar placa na Weso" numa OS
+        de instalação."""
+        checklist.do_card(OS4, ETAPA_RESSARC, None, 11701)
+        assert _meus_textos(OS4) == [f"{MARCA} toda OS"]
+
+    def test_problema_NULO_nao_e_curinga(self, escopo):
+        """🚨 Nulo é "não sei qual é o problema desta OS", não "todos". Tratar
+        como curinga daria a lista do ressarcimento a qualquer card cuja
+        origem não soubesse informar o problema -- e o card da solicitação sem
+        OS é exatamente esse caso."""
+        checklist.do_card(OS4, ETAPA_RESSARC, None, None)
+        assert _meus_textos(OS4) == [f"{MARCA} toda OS"]
+
+    def test_o_modelo_sem_escopo_continua_valendo_para_todos(self, escopo):
+        """⚠️ A regressão dos 34 modelos de antes da 128: quem não tem escopo
+        não pode ter mudado de comportamento."""
+        assert escopo["sem"]["problema_id"] is None
+        checklist.do_card(OS3, ETAPA_RESSARC, None, PROBLEMA_RESSARC)
+        checklist.do_card(OS4, ETAPA_RESSARC, None, 11701)
+        assert f"{MARCA} toda OS" in _meus_textos(OS3)
+        assert f"{MARCA} toda OS" in _meus_textos(OS4)
+
+    def test_a_ordem_do_item_novo_e_dentro_do_ESCOPO(self, escopo):
+        """⚠️ Sem isto o primeiro item da lista do ressarcimento nasceria com
+        a ordem seguinte à dos itens que ele não vê."""
+        novo = checklist.criar_modelo(ETAPA_RESSARC, f"{MARCA} outro escopado",
+                                      problema_id=PROBLEMA_RESSARC)
+        assert novo["ordem"] == 92     # o maior DO ESCOPO (91) mais um
+
+
+class TestOSeloNaoMenteSobreOEscopo:
+    def test_tem_lista_e_verdade_so_para_o_problema_certo(self, escopo):
+        """🚨 `M12`. Medir o selo só pela situação acenderia a pílula
+        *"checklist"* em TODA OS da 16487 -- com zero item dentro, porque o
+        `do_card` filtra. Prometer lista e abrir vazio é tela que mente.
+
+        Forjar o defeito (voltar o selo a olhar só a situação) faz esta
+        reprovar na segunda asserção."""
+        escopos = checklist.escopos_com_modelo()
+        assert checklist.tem_lista(escopos, ETAPA_RESSARC,
+                                   PROBLEMA_RESSARC) is True
+        assert checklist.tem_lista(escopos, ETAPA_RESSARC, 11701) is True
+
+    def test_etapa_que_SO_tem_item_escopado_nao_acende_para_os_outros(self):
+        """⚠️ O caso real da 16487 em produção: lá só existem os 4 itens do
+        ressarcimento, nenhum sem escopo. Então a OS de instalação não pode
+        ganhar selo nenhum."""
+        escopos = {(ETAPA_RESSARC, PROBLEMA_RESSARC)}
+        assert checklist.tem_lista(escopos, ETAPA_RESSARC,
+                                   PROBLEMA_RESSARC) is True
+        assert checklist.tem_lista(escopos, ETAPA_RESSARC, 11701) is False
+        assert checklist.tem_lista(escopos, ETAPA_RESSARC, None) is False
+
+    def test_card_de_chamado_sem_situacao_nao_tem_lista(self):
+        """⚠️ `situacao_id` nulo é o card de chamado: ele não tem etapa do ERP,
+        e o selo tem de devolver falso em vez de adivinhar."""
+        escopos = {(ETAPA_RESSARC, None)}
+        assert checklist.tem_lista(escopos, None, None) is False
+
+    def test_etapas_com_modelo_continua_ORDENAVEL(self):
+        """🚨 O CONTRATO ANTIGO NÃO PODE MUDAR: a rota dos modelos faz
+        `sorted(etapas_com_modelo())`, e um conjunto de tuplas com `None`
+        dentro estouraria ao comparar `None` com um id. Foi por isso que o
+        escopo ganhou função própria em vez de mudar esta."""
+        assert sorted(checklist.etapas_com_modelo())
+        assert all(isinstance(s, int) for s in checklist.etapas_com_modelo())

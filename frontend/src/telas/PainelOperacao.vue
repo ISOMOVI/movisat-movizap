@@ -625,8 +625,17 @@ async function carregarChecklist(card) {
   if (!card?.numero_ordem || !card?.situacao_id) return
   carregandoCheck.value = true
   try {
+    /* 🔵 03/12: o PROBLEMA vai junto — é o escopo do checklist (migração 128).
+       🚨 Sem ele o card do ressarcimento abriria SEM os 4 itens dele, porque o
+       servidor só manda os itens sem escopo quando não sabe o problema. E o
+       campo `problema` chega no card desde a mesma data: ele já vinha da ponte
+       e era descartado. ⚠️ Nulo é legítimo (OS sem problema cadastrado), e aí
+       o parâmetro não vai — o servidor trata a ausência, não um `undefined`
+       dentro da URL. */
+    const escopo = card.problema ? `&problema_id=${card.problema}` : ''
     const r = await api.get('/api/paineis/operacao/checklist'
-      + `?numero_os=${card.numero_ordem}&situacao_id=${card.situacao_id}`)
+      + `?numero_os=${card.numero_ordem}&situacao_id=${card.situacao_id}`
+      + escopo)
     checklist.value = r.itens || []
   } catch (e) {
     erroDoCheck.value = e?.message || 'Não deu para ler o checklist.'

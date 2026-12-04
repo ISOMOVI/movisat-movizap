@@ -4422,3 +4422,50 @@ registrada. **12** da Operacao **ficaram**: aquela aba so tem *Chamados* e
 **Travas:** `tests/teste_card_anda_ao_finalizar.py` (14) · e cinco listas exatas
 estendidas em `teste_painel_contratual.py` (6->8 colunas, 3->5 fins) e
 `teste_painel_compras.py` (4->6 colunas, 1->3 finais, 4->6 etapas no quadro).
+
+---
+
+## Migração 128 — o checklist pode ser de UM PROBLEMA, não só da etapa
+
+🔵 03/12, dele, sobre a OS de ressarcimento que passa a parar em "Pendente de
+ação da Movisat": *"e sempre que ele abrir no OP - abrir com esse cheklist:
+Desativar placa na Weso / Desativar placa na Oficina / Desativar Central 24h /
+Desativar Chip de Dados"*, e *"pode adicionar na tela de cheklist tbm"*.
+
+**`checklist_modelo.problema_id`** (integer, anulável) — o problema da OS a que
+o item se aplica.
+
+| valor | sentido |
+|---|---|
+| **NULO** | toda OS daquela situação — é o comportamento da 090, e é o dos 34 modelos que já existiam |
+| **7524** | só a OS de ressarcimento |
+
+🚨 **POR QUE A COLUNA, E NÃO QUATRO LINHAS NA 16487.** O modelo da 090 é
+chaveado por situação, e situação é **coluna**: pendurar os 4 itens em 16487 sem
+escopo os poria em toda OS que passasse por ali — instalação, manutenção,
+rescisão. 📏 Medido em 03/12: a 16487 tinha **zero** modelos e **zero** itens,
+então o vazamento apareceria inteiro na primeira abertura, em cima de OS de
+cliente.
+
+🚨 **`checklist_item` NÃO MUDOU, e isto foi LIDO antes de ser afirmado**
+(`pg_constraint`, não suposição): o `checklist_item_modelo_uma_vez
+UNIQUE (numero_os, situacao_id, de_modelo_id)` já carrega o escopo dentro do
+`de_modelo_id`, então a cópia idempotente continua idempotente sem uma linha de
+alteração. Eu ia mexer nela e **não precisava** — o `M15` economizou meia
+migração.
+
+⚠️ **O índice virou `(situacao_id, problema_id, ordem) WHERE ativo`** (DROP +
+CREATE): dois índices sobre a mesma consulta fariam o planejador escolher um e
+o outro só custaria escrita.
+
+⚠️ **`problema_id` sem chave estrangeira**, pela mesma régua do `situacao_id` da
+090: o catálogo de problemas vive no Harmonit, não em tabela nossa.
+
+🚨 **NULO NÃO É CURINGA NA LEITURA.** No `do_card`, `problema_id = None`
+significa *"não sei qual é o problema desta OS"* e traz **só** os itens sem
+escopo. Tratar como curinga daria a lista do ressarcimento a qualquer card cuja
+origem não soubesse informar o problema — e o card de solicitação sem OS é
+exatamente esse caso.
+
+⚠️ **O escopo não se edita**, só se desativa: mudar o `problema_id` de um item
+já copiado faria a lista de um card mudar de dono sem que ninguém pedisse.

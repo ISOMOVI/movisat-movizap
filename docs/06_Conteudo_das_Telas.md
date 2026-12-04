@@ -8178,6 +8178,38 @@ aparece** mais na fonte daquelas rotas.
 
 ---
 
+### 🔵 03/12 — o escopo do checklist, na `CFG_17.1` e no card
+
+| texto | onde |
+|---|---|
+| *"só Ressarcimento"* (selo âmbar) | `ChecklistDeCards.vue`, na linha de cada item escopado |
+| *"Toda OS desta etapa"* / *"Só Ressarcimento"* | o `<select>` do campo de acrescentar, na `CFG_17.1` |
+| *"[ressarcimento] O.S. N movida automaticamente do Financeiro para Pendente de ação da Movisat."* | observação do card, nos **dois** painéis |
+
+🚨 **O selo do escopo tem de aparecer.** Sem ele a etapa 16487 mostraria 4 itens
+que, na operação, só surgem no ressarcimento — e quem editasse concluiria que
+toda OS daquela coluna os recebe.
+
+🚨 **O TEXTO DA OBSERVAÇÃO MUDOU PORQUE O GESTO MUDOU** (`M12`). Ele dizia
+*"Card aberto a partir da O.S. N, que nasceu no Financeiro"*, e a rotina deixou
+de abrir card nenhum em 03/12. ⚠️ E ele fala do **movimento**, não de um dos
+lados, de propósito: `os_observacao` é chaveada por `numero_os`, então a mesma
+frase é lida no card do Financeiro e no da Operação — e assim é verdadeira nos
+dois.
+
+⚠️ **O escopo é declarado no servidor** (`ESCOPOS_DO_CHECKLIST` em `main.py`), e
+não no frontend: um id de problema do Harmonit escrito na tela seria uma segunda
+fonte para a mesma lista. Escopo sem nome cadastrado aparece como
+*"problema N"* — id cru, nunca em branco, que é a régua do grid do FPSL para
+estado desconhecido.
+
+⚠️ **A `.pilula--escopo` é declarada no próprio componente**: a `.pilula` é
+scoped por componente nesta casa, e herdar deixaria o selo sem estilo — e
+nenhuma trava pegaria, porque o jsdom não faz layout. A regra do `<select>`
+precisa do `.etapa__novo` na frente, senão a vizinha
+`.etapa__novo .campo__entrada { flex: 1 1 14rem }` ganha por especificidade e
+empurra o botão para a linha de baixo.
+
 ## `CFG_16.1` Disparos Operação — 11/11
 
 📘 O modelo está no `docs/02` (`etapa_mensagem`, migração 102).

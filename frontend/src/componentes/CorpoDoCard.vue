@@ -345,6 +345,21 @@ defineExpose({ ehExcecao, temOS })
         <!-- 🚨 FINALIZADA É AVISO, não decoração: sem esta marca ficaria
              indistinguível de uma OS viva na mesma coluna. -->
         <span v-if="card.finalizada" class="card__alerta">finalizada</span>
+
+        <!-- 🚨 03/12: O CARD QUE O ERP NÃO DEVOLVE MAIS. Até hoje ele não
+             aparecia -- a OS 17120 esteve 21 dias invisível porque a ponte
+             deixou de listá-la e o quadro a pulava. 🔵 Decisão dele:
+             *"desenhar com o que o banco tem"*.
+             🚨 E O AVISO É OBRIGATÓRIO, não enfeite: sem ele o card aparece
+             com cliente, placa e previsão em branco e nada diz por quê -- quem
+             olha conclui que o cadastro está furado. É `M12` ao contrário: a
+             tela cala sobre o que ela própria não sabe. -->
+        <span v-if="card.os_fora_da_ponte" class="card__alerta"
+              title="A O.S. não vem mais na leitura do Harmonit: finalizada ou
+                     fora da faixa lida. Os campos vazios são isso, não falta
+                     de cadastro.">
+          O.S. fora da leitura do Harmonit
+        </span>
       </span>
 
       <!-- 🚨 *"PREVISÃO"*, e não *"prazo"*: medido, a OS do Harmonit tem UM

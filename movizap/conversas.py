@@ -363,16 +363,40 @@ def _nome_para_cadastro(nome_whatsapp: str | None, telefone: str) -> str:
     return limpo if any(ch.isalnum() for ch in limpo) else telefone
 
 
-def _telefone_do_vcard(vcard: str) -> str | None:
-    """A primeira linha `TEL` do vCard, sem o resto do protocolo em volta.
+# 🚨 O PREFIXO DE GRUPO É OPCIONAL E NÃO SE PODE TIRAR DAQUI.
+# O vCard 3.0 permite agrupar propriedades por um nome seguido de ponto
+# (RFC 2426 §3): o WhatsApp usa isso para parear telefone com rótulo, e
+# manda `item1.TEL;waid=...:+55 11 92144-6374` junto de
+# `item1.X-ABLabel:Celular`. Telefone SEM rótulo vem como `TEL;...`, sem
+# prefixo nenhum. Os dois formatos são reais e os dois têm de casar.
+_LINHA_TEL = re.compile(r"^(?:[A-Za-z0-9-]+\.)?TEL[^:\n]*:(.+)$", re.MULTILINE)
 
-    Formato real (medido em 15/09): `TEL;type=CELL;type=VOICE;waid=...:+55
-    11 94716-3809`. O que interessa vem depois do ÚLTIMO `:` da linha.
+
+def _telefones_do_vcard(vcard: str) -> list[str]:
+    """TODOS os telefones do vCard, sem o resto do protocolo em volta.
+
+    Formatos reais, os dois medidos em produção:
+    - sem rótulo (15/09): `TEL;type=CELL;type=VOICE;waid=...:+55 11 94716-3809`
+    - com rótulo (03/12): `item1.TEL;waid=...:+55 11 92144-6374`
+
+    O que interessa vem depois do PRIMEIRO `:` que fecha os parâmetros.
+
+    🚨 ACHADO PELO RELATO DA CLAUDIA (03/12): a regex de 15/09 era
+    `^TEL[^:\n]*:(.+)$`, ancorada no início da linha, e o contato encaminhado
+    chegava SEM número na tela. O payload tinha o telefone -- o `item1.` na
+    frente é que derrubava a busca. 📏 Dos 27 payloads de contato vivos no
+    `webhook_evento` naquele dia, **17 usavam `itemN.TEL`** e 10 `TEL` direto:
+    a regex antiga via 37%. Nenhum tinha vCard sem `TEL`, então "contato sem
+    número" nunca foi caso real -- era sempre isto.
+
+    🚨 DEVOLVE LISTA, NÃO O PRIMEIRO. Contato com dois números dá duas linhas
+    (`item1.TEL` e `item2.TEL`) e mostrar só uma faz a tela afirmar um número
+    onde há dois. Omissão também é tela que mente, a mesma regra de
+    `contatos_da_empresa`. 📏 2 dos 27 payloads tinham `item2.TEL`.
     """
     if not vcard:
-        return None
-    m = re.search(r"^TEL[^:\n]*:(.+)$", vcard, re.MULTILINE)
-    return m.group(1).strip() if m else None
+        return []
+    return [achado.strip() for achado in _LINHA_TEL.findall(vcard) if achado.strip()]
 
 
 def _texto_do_contato(valor: dict) -> str | None:
@@ -392,9 +416,8 @@ def _texto_do_contato(valor: dict) -> str | None:
     telefones = []
     for item in itens:
         if isinstance(item, dict):
-            tel_extraido = _telefone_do_vcard(item.get("vcard") or "")
-            if tel_extraido:
-                telefones.append(tel_extraido)
+            # `extend`, não `append`: um vCard pode trazer mais de um número.
+            telefones.extend(_telefones_do_vcard(item.get("vcard") or ""))
     return f"{nome} — {', '.join(telefones)}" if telefones else nome
 
 

@@ -5986,8 +5986,14 @@ class MarcaDoChecklist(BaseModel):
 @app.get("/api/paineis/operacao/checklist")
 def checklist_do_card(numero_os: int = Query(..., ge=1),
                       situacao_id: int = Query(..., ge=1),
+                      problema_id: int | None = Query(None, ge=1),
                       usuario: dict = Depends(auth.requer_tela("PNL_1.1"))):
     """A lista daquele card naquela etapa, criada do modelo na primeira vez.
+
+    🔵 03/12: `problema_id` é o ESCOPO (migração 128), e a tela o manda do
+    próprio card (`card.problema`). ⚠️ OPCIONAL de propósito: sem ele vêm só
+    os itens sem escopo, que é o comportamento de antes da 128 -- e não a
+    lista de outro problema.
 
     ⚠️ É um GET que ESCREVE na primeira abertura, e isso é consciente: a cópia
     é idempotente (`UNIQUE` + `ON CONFLICT DO NOTHING`), então abrir dez vezes
@@ -5996,8 +6002,9 @@ def checklist_do_card(numero_os: int = Query(..., ge=1),
     sem lista.
     """
     return {"numero_os": numero_os, "situacao_id": situacao_id,
+            "problema_id": problema_id,
             "itens": checklist.do_card(numero_os, situacao_id,
-                                       usuario.get("id"))}
+                                       usuario.get("id"), problema_id)}
 
 
 @app.post("/api/paineis/operacao/checklist/item", status_code=201)
@@ -6096,6 +6103,12 @@ def ver_checklist_de_cards(
     ⚠️ Traz o item DESATIVADO também, marcado: ele continua no card de quem já o
     tinha (regra da 090), então esconder aqui faria a tela mentir sobre o que
     existe.
+
+    🔵 03/12, dele: *"pode adicionar na tela de cheklist tbm"* -- cada item leva
+    o `problema_id` (migração 128), e a tela mostra o escopo. 🚨 O ESCOPO TEM DE
+    APARECER: sem ele a 16487 mostraria 4 itens que, na operação, só surgem no
+    ressarcimento -- e quem editasse concluiria que toda OS daquela coluna os
+    recebe.
     """
     por_etapa: dict = {}
     for m in checklist.modelos(incluir_inativos=True):
@@ -6106,7 +6119,17 @@ def ver_checklist_de_cards(
              "itens": por_etapa.get(sid, [])}
             for sid, nome in paineis_mod.SITUACOES
         ],
+        # 🔵 Os escopos que existem, com o nome que o operador reconhece --
+        # a tela não inventa rótulo para um id de problema do Harmonit.
+        "escopos": ESCOPOS_DO_CHECKLIST,
     }
+
+
+# 🔵 03/12: o nome de cada escopo de checklist, para a `CFG_17.1` escrever uma
+# palavra em vez de um id cru. ⚠️ Lista curta e explícita, não tabela: hoje é
+# UM escopo, e inventar cadastro para um item seria mais código do que regra.
+# 🚨 Escopo sem nome aqui aparece como *"problema N"* na tela, nunca escondido.
+ESCOPOS_DO_CHECKLIST = [{"problema_id": 7524, "nome": "Ressarcimento"}]
 
 
 class ModeloDoChecklist(BaseModel):
@@ -6114,6 +6137,10 @@ class ModeloDoChecklist(BaseModel):
     texto: str = Field(min_length=1, max_length=200)
     ordem: int = 0
     ativo: bool = True
+    # 🔵 03/12 (migração 128): o escopo. ⚠️ NULO é "toda OS desta etapa", que é
+    # o comportamento de sempre -- a tela só manda valor quando a linha que
+    # está sendo editada já é escopada.
+    problema_id: int | None = None
 
 
 @app.post("/api/paineis/operacao/checklist/modelo", status_code=201)
@@ -6128,7 +6155,7 @@ def criar_modelo_do_checklist(
     passou a existir -- antes dela não havia tela nenhuma para esta rota, e a
     Geral era o lugar menos errado."""
     return checklist.criar_modelo(dados.situacao_id, dados.texto,
-                                  dados.ordem or None)
+                                  dados.ordem or None, dados.problema_id)
 
 
 @app.put("/api/paineis/operacao/checklist/modelo/{modelo_id}")

@@ -486,6 +486,23 @@ def quadro(painel: str, so_abertas: bool = True,
         colunas.insert(onde + 1 if onde is not None else len(colunas), coluna)
 
     por_chave = {c["chave"]: c for c in colunas}
+    # 🚨 AS COLUNAS NOSSAS SE ACHAM PELO `etapa_id`, NUNCA REMONTANDO A CHAVE.
+    #
+    # 📏 03/12: ESTE DICIONÁRIO NASCEU DE UM CARD ENGOLIDO. O `_colocar`
+    # procurava a coluna por `f"e{etapa_id}"`, mas a `Chamados` troca a chave
+    # dela por `CHAVE_CHAMADOS` ("chamados") logo acima -- então `"e1"` NUNCA
+    # existia no `por_chave`. A OS caía no teste seguinte, 15746 está em
+    # `SITUACOES_REENDERECADAS`, e o card voltava contado como "noutro painel".
+    # ⚠️ Os 5 cards de ressarcimento ficaram INVISÍVEIS por 21 dias (12/11 a
+    # 03/12) com linha no banco e nenhuma coluna na tela -- quem achou foi ELE,
+    # olhando o painel. A `Serviço Realizado` escapou só porque a chave dela
+    # continuou `e2322`.
+    #
+    # 🚨 A LIÇÃO, e é por isso que o dicionário existe em vez de um `if`: quem
+    # CRIA a chave e quem a PROCURA eram dois lugares diferentes do mesmo
+    # arquivo, e nada os prendia juntos. Indexar pelo `etapa_id` -- que é o
+    # dado, não o rótulo -- tira a chance de divergirem outra vez.
+    por_etapa_nossa = {c["etapa_id"]: c for c in colunas if c.get("etapa_id")}
 
     # 🚨 AS OS QUE ESTÃO NUMA ETAPA NOSSA NÃO VÃO PARA A COLUNA DA SITUAÇÃO
     # DELAS. É o card com duas posições: a OS segue em 1316 no Harmonit e o
@@ -532,7 +549,10 @@ def quadro(painel: str, so_abertas: bool = True,
         """
         etapa_nossa = os_em_etapa_nossa.get(card.get("numero_ordem"))
         if etapa_nossa:
-            alvo = por_chave.get(f"e{etapa_nossa}")
+            # 🚨 PELO `etapa_id`, não pela chave remontada -- ver o comentário
+            # do `por_etapa_nossa`. Foi uma chave de texto aqui que engoliu os
+            # 5 cards de ressarcimento por 21 dias.
+            alvo = por_etapa_nossa.get(etapa_nossa)
             if alvo is not None:
                 # ⚠️ O card leva a situação REAL do ERP junto: é ela que a
                 # trava de concorrência compara quando alguém o mover de volta.
@@ -608,6 +628,13 @@ def quadro(painel: str, so_abertas: bool = True,
             "numero_ordem": numero,
             "situacao_id": o.get("situacao_id"),
             "situacao_em": None,
+            # 🔵 03/12: O PROBLEMA DA OS, e ele já vinha na resposta da ponte
+            # sendo JOGADO FORA -- a mesma história do `tipo_nome` e do termo.
+            # 🚨 É ele que diz de que tipo é a OS sem custar uma leitura: a
+            # triagem do ressarcimento (`problema 7524`) existe por causa
+            # disso, e agora o checklist escopado também. ⚠️ Nulo é normal:
+            # OS antiga pode não ter problema cadastrado.
+            "problema": o.get("problema"),
             # 🚨 O que só a OS sabe, e que o card de solicitação não tinha:
             "tipo_nome": o.get("tipo_nome"),
             "status_str": o.get("status_str"),
@@ -671,14 +698,30 @@ def quadro(painel: str, so_abertas: bool = True,
     # 🚨 E O CARD DE CHAMADO SO ENTRA NA COLUNA DELE: card com `numero_os` ja
     # foi colocado pelo `_colocar`, junto da OS -- aqui entram so os que nao
     # tem OS, que e o que faz deles um chamado.
+    #
+    # 📏 03/12: E O CARD ORFAO, QUE NAO ERA NEM UM NEM OUTRO. "Card com OS ja
+    # foi colocado pelo `_colocar`" vale quando a OS VEM na lista da ponte. Se
+    # ela nao vem -- finalizada com o interruptor ligado, anterior a data
+    # matriz, ou a ponte fora do ar --, o `_colocar` nunca foi chamado para
+    # ela, este laco a pulava pelo `numero_os`, e o `fora_do_quadro` nao a
+    # contava (ele conta OS SEM COLUNA, nao card sem OS na lista).
+    # ⚠️ Era o caso da OS 17120: card ABERTO e invisivel desde 12/11.
+    # 🔵 Decisao dele, 03/12: *"desenhar com o que o banco tem"* -- o card
+    # aparece com cliente, termo e placas guardados, e `os_fora_da_ponte`
+    # diz a verdade sobre o resto.
+    # 🚨 `vistos` RECEBE O NUMERO: sem isso o laco das solicitacoes, logo
+    # abaixo, desenharia a mesma OS uma segunda vez.
     if etapas_nossas:
         aba_nossa = pipeline.aba_por_codigo(ABA_DA_OPERACAO)
         por_etapa = {e["id"]: e for e in etapas_nossas}
         if aba_nossa:
             for c in pipeline.cards_da_aba(aba_nossa["id"],
                                            teto=TETO_CARDS_POR_COLUNA):
-                if c.get("numero_os"):
+                numero_do_card = c.get("numero_os")
+                if numero_do_card and numero_do_card in vistos:
                     continue
+                if numero_do_card:
+                    vistos.add(numero_do_card)
                 # 🚨 O FILTRO "SO AS ABERTAS" ALCANCA O CHAMADO desde 12/11.
                 # 🔵 Dele: *"por estarem inativos, o filtro na tela nao deveria
                 # exibi-los, pois so exibe abertos"*.
@@ -695,11 +738,13 @@ def quadro(painel: str, so_abertas: bool = True,
                 etapa = por_etapa.get(c["etapa_id"])
                 if not etapa:
                     continue
-                chave = (CHAVE_CHAMADOS if etapa["titulo"] == "Chamados"
-                         else f"e{etapa['id']}")
-                alvo = por_chave.get(chave)
+                # 🚨 O MESMO INDICE POR `etapa_id` do `_colocar`: enquanto
+                # havia dois jeitos de achar a coluna, um deles estava errado.
+                alvo = por_etapa_nossa.get(etapa["id"])
                 if alvo is not None:
-                    alvo["cards"].append(_card_do_chamado(c, nomes))
+                    alvo["cards"].append(
+                        _card_do_chamado(c, nomes,
+                                         fora_da_ponte=bool(numero_do_card)))
 
     # ---- os cards das nossas solicitações que a ponte não trouxe ---------
     for linha in linhas:
@@ -735,6 +780,10 @@ def quadro(painel: str, so_abertas: bool = True,
             # 🚨 NULOS DE PROPÓSITO: estes campos vêm da OS, e esta OS não veio
             # na lista da ponte. Preencher com o que o nosso banco "acha" seria
             # inventar estado do ERP.
+            # ⚠️ `problema` nulo tem consequência VISÍVEL desde 03/12: sem ele
+            # o card não ganha checklist escopado. É o certo -- não se adivinha
+            # o problema de uma OS que o ERP não devolveu.
+            "problema": None,
             "tipo_nome": None,
             "status_str": None,
             "finalizada": None,
@@ -804,7 +853,11 @@ def quadro(painel: str, so_abertas: bool = True,
             except (TypeError, ValueError):
                 continue    # sem número de OS não há checklist a contar
     marcas = checklist.resumo(numeros_de_card) if numeros_de_card else {}
-    etapas_com_lista = checklist.etapas_com_modelo()
+    # 🔵 03/12: PARES `(situacao, problema)`, não só situações — ver
+    # `checklist.escopos_com_modelo`. 🚨 A situação 16487 ganhou os 4 itens do
+    # ressarcimento (`problema 7524`) e, medindo só pela situação, a pílula
+    # *"checklist"* acenderia em TODA OS daquela coluna com zero item dentro.
+    escopos_com_lista = checklist.escopos_com_modelo()
     for col in colunas:
         for card in col["cards"]:
             try:
@@ -815,10 +868,11 @@ def quadro(painel: str, so_abertas: bool = True,
             # 🚨 "tem lista e ninguém abriu ainda" é diferente de "não tem
             # lista nenhuma": o primeiro mostra "0 de N", o segundo não mostra
             # nada. Sem este campo a tela não conseguiria dizer a diferença.
-            # ⚠️ Card de chamado nao tem checklist: `situacao_id` e nulo, e
-            # `_etapa_conhecida` do checklist exige uma das 17. Nao foi pedido,
-            # e forcar faria o checklist tratar a coluna nova como etapa do ERP.
-            card["tem_checklist"] = card.get("situacao_id") in etapas_com_lista
+            # ⚠️ Card de chamado continua sem checklist: `situacao_id` nulo, e
+            # o `tem_lista` devolve falso para nulo em vez de adivinhar.
+            card["tem_checklist"] = checklist.tem_lista(
+                escopos_com_lista, card.get("situacao_id"),
+                card.get("problema"))
 
     return {
         "painel": painel,
@@ -863,7 +917,8 @@ def _etapa_dos_chamados() -> dict | None:
     return pipeline.etapa_dos_chamados()
 
 
-def _card_do_chamado(c: dict, nomes: dict, da_os: dict | None = None) -> dict:
+def _card_do_chamado(c: dict, nomes: dict, da_os: dict | None = None,
+                     fora_da_ponte: bool = False) -> dict:
     """O card de um chamado, no MESMO contrato de chaves do card de OS.
 
     🚨 O CONTRATO E UNICO DE PROPOSITO: a tela desenha um card so, e um
@@ -959,6 +1014,14 @@ def _card_do_chamado(c: dict, nomes: dict, da_os: dict | None = None) -> dict:
         "placas": (da_os or {}).get("placas") or [],
         "tecnicos": (da_os or {}).get("tecnicos") or [],
         "visto_em": (da_os or {}).get("visto_em"),
+        # 🔵 03/12: o problema da OS, no MESMO contrato do card do quadro.
+        "problema": (da_os or {}).get("problema"),
+        # 🚨 O CARD TEM OS E O ERP NAO A DEVOLVE MAIS -- e a tela DIZ isso.
+        # 📏 03/12: sem este campo o card da OS 17120 era desenhado igual aos
+        # outros e os nulos acima pareceriam defeito de leitura, quando o fato
+        # e que a OS saiu da lista (finalizada, ou anterior a data matriz).
+        # ⚠️ `False` no chamado de verdade, que nao tem OS para faltar.
+        "os_fora_da_ponte": bool(fora_da_ponte),
         # 🔵 11/11: *"controle de atraso o contador de tempo de etapa"*.
         # 🚨 ERA `None` FIXO, E A TELA DIZIA "não medido" EM TODO CARD DE
         # CHAMADO -- o contador existia no `PainelOperacao.vue` desde o Bloco C

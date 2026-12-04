@@ -2148,3 +2148,80 @@ consertos meus terem sido no lugar errado.
 🚨 **A conclusão honesta de 29/10:** com **1971 Python + 620 JS verdes**, ele
 achou **8 defeitos** abrindo a tela. O placar prende regressão; **não** prende
 tela quebrada. É o `M9`, e hoje ele se provou oito vezes.
+
+---
+
+## 🚨 03/12 — O CARD QUE EXISTIA E A TELA NÃO DESENHAVA (21 dias)
+
+🔵 Ele: *"preciso saber se esta gerando o card no OP - parece que não"*.
+📏 **Gerava.** Os 5 cards de ressarcimento tinham linha em `pipeline_card`, na
+coluna `Chamados` da Operação, e **nenhuma coluna da tela os mostrava** —
+desde 12/11.
+
+### A causa, em quatro passos
+
+1. a coluna `Chamados` é montada com a chave **`"chamados"`** (`CHAVE_CHAMADOS`,
+   `paineis.py`), que é a chave histórica usada pelo arrasto e pelas travas;
+2. o `_colocar` procurava a coluna **remontando** a chave: `f"e{etapa_id}"` =
+   `"e1"`. Nunca existia no `por_chave`;
+3. não achando, ele caía no teste seguinte — e **15746 está em
+   `SITUACOES_REENDERECADAS`** —, somava `noutro_painel` e **retornava sem
+   desenhar**;
+4. o laço dos cards de chamado pulava o card (`if c.get("numero_os")`), porque
+   confiava que o `_colocar` já o tinha colocado.
+
+🚨 **E `fora_do_quadro` não o contava**: ele conta OS **sem coluna**, e esta
+tinha coluna — só não era alcançada. A tela dizia *"está noutro painel"*, que
+era falso.
+
+⚠️ **A `Serviço Realizado` escapou por acidente:** a chave dela continuou
+`e2322`, igual ao que o `_colocar` remontava. O defeito só alcançava a
+`Chamados`, e as únicas OS que pousavam ali eram os ressarcimentos.
+
+### A lição, que é maior que o conserto
+
+**Quem CRIA a chave e quem a PROCURA eram dois lugares do mesmo arquivo, e nada
+os prendia juntos.** O conserto não foi um `if`: as colunas nossas passaram a
+ser indexadas por **`etapa_id`** (`por_etapa_nossa`), que é o dado e não o
+rótulo. Rótulo divergente é defeito silencioso; id não divide.
+
+🚨 **E A SUÍTE FICAVA VERDE.** `teste_destino_do_card.py` só checava
+`assert "noutro_painel" in q["fora_do_quadro"]` — que a **chave existe**.
+Nenhuma trava verificava que o card **aparece**. É o `M5` outra vez: placar
+verde não vê card sumido. As travas novas estão no `teste_paineis.py`, bloco K.
+
+### O card órfão, que é caso geral
+
+A OS **17120** foi finalizada no Harmonit e saiu da lista da ponte. O card dela
+seguia **aberto** e invisível: o `_colocar` nunca era chamado (a OS não vinha),
+o laço dos chamados a pulava pelo `numero_os`, e nada a contava.
+
+🔵 Decisão dele, 03/12: *"desenhar com o que o banco tem"*. O card aparece com
+cliente, termo e observações guardados, e o campo **`os_fora_da_ponte`** diz
+por que o resto está nulo. ⚠️ Vale para qualquer card com OS em etapa nossa,
+inclusive na `Serviço Realizado`.
+
+## 🔵 03/12 — O RESSARCIMENTO PASSA A ANDAR, E NÃO A VIRAR CARD
+
+Ele, olhando o desenho de 12/11: *"mas ele não vem de OS? não deveria estar na
+pendente ação movisat?"*. Vem de OS. Então:
+
+| antes (12/11) | depois (03/12) |
+|---|---|
+| `scripts/card_de_ressarcimento.py` **criava** card na `Chamados` | ele **move a OS**: 15746 → **16487 "Pendente de ação da Movisat"** |
+| a marca de "já tratei" era card nosso | a marca é **a situação no ERP** — quem saiu de 15746 não é mais candidata |
+| não escrevia no Harmonit | 🚨 **escreve**, pela `passagem.mover` de sempre (trava de 1 min, passagem gravada, fila da mig. 115) |
+| a `Chamados` tinha card com OS | a `Chamados` volta a ser só de chamado **sem** OS, que é o que a tela diz dela |
+
+**O que não mudou:** a triagem barata (`problema 7524`, que vem de graça na
+leitura do quadro), o portão dos 2 min pelo card do Financeiro, o teto por
+rodada, e o *não manda mensagem nenhuma para ninguém*.
+
+⚠️ **O card do Financeiro fica onde está** — é materializado, e passa a mostrar
+a situação nova.
+
+🚨 **E os 5 cards velhos tiveram de sair da `Chamados`**
+(`scripts/soltar_cards_velhos_do_ressarcimento.py`, `soltar_os`, que finaliza
+e **preserva** `pipeline_passagem`). Sem isso, `cards_por_os` continuaria
+capturando a OS e ela não apareceria na 16487: seria trocar um card invisível
+por outro.

@@ -119,7 +119,20 @@ describe('a lista das etapas', () => {
 })
 
 describe('acrescentar', () => {
-  it('posta na rota certa, com a etapa e a ordem do FIM', async () => {
+  it('posta na rota certa, e DEIXA A ORDEM PARA O SERVIDOR', async () => {
+    /* 🚨 **ESTA TRAVA MUDOU EM 03/12, E A REGRA DE 11/11 CONTINUA DE PÉ.**
+       Ela media `corpo.ordem === 2`: a tela contava `ativos.length + 1`.
+       Essa conta estava errada desde sempre e ninguém via -- item DESATIVADO
+       encurtava a lista, e o próximo nascia com ordem repetida.
+       📏 E em 03/12 ela ficaria errada de um jeito novo: a 16487 passou a ter
+       DUAS listas na mesma etapa (a de toda OS e a do ressarcimento), e
+       `ativos.length` somaria as duas -- o primeiro item do ressarcimento
+       nasceria com a ordem seguinte à de itens que ele nem mostra.
+       ⚠️ Quem sabe contar dentro do escopo é o servidor, que tem o `MAX(ordem)
+       WHERE problema_id IS NOT DISTINCT FROM`. A tela manda 0 e não adivinha.
+       🚨 O *"no fim, não no meio"* de 11/11 não foi afrouxado: ele virou trava
+       de servidor, em `teste_checklist.py::test_a_ordem_do_item_novo_e_dentro_
+       do_ESCOPO`, onde é comportamento e não intenção do cliente. */
     const tela = await abrir(await montar(), 'Configurar')
     await tela.find('.etapa__novo .campo__entrada').setValue('Detalhes dos itens')
     await tela.findAll('.etapa__novo .botao')
@@ -130,8 +143,7 @@ describe('acrescentar', () => {
     expect(caminho).toBe('/api/paineis/operacao/checklist/modelo')
     expect(corpo.situacao_id).toBe(251)
     expect(corpo.texto).toBe('Detalhes dos itens')
-    /* 1 ativo -> o novo é o 2º: quem acrescenta quer no fim, não no meio. */
-    expect(corpo.ordem).toBe(2)
+    expect(corpo.ordem).toBe(0)
   })
 
   it('⚠️ campo vazio não posta, e espaço só também não', async () => {

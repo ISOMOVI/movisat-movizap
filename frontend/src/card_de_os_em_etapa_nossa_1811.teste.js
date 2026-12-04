@@ -261,3 +261,52 @@ describe('o componente é UM, e é isso que conserta a causa', () => {
     expect(montar(cardDeChamado()).text()).toContain('não liga')
   })
 })
+
+/* ===========================================================================
+ * 03/12 — O CARD CUJA O.S. O HARMONIT NÃO DEVOLVE MAIS
+ *
+ * 🚨 ESTE É O MESMO DEFEITO DE 18/11 OUTRA VEZ, por omissão: a OS 17120 foi
+ * finalizada no ERP, saiu da leitura da ponte, e o card dela ficou **21 dias
+ * invisível** na Operação -- o quadro o pulava por ter `numero_os`, confiando
+ * que outro trecho já o tinha desenhado.
+ *
+ * 🔵 Decisão dele em 03/12: *"desenhar com o que o banco tem"*.
+ *
+ * ⚠️ E DESENHAR SEM AVISAR SERIA PIOR QUE NÃO DESENHAR: o card aparece com
+ * cliente, placa e previsão em branco, e quem olha conclui que o cadastro está
+ * furado. É por isso que a trava olha o TEXTO, como as de 18/11.
+ * =========================================================================== */
+describe('o card de OS fora da leitura do Harmonit (03/12)', () => {
+  it('avisa, com palavras, que a O.S. não vem mais na leitura', () => {
+    const tela = montar(cardDeOS({ os_fora_da_ponte: true }))
+    expect(tela.text()).toContain('fora da leitura do Harmonit')
+  })
+
+  it('o card NORMAL não ganha o aviso', () => {
+    /* 🚨 A trava que impede o aviso de virar decoração: se ele aparecer em
+       todo card, não distingue nada -- a mesma régua do selo de origem, que
+       só aparece quando a OS veio de formulário. */
+    expect(montar(cardDeOS()).text())
+      .not.toContain('fora da leitura do Harmonit')
+    expect(montar(cardDeChamado()).text())
+      .not.toContain('fora da leitura do Harmonit')
+  })
+
+  it('o aviso usa a classe de ALERTA que já existe no componente', () => {
+    /* 🚨 `.pilula` e `.card__alerta` são `scoped` POR COMPONENTE nesta casa.
+       Inventar uma classe nova aqui desenharia um selo sem estilo nenhum, e o
+       jsdom -- que não faz layout -- passaria verde. Esta trava prende o selo
+       a uma classe que o `<style scoped>` deste componente define. */
+    const tela = montar(cardDeOS({ os_fora_da_ponte: true }))
+    const alertas = tela.findAll('.card__alerta').map(e => e.text())
+    expect(alertas.some(t => t.includes('fora da leitura'))).toBe(true)
+  })
+
+  it('o card segue mostrando o que o banco TEM', () => {
+    /* 🔵 *"desenhar com o que o banco tem"*: cliente e número continuam, e é
+       isso que faz o card servir para alguma coisa. */
+    const tela = montar(cardDeOS({ os_fora_da_ponte: true }))
+    expect(tela.find('.card__cliente').exists()).toBe(true)
+    expect(tela.find('.card__os').exists()).toBe(true)
+  })
+})

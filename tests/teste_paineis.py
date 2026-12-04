@@ -768,3 +768,102 @@ class TestAOrigemDoCardDeEtapaNossa:
         assert card["visto_em"] == "2026-11-18T12:49:21+00:00"
         # ...e a origem continua dizendo que é OS.
         assert card["origem"] == "erp_em_etapa_nossa"
+
+
+# ============================================================================
+# BLOCO K — O CARD EM ETAPA NOSSA **APARECE** (03/12)
+# ============================================================================
+# 🚨 ESTE BLOCO NASCEU DE 21 DIAS DE CARD INVISÍVEL, e ele é quem achou.
+#
+# 🔵 03/12, dele: *"preciso saber se esta gerando o card no OP - parece que
+# não"*. 📏 Medido: gerava. Os 5 cards de ressarcimento tinham linha em
+# `pipeline_card`, na coluna `Chamados` da Operação, e **nenhuma coluna da tela
+# os desenhava** -- desde 12/11.
+#
+# A CAUSA: a coluna `Chamados` troca a chave dela por `CHAVE_CHAMADOS`
+# ("chamados"), e o `_colocar` procurava a coluna remontando `f"e{etapa_id}"`
+# = "e1". Nunca achava. A OS caía no teste seguinte, a situação 15746 está em
+# `SITUACOES_REENDERECADAS`, e o card voltava CONTADO como "noutro painel" --
+# o que era falso, porque ele tinha coluna neste painel.
+#
+# 🚨 E A SUÍTE FICAVA VERDE: `teste_destino_do_card` só checava
+# `assert "noutro_painel" in q["fora_do_quadro"]`, isto é, que a CHAVE existe.
+# Nenhuma trava olhava se o card aparecia. É o `M5` outra vez -- placar verde
+# não vê card sumido.
+#
+# ⚠️ Estas duas travas medem **efeito na saída do quadro**, nunca a presença de
+# uma string no código: elas põem um card de verdade no banco e procuram por
+# ele nas colunas que a tela vai desenhar.
+# ============================================================================
+def _limpar_card_de_os(numero):
+    banco.executar("DELETE FROM pipeline_card WHERE numero_os = %s", (numero,))
+
+
+def teste_card_com_OS_em_etapa_nossa_APARECE_no_quadro(ponte_de_os):
+    """🚨 O defeito de 12/11 a 03/12, preso: card com OS pousado na `Chamados`
+    tem de aparecer NA `Chamados`, e não ser contado como "noutro painel".
+
+    Forjar o defeito de volta (trocar o índice por `por_chave.get(f"e{id}")`)
+    faz esta trava reprovar."""
+    numero = 999101
+    etapa = pipeline.etapa_dos_chamados()
+    assert etapa is not None, "sem a coluna Chamados nao ha o que medir"
+    _limpar_card_de_os(numero)
+    try:
+        pipeline.pousar_os(etapa["aba_id"], etapa["id"], numero, None)
+        # A OS vem do ERP com a situação REENDERECADA — é o caso real do
+        # ressarcimento, e é exatamente o que era engolido.
+        ponte_de_os(_duble_de_os(numero_os=numero, situacao_id=15746,
+                                 problema=7524))
+        q = paineis.quadro("operacao")
+        onde = [c["titulo"] for c in q["colunas"]
+                for k in c["cards"] if k.get("numero_ordem") == numero]
+        assert onde == ["Chamados"], (
+            f"o card da OS {numero} nao foi desenhado em coluna nenhuma: "
+            f"{onde}")
+        # 🚨 E A CONTAGEM DEIXA DE MENTIR: ela tinha coluna, logo não está
+        # "noutro painel".
+        assert q["fora_do_quadro"]["noutro_painel"] == 0
+    finally:
+        _limpar_card_de_os(numero)
+
+
+def teste_card_com_OS_que_a_ponte_NAO_devolve_e_desenhado(ponte_de_os):
+    """🚨 O card órfão: a OS foi finalizada no ERP e saiu da lista da ponte, e
+    o card continha aberto e invisível (era a OS 17120, desde 12/11).
+
+    🔵 Decisão dele, 03/12: *"desenhar com o que o banco tem"*. ⚠️ Ele entra
+    pelo laço dos cards de chamado, então o número vem em `numero_os` e o
+    `numero_ordem` segue nulo — é o nulo que mantém o card não-arrastável."""
+    numero = 999102
+    etapa = pipeline.etapa_dos_chamados()
+    assert etapa is not None
+    _limpar_card_de_os(numero)
+    try:
+        pipeline.pousar_os(etapa["aba_id"], etapa["id"], numero, None)
+        ponte_de_os()          # a ponte não devolve OS nenhuma
+        q = paineis.quadro("operacao")
+        achados = [k for c in q["colunas"] for k in c["cards"]
+                   if k.get("numero_os") == numero]
+        assert len(achados) == 1, (
+            f"o card orfao da OS {numero} nao apareceu: {len(achados)}")
+        card = achados[0]
+        # 🚨 E A TELA PODE DIZER POR QUE os campos da OS estão nulos.
+        assert card["os_fora_da_ponte"] is True
+        assert card["numero_ordem"] is None
+        assert card["origem"] == "erp_em_etapa_nossa"
+    finally:
+        _limpar_card_de_os(numero)
+
+
+def teste_o_chamado_SEM_OS_nao_e_marcado_como_fora_da_ponte():
+    """⚠️ A marca é sobre OS que falta, e chamado não tem OS para faltar.
+    Sem esta trava, `os_fora_da_ponte` viraria "card de chamado"."""
+    linha = {"id": 5098, "etapa_id": 1, "solicitacao_id": None,
+             "cliente_id": None, "numero_os": None, "criado_em": None,
+             "desfecho": None, "desfecho_em": None, "desfecho_por_nome": None,
+             "valores": None, "solicitada_em": None, "formulario": None,
+             "slug": None, "observacoes": 0, "etapa_desde": None}
+    card = paineis._card_do_chamado(linha, {})
+    assert card["os_fora_da_ponte"] is False
+    assert card["origem"] == "chamado"

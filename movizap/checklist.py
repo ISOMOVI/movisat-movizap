@@ -73,33 +73,83 @@ def modelos(situacao_id: int | None = None,
         onde.append("situacao_id = %s")
         params.append(int(situacao_id))
     return banco.varios(
-        f"""SELECT id, situacao_id, texto, ordem, ativo
+        f"""SELECT id, situacao_id, problema_id, texto, ordem, ativo
               FROM checklist_modelo
              WHERE {' AND '.join(onde)}
-             ORDER BY situacao_id, ordem, id""", tuple(params))
+             ORDER BY situacao_id, problema_id NULLS FIRST, ordem, id""",
+        tuple(params))
 
 
 def etapas_com_modelo() -> set[int]:
     """As etapas que TÊM checklist — é o que decide se o botão aparece no card
-    e se o aviso de entrada é dado."""
+    e se o aviso de entrada é dado.
+
+    ⚠️ CONTRATO INTACTO: só os `situacao_id`, porque quem chama ordena o
+    conjunto (`sorted(...)` na rota dos modelos) e uma tupla com `None` dentro
+    estouraria ao comparar `None` com um id. O escopo por problema tem função
+    própria -- `escopos_com_modelo`.
+    """
     return {r["situacao_id"] for r in banco.varios(
         "SELECT DISTINCT situacao_id FROM checklist_modelo WHERE ativo")}
 
 
-def criar_modelo(situacao_id: int, texto: str, ordem: int | None = None) -> dict:
+def escopos_com_modelo() -> set[tuple[int, int | None]]:
+    """Os pares `(situacao_id, problema_id)` que têm lista ativa.
+
+    🚨 ISTO É O QUE DECIDE O SELO DO CARD, e ele não pode ser só a situação.
+    📏 03/12: a situação 16487 passou a ter os 4 itens do ressarcimento
+    (`problema 7524`); medir só pela situação acenderia a pílula *"checklist"*
+    em TODA OS daquela coluna -- instalação, manutenção, rescisão -- com zero
+    item dentro. Tela que promete lista e abre vazia é `M12`.
+
+    ⚠️ `problema_id` NULO continua querendo dizer "toda OS desta etapa", que é
+    o caso dos 34 modelos de antes da 128.
+    """
+    return {(r["situacao_id"], r["problema_id"]) for r in banco.varios(
+        "SELECT DISTINCT situacao_id, problema_id FROM checklist_modelo "
+        " WHERE ativo")}
+
+
+def tem_lista(escopos: set, situacao_id, problema_id) -> bool:
+    """Se aquele card, naquela etapa, tem alguma lista para mostrar.
+
+    ⚠️ A regra lida de um lugar só, porque ela vale no selo do card fechado e
+    no aviso de entrada da etapa -- e duas cópias da mesma regra discordam.
+    """
+    if situacao_id is None:
+        return False
+    if (int(situacao_id), None) in escopos:
+        return True
+    if problema_id is None:
+        return False
+    return (int(situacao_id), int(problema_id)) in escopos
+
+
+def criar_modelo(situacao_id: int, texto: str, ordem: int | None = None,
+                 problema_id: int | None = None) -> dict:
+    """🔵 `problema_id` entrou em 03/12 (migração 128): item que vale só para a
+    OS de um problema. ⚠️ NULO é o padrão e é o comportamento de sempre --
+    quem não passa nada continua criando item para toda OS da etapa."""
     _etapa_conhecida(int(situacao_id))
     texto = _texto(texto)
+    problema_id = None if problema_id in (None, 0, "") else int(problema_id)
     if ordem is None:
-        maior = banco.um("SELECT COALESCE(MAX(ordem), 0) AS m FROM checklist_modelo "
-                         " WHERE situacao_id = %s", (int(situacao_id),))
+        # ⚠️ A ordem é dentro do ESCOPO: a lista do ressarcimento começa no 1
+        # mesmo quando a etapa já tem itens sem escopo, senão o primeiro item
+        # dele nasceria "5" por causa de uma lista que ele não vê.
+        maior = banco.um(
+            """SELECT COALESCE(MAX(ordem), 0) AS m FROM checklist_modelo
+                WHERE situacao_id = %s
+                  AND problema_id IS NOT DISTINCT FROM %s""",
+            (int(situacao_id), problema_id))
         ordem = int(maior["m"]) + 1
     linha = banco.um(
-        """INSERT INTO checklist_modelo (situacao_id, texto, ordem)
-           VALUES (%s, %s, %s) RETURNING id""",
-        (int(situacao_id), texto, int(ordem)))
-    log.info("checklist: item de modelo %s criado na etapa %s",
-             linha["id"], situacao_id)
-    return banco.um("SELECT id, situacao_id, texto, ordem, ativo "
+        """INSERT INTO checklist_modelo (situacao_id, problema_id, texto, ordem)
+           VALUES (%s, %s, %s, %s) RETURNING id""",
+        (int(situacao_id), problema_id, texto, int(ordem)))
+    log.info("checklist: item de modelo %s criado na etapa %s (problema %s)",
+             linha["id"], situacao_id, problema_id)
+    return banco.um("SELECT id, situacao_id, problema_id, texto, ordem, ativo "
                     "FROM checklist_modelo WHERE id = %s", (linha["id"],))
 
 
@@ -109,10 +159,14 @@ def atualizar_modelo(modelo_id: int, texto: str, ordem: int, ativo: bool) -> dic
     texto = _texto(texto)
     # ⚠️ Mexer aqui NÃO mexe em card nenhum: os itens já copiados seguem com o
     # texto que tinham. É o ponto do desenho, e há teste prendendo.
+    # 🚨 O `problema_id` NÃO SE EDITA aqui, de propósito: mudar o escopo de um
+    # item já copiado faria a lista de um card mudar de dono sem que ninguém
+    # pedisse. Escopo errado se desativa e se cria outro -- é a mesma régua de
+    # "desativar, nunca apagar" da 090.
     banco.executar(
         "UPDATE checklist_modelo SET texto = %s, ordem = %s, ativo = %s "
         " WHERE id = %s", (texto, int(ordem), bool(ativo), modelo_id))
-    return banco.um("SELECT id, situacao_id, texto, ordem, ativo "
+    return banco.um("SELECT id, situacao_id, problema_id, texto, ordem, ativo "
                     "FROM checklist_modelo WHERE id = %s", (modelo_id,))
 
 
@@ -121,7 +175,8 @@ def atualizar_modelo(modelo_id: int, texto: str, ordem: int, ativo: bool) -> dic
 # ===========================================================================
 
 def do_card(numero_os: int, situacao_id: int,
-            atendente_id: int | None = None) -> list[dict]:
+            atendente_id: int | None = None,
+            problema_id: int | None = None) -> list[dict]:
     """A lista daquele card naquela etapa, criando-a do modelo na primeira vez.
 
     🚨 A CÓPIA É IDEMPOTENTE. O `UNIQUE (numero_os, situacao_id, de_modelo_id)`
@@ -130,17 +185,26 @@ def do_card(numero_os: int, situacao_id: int,
 
     ⚠️ Item de modelo **desativado depois** não é copiado para card novo, mas
     continua no card de quem já o tinha. Registro não se reescreve.
+
+    🔵 03/12: `problema_id` é o ESCOPO (migração 128). Vêm os itens sem escopo
+    (toda OS daquela etapa) **mais** os do problema desta OS -- e só desses.
+    🚨 `problema_id` NULO não é "todos": é "não sei qual é o problema desta
+    OS", e aí entram apenas os itens sem escopo. Tratar nulo como curinga
+    daria a lista do ressarcimento a qualquer card cuja origem não soubesse
+    informar o problema.
     """
     numero_os, situacao_id = int(numero_os), int(situacao_id)
+    problema_id = None if problema_id in (None, 0, "") else int(problema_id)
 
     pendentes = banco.varios(
         """SELECT m.id, m.texto, m.ordem FROM checklist_modelo m
             WHERE m.situacao_id = %s AND m.ativo
+              AND (m.problema_id IS NULL OR m.problema_id = %s)
               AND NOT EXISTS (SELECT 1 FROM checklist_item i
                                WHERE i.numero_os = %s AND i.situacao_id = %s
                                  AND i.de_modelo_id = m.id)
             ORDER BY m.ordem, m.id""",
-        (situacao_id, numero_os, situacao_id))
+        (situacao_id, problema_id, numero_os, situacao_id))
 
     if pendentes:
         with banco.cursor() as cur:
