@@ -111,14 +111,35 @@ async function carregarAcesso() {
   } catch { /* ponte fora do ar NÃO é "sem acesso" — a tela diz isso */ }
 }
 
+/* 🔵 04/12, a régua que nasceu com o botão do card: NENHUMA TELA ESCREVE NA
+   FICHA SEM MOSTRAR O QUE MUDOU. Aqui ela escreve no FORMULÁRIO, não no banco
+   -- e por isso a resposta é a lista do que trocou, e não um modal de
+   confirmação: o gesto de salvar continua sendo de quem olha.
+
+   🚨 O QUE ERA SILENCIOSO: a sugestão sobrescrevia campo que já tinha valor
+   diferente e a tela não dizia nada. Quem abrisse uma ficha preenchida,
+   puxasse a sugestão e salvasse trocava dado bom sem ver. */
+const trocasDaSugestao = ref([])
+
 async function puxarSugestao(solicitacaoId) {
   try {
     const r = await api.get(`/api/tecnicos/da-solicitacao/${solicitacaoId}`)
     sugestao.value = r
+    const trocas = []
     /* 🚨 PREENCHE O FORMULÁRIO, NÃO O BANCO. Nada é gravado até alguém salvar. */
     for (const [campo, valor] of Object.entries(r.sugestao || {})) {
-      if (valor !== null && valor !== undefined) form.value[campo] = valor
+      if (valor === null || valor === undefined) continue
+      const antes = form.value[campo]
+      /* ⚠️ SÓ O QUE TINHA VALOR E FICOU DIFERENTE. Campo vazio recebendo valor
+         não é troca: é o preenchimento que a pessoa pediu, e listá-lo afogaria
+         as trocas de verdade numa lista de dezesseis linhas. */
+      if (antes !== null && antes !== undefined && antes !== ''
+          && String(antes) !== String(valor)) {
+        trocas.push({ campo, de: String(antes), para: String(valor) })
+      }
+      form.value[campo] = valor
     }
+    trocasDaSugestao.value = trocas
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Falha ao ler a solicitação.'
   }
@@ -259,6 +280,22 @@ async function buscarCep() {
           <ul v-if="sugestao.avisos?.length" class="pilha pequeno">
             <li v-for="(a, i) in sugestao.avisos" :key="i">{{ a }}</li>
           </ul>
+
+          <!-- 🚨 O QUE A SUGESTÃO TROCOU, DITO. Era o buraco desta tela: ela
+               sobrescrevia campo que já tinha valor diferente e ninguém via.
+               ⚠️ Nada foi gravado ainda -- o aviso diz isso, senão parece que a
+               troca já está no cadastro. -->
+          <div v-if="trocasDaSugestao.length" class="aviso aviso--atencao">
+            <p>
+              A sugestão trocou {{ trocasDaSugestao.length }} campo(s) que já
+              tinham outro valor. Nada foi gravado: confira antes de salvar.
+            </p>
+            <ul class="pilha pequeno">
+              <li v-for="t in trocasDaSugestao" :key="t.campo">
+                <strong>{{ t.campo }}</strong>: <s>{{ t.de }}</s> → {{ t.para }}
+              </li>
+            </ul>
+          </div>
           <p v-if="Object.keys(sugestao.precos_respondidos || {}).length" class="pequeno">
             Os valores que ele mandou, que <strong>não</strong> são os serviços desta
             tabela:

@@ -233,11 +233,31 @@ class TestResolver:
         assert "{{" not in saida
         assert saida == "Termo serviço fim"
 
-    def test_sem_nome_cai_em_tudo_bem(self):
-        """⚠️ Para a frase não começar com um vazio."""
-        saida = disparo_etapa.resolver("Oi {{Contato: Primeiro nome}}, tudo?",
+    def test_sem_nome_a_frase_vai_SEM_NOME_e_sem_virgula_orfa(self):
+        """🔵 DECISÃO DELE, 04/12: *"Fantasia, senão razão, senão sem nome"*.
+
+        🚨 ERA `"tudo bem"` NO LUGAR DO NOME até 04/12, e a frase saía *"Olá
+        tudo bem, tudo bem?"* -- 📏 foi o que chegou no aparelho dele nas 5
+        mensagens de teste. Esta trava é a lápide daquele comportamento.
+        """
+        saida = disparo_etapa.resolver("Olá {{Contato: Primeiro nome}}, tudo bem?",
                                        {"contato_nome": ""})
-        assert saida.startswith("Oi tudo bem")
+        assert saida == "Olá, tudo bem?"
+        assert "tudo bem, tudo bem" not in saida
+
+    def test_a_fantasia_ganha_da_razao_social(self):
+        """🔵 *"com fantasia: Olá BANANAS MAGARIO"*."""
+        saida = disparo_etapa.resolver(
+            "Olá {{Contato: Primeiro nome}}, tudo bem?",
+            {"contato_fantasia": "BANANAS MAGARIO - RIO PRETO",
+             "contato_nome": "MAGARIO DISTRIBUIDORA DE FRUTAS LTDA"})
+        assert saida == "Olá BANANAS MAGARIO, tudo bem?"
+
+    def test_sem_fantasia_vai_a_primeira_palavra_da_razao(self):
+        saida = disparo_etapa.resolver(
+            "Olá {{Contato: Primeiro nome}}, tudo bem?",
+            {"contato_nome": "ZAGO COMERCIO E SERVICOS DE REBOQUE LTDA"})
+        assert saida == "Olá ZAGO, tudo bem?"
 
     def test_variavel_DESCONHECIDA_sai_fora_e_nao_crua(self):
         """🚨 Variável crua chegando ao cliente é o pior resultado possível."""
@@ -264,9 +284,110 @@ class TestResolver:
         assert len(disparo_etapa.VARIAVEIS) == 6
 
 
+class TestOCumprimento:
+    """🔵 04/12: *"Fantasia, senão razão, senão sem nome"*, escolhido entre
+    quatro opções medidas."""
+
+    def test_a_fantasia_inteira_menos_o_sufixo_de_filial(self):
+        """⚠️ O cadastro guarda "BANANAS MAGARIO - RIO PRETO", e foi "Olá
+        BANANAS MAGARIO" que ele aprovou vendo o exemplo."""
+        assert disparo_etapa.nome_do_cumprimento(
+            "BANANAS MAGARIO - RIO PRETO", "qualquer") == "BANANAS MAGARIO"
+
+    def test_fantasia_sem_sufixo_vai_inteira(self):
+        assert disparo_etapa.nome_do_cumprimento(
+            "PASTELARIA VELASCO", None) == "PASTELARIA VELASCO"
+
+    def test_so_a_primeira_palavra_da_razao(self):
+        assert disparo_etapa.nome_do_cumprimento(
+            None, "ZAGO COMERCIO E SERVICOS DE REBOQUE LTDA") == "ZAGO"
+
+    def test_sem_nenhum_dos_dois_devolve_VAZIO_e_nao_tudo_bem(self):
+        """🚨 Vazio é a resposta certa. "tudo bem" era nome falso."""
+        assert disparo_etapa.nome_do_cumprimento(None, None) == ""
+        assert disparo_etapa.nome_do_cumprimento("", "   ") == ""
+
+    def test_fantasia_que_e_so_o_separador_nao_vira_vazio(self):
+        """⚠️ Cadastro com fantasia " - X" não pode zerar a saudação: cai no
+        valor inteiro em vez de devolver nada."""
+        assert disparo_etapa.nome_do_cumprimento(" - RIO PRETO", None) != ""
+
+
+class TestChaveSemValorBarraOEnvio:
+    """🔵 04/12, autorizado por ele: *"se tiver correçõs das chaves, pode propor
+    ja tbm e entra nesse"*.
+
+    🚨 A REGRA: chave que ESTÁ NO TEXTO e não resolve barra o envio. O
+    `resolver` continua limpando (é o que o `enviar_preparado` usa depois da
+    confirmação); quem decide é o `_resolver`, que devolve a lista.
+    """
+
+    def test_o_resolver_simples_continua_limpando(self):
+        """⚠️ A forma antiga não muda: `enviar_preparado` depende dela."""
+        assert disparo_etapa.resolver("Termo {{Termo}} fim", {}) == "Termo fim"
+
+    def test_a_chave_sem_valor_e_RELATADA(self):
+        _, faltando = disparo_etapa._resolver("Termo {{Termo}} fim", {})
+        assert faltando == ["{{Termo}}"]
+
+    def test_chave_que_NAO_esta_no_texto_nao_conta(self):
+        """⚠️ Etapa cujo texto não cita o termo não pode ser barrada por não
+        ter termo."""
+        _, faltando = disparo_etapa._resolver("Olá, tudo bem?", {})
+        assert faltando == []
+
+    def test_o_rastreio_vazio_NAO_barra(self):
+        """🚨 Etapa que ainda não despachou não TEM código de transporte."""
+        _, faltando = disparo_etapa._resolver(
+            "código {{Código de envio/acompanhamento transporte}}", {})
+        assert faltando == []
+        assert disparo_etapa.VARIAVEIS_OPCIONAIS == {
+            "{{Código de envio/acompanhamento transporte}}"}
+
+    def test_chave_inventada_tambem_barra(self):
+        _, faltando = disparo_etapa._resolver("oi {{Inventada}} tchau", {})
+        assert faltando == ["{{Inventada}}"]
+
+
 class TestOTelefone:
     """🔵 17/11: *"envia para o numero que estiver como contato na OS e depois
     do cliente"*, e ele escolheu UM envio, com reserva."""
+
+    def test_o_numero_da_OS_e_NORMALIZADO(self):
+        """🔵 04/12: *"se faltar o + ou ddi ou ddd ou digitos, informar na
+        caixa"*.
+
+        📏 A perna da OS devolvia o texto CRU como o Harmonit o guardou: na OS
+        17197 real vem `"551636384848"`, sem o `+`. Agora passa pelo
+        `telefone.analisar()`, que já existia e já conserta o `+55`.
+        """
+        d = disparo_etapa.telefone_da_os({"cliente_telefone": "551636384848"})
+        assert d["telefone"] == "+551636384848"
+        assert d["de_onde"] == "o contato da OS"
+        assert d["motivo"] is None
+
+    def test_numero_ilegivel_na_OS_NAO_envia_e_diz_por_que(self):
+        d = disparo_etapa.telefone_da_os({"cliente_telefone": "(16) 3638",
+                                          "cliente_id": "260516"})
+        assert d["telefone"] is None
+        assert "esperado 10 ou 11 com DDD" in d["motivo"]
+        # ⚠️ O bruto vai junto: quem corrige precisa ver o que está na OS.
+        assert d["bruto"] == "(16) 3638"
+
+    def test_numero_ilegivel_NAO_cai_para_o_cadastro(self):
+        """🚨 A reserva é para quem NÃO TEM contato na OS, não para contornar
+        um contato que existe e está errado -- mandar para outro número sem
+        ninguém saber é pior que não mandar."""
+        d = disparo_etapa.telefone_da_os({"cliente_telefone": "123",
+                                          "cliente_id": "260516"})
+        assert d["telefone"] is None
+        assert d["de_onde"] == "o contato da OS"
+
+    def test_o_nono_digito_que_falta_e_consertado(self):
+        """📏 `telefone.analisar` acrescenta o nono dígito do celular na grafia
+        antiga -- é comportamento dele, não meu."""
+        d = disparo_etapa.telefone_da_os({"cliente_telefone": "1898116168"})
+        assert d["telefone"] == "+5518998116168"
 
     def test_o_contato_da_OS_manda(self):
         d = disparo_etapa.telefone_da_os(

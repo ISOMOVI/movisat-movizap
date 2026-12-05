@@ -556,7 +556,17 @@ function fecharAvisoDaEtapa() {
    exatamente "ninguém foi avisado". O que NÃO acontece é o card afirmar que
    alguém escolheu -- porque não escolheu. */
 const disparoAberto = ref(null)       // { passagem_id, texto, telefone, ... }
-const passoDoDisparo = ref('perguntar')   // 'perguntar' | 'editar'
+/* ---- D2: O MOTIVO DE NÃO TER ENVIADO, NA TELA (04/12) ----------------
+   🔵 Dele: *"se der erro, avisar no painel para operador o motivo em caiax de
+   dialogo e informar que não foi enviado seria o ideal"* e *"se faltar o + ou
+   ddi ou ddd ou digitos, informar na caixa para que o operador possa corrigilo
+   ou enviar a mao"*.
+
+   🚨 O SERVIDOR JÁ DIZIA O MOTIVO E A TELA NUNCA LIA. São sete casos --
+   desligado, sem canal, não li a OS, sem telefone, número ilegível, mensagem
+   vazia, chave sem valor -- e em todos o operador movia o card e não via nada.
+   `M12` em silêncio: nem o aviso saía, nem ele ficava sabendo. */
+const naoEnviei = ref(null)   // { motivo, numero_bruto, chaves, os }
 const textoDoDisparo = ref('')
 const enviandoDisparo = ref(false)
 const erroDoDisparo = ref('')
@@ -567,15 +577,20 @@ const TETO_DO_DISPARO = 2000          // o mesmo do servidor (`disparo_etapa`)
 function abrirDisparo(disparo) {
   guardarFoco()
   disparoAberto.value = disparo
-  passoDoDisparo.value = 'perguntar'
   textoDoDisparo.value = disparo.texto || ''
   erroDoDisparo.value = ''
   focarCaixa(caixaDoDisparo)
 }
 
+const caixaDoNaoEnviei = ref(null)
+
+function fecharNaoEnviei() {
+  naoEnviei.value = null
+  devolverFoco()
+}
+
 function fecharDisparo() {
   disparoAberto.value = null
-  passoDoDisparo.value = 'perguntar'
   textoDoDisparo.value = ''
   erroDoDisparo.value = ''
   devolverFoco()
@@ -919,7 +934,8 @@ async function mover(card, paraSituacao) {
     })
     if (!r.ok) {
       erroDeMover.value = r.motivo || 'Não consegui mover este card.'
-    } else if (r.pendente) {
+    } else {
+    if (r.pendente) {
       /* 🚨 O CARD ANDOU E A OS NÃO MUDOU — e isso TEM de aparecer. 🔵 É o
          mover otimista que ele pediu em 18/11, e o selo no card é o que
          impede a tela de mentir (`M12`).
@@ -930,7 +946,19 @@ async function mover(card, paraSituacao) {
          *"só cansa a req"* dele. */
       avisoDeMover.value = r.motivo
         || 'O card andou. A escrita na OS ficou na fila.'
-    } else if (r.disparo && r.disparo.pergunta && r.passagem_id) {
+    }
+    /* ---- D3: O BURACO QUE A ERIKA RELATOU ------------------------------
+       🚨 ERA `else if` DEPOIS DO `pendente`, E ISSO ENGOLIA O DISPARO.
+       Quando a escrita no ERP ia para a fila (o mover otimista de 18/11),
+       `r.disparo` NUNCA era olhado: nenhuma caixa, nenhum envio, nenhum
+       motivo. É exatamente o *"disparo agendamento ao entrar em agendar não
+       funciona"* dela -- e o relato estava certo.
+
+       ⚠️ SÃO DOIS FATOS INDEPENDENTES: "a escrita ficou na fila" e "há um
+       aviso para o cliente". Um não anula o outro, e `else if` fazia o
+       primeiro apagar o segundo. Agora o selo da fila aparece E a caixa do
+       disparo abre. */
+    if (r.disparo && r.disparo.pergunta && r.passagem_id) {
       /* 🚨 `passagem_id` É A IDENTIDADE DA DECISÃO (migração 111): é por ele
          que o mesmo aviso não sai duas vezes. Sem ele, não pergunta. */
       aPerguntar = {
@@ -940,7 +968,29 @@ async function mover(card, paraSituacao) {
         destinatario: r.disparo.destinatario || '',
         titulo: ((quadro.value?.colunas || []).find(
           (c) => c.situacao_id === paraSituacao)?.titulo) || '',
+        avisos: r.disparo.avisos || [],
       }
+    } else if (r.disparo && r.disparo.pergunta === false) {
+      /* ---- D2: A CAIXA QUE DIZ O MOTIVO --------------------------------
+         🔵 Dele, 04/12: *"se der erro, avisar no painel para operador o
+         motivo em caiax de dialogo e informar que não foi enviado seria o
+         ideal"* e *"se faltar o + ou ddi ou ddd ou digitos, informar na caixa
+         para que o operador possa corrigilo ou enviar a mao"*.
+
+         🚨 O SERVIDOR JÁ DIZIA O MOTIVO EM SETE CASOS -- desligado, sem
+         canal, não li a OS, sem telefone, número ilegível, mensagem vazia,
+         chave sem valor -- E A TELA NUNCA LIA. O operador movia o card e não
+         via nada: nem o aviso saía, nem ele sabia. Era o `M12` em silêncio.
+
+         ⚠️ `naoEnviei`, E NÃO `erroDeMover`: o card ANDOU. Misturar os dois
+         faria o operador desfazer um movimento que deu certo. */
+      naoEnviei.value = {
+        motivo: r.disparo.motivo || 'não consegui preparar o aviso.',
+        numero_bruto: r.disparo.numero_bruto || '',
+        chaves: r.disparo.chaves_sem_valor || [],
+        os: card.numero_ordem,
+      }
+    }
     }
   } catch (e) {
     erroDeMover.value = e instanceof ErroDeApi
@@ -1863,6 +1913,46 @@ onBeforeUnmount(() => {
            🚨 POR CIMA DE TODOS (`.modal--disparo`, +30): é a única caixa desta
            tela que manda mensagem irreversível, e uma caixa invisível atrás de
            outra já foi defeito aqui em 05/11. -->
+    <!-- ====== D2: "NÃO ENVIEI O AVISO", COM O MOTIVO ======
+         ⚠️ CAIXA SEPARADA DA DO DISPARO, de propósito: aquela pergunta se
+         envia; esta informa que NÃO foi enviado. Misturar as duas faria a
+         mesma caixa às vezes perguntar e às vezes avisar.
+         🚨 E O CARD ANDOU: o texto diz isso em primeiro lugar, senão o
+         operador desfaz um movimento que deu certo. -->
+    <div v-if="naoEnviei" class="modal modal--disparo" role="dialog"
+         aria-modal="true" aria-label="O aviso ao cliente não foi enviado">
+      <div ref="caixaDoNaoEnviei" tabindex="-1"
+           class="modal__caixa painel__dialogo--disparo">
+        <header class="modal__topo">
+          <strong>Não enviei o aviso ao cliente</strong>
+          <span class="pequeno fraco">OS {{ naoEnviei.os }}</span>
+        </header>
+        <div class="modal__corpo">
+          <p>
+            O card foi movido. O que <strong>não</strong> aconteceu foi o
+            aviso ao cliente: {{ naoEnviei.motivo }}
+          </p>
+          <!-- 🔵 *"informar na caixa para que o operador possa corrigilo ou
+               enviar a mao"*: sem o número como está na OS, quem vai corrigir
+               tem de abrir o ERP para descobrir o que está escrito lá. -->
+          <p v-if="naoEnviei.numero_bruto" class="pequeno">
+            Na OS está escrito: <code>{{ naoEnviei.numero_bruto }}</code>
+          </p>
+          <ul v-if="naoEnviei.chaves.length" class="pequeno">
+            <li v-for="c in naoEnviei.chaves" :key="c">{{ c }}</li>
+          </ul>
+          <p class="pequeno fraco">
+            Corrija a OS e mova o card de novo, ou fale com o cliente pela
+            conversa.
+          </p>
+        </div>
+        <div class="modal__rodape">
+          <button class="botao botao--primario" type="button"
+                  @click="fecharNaoEnviei">Entendi</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="disparoAberto" class="modal modal--disparo" role="dialog"
          aria-modal="true" aria-label="Aviso ao cliente">
       <div ref="caixaDoDisparo" tabindex="-1"
@@ -1875,54 +1965,60 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="modal__corpo">
-          <template v-if="passoDoDisparo === 'perguntar'">
-            <p>
-              Esta etapa tem mensagem para o cliente. Nada foi enviado ainda.
-            </p>
-          </template>
+          <!-- ====== D4: UM PASSO, NÃO DOIS (04/12) ======
+               🔵 Dele: *"o item 3, ao clicar em Sim, deve enviar - foi feito
+               para isso"*.
 
-          <template v-else>
-            <!-- ⚠️ PARA QUEM VAI, À VISTA: quem envia precisa ver o
-                 destinatário, e o número não é editável de propósito. -->
-            <p class="pequeno fraco">
-              Vai para <strong>{{ disparoAberto.telefone }}</strong>
-              <span v-if="disparoAberto.destinatario">
-                ({{ disparoAberto.destinatario }})
-              </span>
-            </p>
-            <textarea v-model="textoDoDisparo" rows="6"
-                      :maxlength="TETO_DO_DISPARO"
-                      :disabled="enviandoDisparo"
-                      aria-label="Mensagem que será enviada ao cliente"></textarea>
-            <p class="pequeno fraco">
-              {{ textoDoDisparo.length }}/{{ TETO_DO_DISPARO }}
-            </p>
-          </template>
+               🚨 ERAM DOIS CLIQUES E O PRIMEIRO NÃO ENVIAVA NADA: o botão
+               dizia "Sim, ver a mensagem" e só trocava o passo. Quem lia
+               "Sim" achava que tinha enviado -- e ninguém tinha sido avisado.
+
+               ⚠️ A MENSAGEM CONTINUA À VISTA ANTES DE SAIR, que é a regra do
+               servidor: o que se vê é o que o cliente recebe. O que mudou é
+               que ela já está aqui no primeiro momento, em vez de atrás de um
+               clique que parecia confirmação. -->
+          <p>Esta etapa tem mensagem para o cliente. Nada foi enviado ainda.</p>
+
+          <!-- ⚠️ PARA QUEM VAI, À VISTA: quem envia precisa ver o
+               destinatário, e o número não é editável de propósito. -->
+          <p class="pequeno fraco">
+            Vai para <strong>{{ disparoAberto.telefone }}</strong>
+            <span v-if="disparoAberto.destinatario">
+              ({{ disparoAberto.destinatario }})
+            </span>
+          </p>
+          <textarea v-model="textoDoDisparo" rows="6"
+                    :maxlength="TETO_DO_DISPARO"
+                    :disabled="enviandoDisparo"
+                    aria-label="Mensagem que será enviada ao cliente"></textarea>
+          <p class="pequeno fraco">
+            {{ textoDoDisparo.length }}/{{ TETO_DO_DISPARO }}
+          </p>
+
+          <!-- 🚨 O QUE A MENSAGEM NÃO TEM, DITO AQUI. O servidor avisa quando
+               a etapa usa o código de transporte e a OS está sem ele: a
+               mensagem sai, e quem envia tem de saber que sai sem o código. -->
+          <p v-for="a in (disparoAberto.avisos || [])" :key="a"
+             class="aviso aviso--atencao">{{ a }}</p>
 
           <p v-if="erroDoDisparo" class="aviso aviso--erro">{{ erroDoDisparo }}</p>
         </div>
 
         <div class="modal__rodape">
-          <template v-if="passoDoDisparo === 'perguntar'">
-            <!-- 🔵 *"Se clicar não, não envia nada"* -- e o card registra que
-                 ninguém foi avisado, por decisão dele. -->
-            <button class="botao botao--contorno" type="button"
-                    :disabled="enviandoDisparo"
-                    @click="responderDisparo(false)">Não enviar</button>
-            <button class="botao botao--primario" type="button"
-                    :disabled="enviandoDisparo"
-                    @click="passoDoDisparo = 'editar'">Sim, ver a mensagem</button>
-          </template>
-          <template v-else>
-            <button class="botao botao--contorno" type="button"
-                    :disabled="enviandoDisparo"
-                    @click="passoDoDisparo = 'perguntar'">Voltar</button>
-            <button class="botao botao--primario" type="button"
-                    :disabled="enviandoDisparo || !textoDoDisparo.trim()"
-                    @click="responderDisparo(true)">
-              {{ enviandoDisparo ? 'Enviando…' : 'Enviar' }}
-            </button>
-          </template>
+          <!-- 🔵 *"Se clicar não, não envia nada"* -- e o card registra que
+               ninguém foi avisado, por decisão dele. -->
+          <button class="botao botao--contorno" type="button"
+                  :disabled="enviandoDisparo"
+                  @click="responderDisparo(false)">Não enviar</button>
+          <!-- 🚨 UM CLIQUE, E ELE ENVIA. 🔵 *"o item 3, ao clicar em Sim, deve
+               enviar - foi feito para isso"* (04/12). O botão de antes dizia
+               "Sim, ver a mensagem" e só trocava de passo: quem lia "Sim"
+               achava que havia enviado, e ninguém tinha sido avisado. -->
+          <button class="botao botao--primario" type="button"
+                  :disabled="enviandoDisparo || !textoDoDisparo.trim()"
+                  @click="responderDisparo(true)">
+            {{ enviandoDisparo ? 'Enviando…' : 'Enviar' }}
+          </button>
         </div>
       </div>
     </div>

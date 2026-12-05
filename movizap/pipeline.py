@@ -862,13 +862,35 @@ def etapas_que_recebem() -> list[dict]:
     (15746 Financeiro, 15695 Pos venda, 16492 Contratual). A OS continua na
     situacao dela no Harmonit -- o que muda e ONDE o card aparece.
     """
+    # 🆕 04/12 (migração 130): A LISTA VEM DE `pipeline_destino`, NÃO DAS
+    # COLUNAS DA ETAPA.
+    #
+    # 🚨 ERA UMA SITUAÇÃO POR COLUNA, e não cabia no que ele pediu. A "Nova
+    # solicitação" do Financeiro tem de receber DUAS: a 15746, que já recebia, e
+    # a 16487 com problema 7524, que é o ressarcimento novo. Com a situação
+    # morando numa coluna da própria etapa, dar a segunda à mesma fila era
+    # impossível -- e repontar a única (migração 129) deixou a 15746 SEM
+    # DESTINO, o que faria a OS dela desaparecer de todas as telas, porque
+    # 15746 não é uma das 17 colunas do painel da Operação.
+    #
+    # ⚠️ OS NOMES DAS CHAVES SÃO OS DE ANTES (`recebe_situacao`,
+    # `recebe_problema`) de propósito: `semear_os`, `_destinos_da_os` e as
+    # travas de 11/11 continuam valendo sem tocar em nada. O que mudou é DE ONDE
+    # a lista sai.
+    #
+    # 🚨 `d.problema` PODE SER NULO E ISSO SIGNIFICA "toda OS desta situação" --
+    # é o comportamento da 106, e `_destinos_da_os` depende disso.
     return banco.varios(
-        """SELECT e.id, e.aba_id, e.titulo, e.recebe_situacao,
+        """SELECT e.id, e.aba_id, e.titulo,
+                  d.situacao AS recebe_situacao,
+                  d.problema AS recebe_problema,
+                  e.depois_da_situacao,
                   a.codigo_tela, a.painel
-             FROM pipeline_etapa e
+             FROM pipeline_destino d
+             JOIN pipeline_etapa e ON e.id = d.etapa_id
              JOIN painel_aba a ON a.id = e.aba_id
-            WHERE e.recebe_situacao IS NOT NULL AND e.ativo AND a.ativo
-            ORDER BY e.recebe_situacao""")
+            WHERE e.ativo AND a.ativo
+            ORDER BY d.situacao, d.problema NULLS FIRST""")
 
 
 def semear_os(os_do_erp: list[dict]) -> int:
@@ -892,34 +914,74 @@ def semear_os(os_do_erp: list[dict]) -> int:
     nascer a cada leitura da ponte. Por isso a guarda extra olha TAMBEM o card
     com desfecho -- e, se ele existir, nao recria.
     """
-    destinos = {e["recebe_situacao"]: e for e in etapas_que_recebem()}
+    # 🚨 ERA UM DICIONÁRIO `{situacao: etapa}`, E ISSO LIMITAVA A UM DESTINO.
+    #
+    # 🔵 04/12, dele, sobre o ressarcimento: *"nasce nos dois ja disse, é
+    # hibirda"*. Com um dicionário chaveado pela situação, "nos dois" era
+    # impossível: a segunda etapa com a mesma situação sobrescrevia a primeira,
+    # e o índice único da 106 nem permitia as duas existirem.
+    #
+    # 🆕 Agora é uma LISTA por situação, e cada destino pode ter escopo de
+    # problema (`recebe_problema`, migração 129). Uma situação pode semear em
+    # várias abas; qual delas depende do problema da OS.
+    destinos: dict[int, list[dict]] = {}
+    for e in etapas_que_recebem():
+        destinos.setdefault(e["recebe_situacao"], []).append(e)
     if not destinos:
         return 0
     criados = 0
     for o in os_do_erp:
         numero = o.get("numero_os")
-        destino = destinos.get(o.get("situacao_id"))
-        if not numero or destino is None:
+        if not numero:
             continue
-        # ⚠️ A guarda do card JA TRATADO (ver o docstring): aqui um SELECT e
-        # correto, porque o que ele evita e RESSUSCITAR, nao duplicar.
-        ja = banco.um(
-            """SELECT 1 FROM pipeline_card
-                WHERE aba_id = %s AND numero_os = %s LIMIT 1""",
-            (destino["aba_id"], numero))
-        if ja:
-            continue
-        try:
-            banco.executar(
-                """INSERT INTO pipeline_card
-                       (aba_id, etapa_id, numero_os, cliente_id, criado_por)
-                   VALUES (%s, %s, %s, %s, NULL)
-                   ON CONFLICT DO NOTHING""",
-                (destino["aba_id"], destino["id"], numero,
-                 o.get("cliente_id")))
-            criados += 1
-        except Exception:  # noqa: BLE001
-            # 🚨 UMA OS QUE NAO ENTRA NAO PODE DERRUBAR O QUADRO: quem abriu o
-            # painel veria uma tela de erro em vez da fila inteira.
-            log.exception("nao deu para semear o card da OS %s", numero)
+        for destino in _destinos_da_os(destinos, o):
+            criados += _semear_um(destino, numero, o)
+    log.info("pipeline: semeadas %s OS", criados)
     return criados
+
+
+def _destinos_da_os(destinos: dict[int, list[dict]], o: dict) -> list[dict]:
+    """Os destinos que esta OS alcança: os sem escopo mais os do problema dela.
+
+    🚨 `recebe_problema` NULO NÃO É CURINGA -- é "este destino vale para toda
+    OS desta situação". E destino COM escopo só pega a OS daquele problema. É a
+    mesma régua que o `checklist.do_card` usa desde a 128, e ela existe para o
+    card do Financeiro não nascer em toda OS que passa por "Pendente de ação da
+    Movisat".
+
+    ⚠️ PROBLEMA DESCONHECIDO (nulo na leitura da ponte) alcança só os destinos
+    SEM escopo: tratá-lo como curinga daria o card do ressarcimento a qualquer
+    OS cuja origem não soubesse informar o problema.
+    """
+    candidatos = destinos.get(o.get("situacao_id")) or []
+    problema = o.get("problema")
+    return [d for d in candidatos
+            if d.get("recebe_problema") is None
+            or (problema is not None
+                and int(d["recebe_problema"]) == int(problema))]
+
+
+def _semear_um(destino: dict, numero: int, o: dict) -> int:
+    """Cria o card de UMA OS num destino. Devolve 1 se criou, 0 se não."""
+    # ⚠️ A guarda do card JA TRATADO (ver o docstring do `semear_os`): aqui um
+    # SELECT e correto, porque o que ele evita e RESSUSCITAR, nao duplicar.
+    ja = banco.um(
+        """SELECT 1 FROM pipeline_card
+            WHERE aba_id = %s AND numero_os = %s LIMIT 1""",
+        (destino["aba_id"], numero))
+    if ja:
+        return 0
+    try:
+        banco.executar(
+            """INSERT INTO pipeline_card
+                   (aba_id, etapa_id, numero_os, cliente_id, criado_por)
+               VALUES (%s, %s, %s, %s, NULL)
+               ON CONFLICT DO NOTHING""",
+            (destino["aba_id"], destino["id"], numero,
+             o.get("cliente_id")))
+        return 1
+    except Exception:  # noqa: BLE001
+        # 🚨 UMA OS QUE NAO ENTRA NAO PODE DERRUBAR O QUADRO: quem abriu o
+        # painel veria uma tela de erro em vez da fila inteira.
+        log.exception("nao deu para semear o card da OS %s", numero)
+        return 0

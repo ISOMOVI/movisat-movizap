@@ -2903,18 +2903,54 @@ Harmonit**. Mover numa coluna da Operação escreve `situacaoId` no ERP; mover
 numa destas escreve **só aqui**. Um motor serve os dois casos, e fazer a coluna
 Chamados sozinha seria fazer duas vezes.
 
-### As quatro tabelas
+### As cinco tabelas
 
 ```
 painel_aba        (id, painel, codigo_tela, titulo, ordem, ativo)
-pipeline_etapa    (id, aba_id → painel_aba CASCADE, titulo, ordem, ativo, final)
+pipeline_etapa    (id, aba_id → painel_aba CASCADE, titulo, ordem, ativo, final,
+                   recebe_situacao NULL, recebe_problema NULL,
+                   depois_da_situacao NULL)
 pipeline_card     (id, aba_id, etapa_id, solicitacao_id NULL, cliente_id NULL,
-                   criado_em, criado_por,
+                   criado_em, criado_por, titulo NULL, origem_card_id NULL,
                    desfecho NULL CHECK (desfecho IN ('resolvido','virou_os')),
                    desfecho_em, desfecho_por)
 pipeline_passagem (id, card_id → pipeline_card CASCADE,
                    de_etapa, para_etapa, de_titulo, para_titulo, quem, em)
+pipeline_destino  (id, etapa_id → pipeline_etapa CASCADE,
+                   situacao, problema NULL, criado_em)
 ```
+
+#### `pipeline_destino`: que situação do ERP alimenta cada coluna (130, 04/12)
+
+🚨 **UMA COLUNA PODE RECEBER MAIS DE UMA SITUAÇÃO, e é por isso que esta tabela
+existe.** Até a 129 o destino morava em `pipeline_etapa.recebe_situacao` — uma
+situação por coluna. A frase dele sobre o ressarcimento pede o contrário:
+*"deveria ter nascido no painel Financeiro, na etapa correta 'Nova
+solicitação'"* e *"nasce nos dois ja disse, é hibirda"*. A **mesma** `Nova
+solicitação` do Financeiro tem de receber a `15746`, que já recebia, **e** a
+`16487` com problema `7524`, que é o ressarcimento desde 04/12. Criar uma coluna
+nova ao lado partiria em duas a fila que ele nomeou.
+
+🚨 **`problema` NULO NÃO É CURINGA** — é *"toda OS desta situação"*, o
+comportamento da 106. Preenchido, só a OS daquele problema entra. Sem esse
+escopo, **toda** OS que passa por "Pendente de ação da Movisat" (instalação,
+manutenção, rescisão) abriria card no painel Financeiro. É a mesma régua que a
+`128` escreveu para o checklist.
+
+🚨 **O que a 129 quase causou, e vale como lição registrada.** Ela repontou a
+etapa 875 de `15746` para `16487+7524`, e isso deixou a `15746` **sem destino
+nenhum**. A `15746` **não é** uma das 17 colunas do painel da Operação — saiu na
+`106` e vive em `paineis.SITUACOES_REENDERECADAS`. Uma OS nela só era visível
+pelo card do Financeiro: sem destino, desapareceria de **todas** as telas, sem
+erro em lugar nenhum. Quem pegou foi a trava
+`teste_destino_do_card.py::test_toda_situacao_reenderecada_tem_etapa_que_a_recebe`,
+escrita em 11/11 exatamente para isso.
+
+⚠️ **`pipeline_etapa.recebe_situacao` continua existindo e não é mais a lista de
+destinos.** Ela é o que a TELA lê para saber que aquela coluna recebe de fora
+(`pipeline.py:144`, `paineis.py:1144`). A lista completa é esta tabela, e
+`pipeline.etapas_que_recebem()` lê daqui. A trava
+`teste_destino_em_tabela.py` exige que as duas não divirjam.
 
 ⚠️ **A aba tem `codigo_tela`** porque a permissão é **por aba** — decisão dele:
 *"será por abas. então terá mais de uma pipeline, mas todas dentro de
@@ -2931,6 +2967,55 @@ natureza — etapa nossa, `situacao_id` nulo — e não uma 18ª situação do E
 quadro da Operação passou a responder **18 colunas**, com a `Chamados` na
 frente e chave `"chamados"` (e não `s<id>`, justamente para a tela não poder
 confundi-la com situação).
+
+
+#### `tecnico_ficha_historico`: o que já mudou na ficha do técnico (131, 04/12)
+
+🔵 Dele: *"esse historico de dados do campo não deve ser perdido, deve ficar
+internalizado na VPS, em breve puxaremos ele para outro a fazer"*.
+
+```
+tecnico_ficha_historico  (id, contato_id, campo, de, para, origem,
+                          solicitacao_id, quem, em)
+```
+
+🚨 **ANTES DISTO O VALOR ANTERIOR MORRIA.** `tecnico_ficha` é um UPSERT
+(`salvar`) e `tecnico_preco` tem chave `(contato_id, servico_id)` — os dois
+sobrescrevem e não guardam nada. 📏 Medido em 04/12: 290 fichas, 99 linhas de
+preço, **zero** histórico. Quando o botão *"Enviar para ficha"* começou a
+escrever o que o técnico respondeu, o que estava lá antes desapareceria sem
+rastro.
+
+| coluna | o que é |
+|---|---|
+| `campo` | a coluna de `tecnico_ficha` (`cnpj`, `pagamento_dados`, `km_valor_centavos`…) **ou** `preco:<servico_id>` quando o que mudou foi preço de serviço |
+| `de` | o valor anterior. **Nulo é um FATO**: primeira vez que o campo é preenchido não tem valor anterior, e string vazia no lugar misturaria *"não havia"* com *"havia e era vazio"* |
+| `para` | o valor que entrou. `NOT NULL` — linha de histórico sem destino não é histórico |
+| `origem` | `formulario` (veio do botão, de uma solicitação de credenciamento) ou `manual` (alguém digitou na ficha). CHECK no banco |
+| `solicitacao_id` | qual envio do formulário originou |
+| `quem` | o atendente que clicou |
+
+🚨 **UMA TABELA SÓ PARA TEXTO E PREÇO.** Preço entra como `campo = 'preco:<id>'`
+e `para` em centavos como texto. Duas tabelas seriam duas réguas para o mesmo
+fato, e ele disse que o histórico será **puxado depois** para outra coisa: uma
+linha por mudança é o formato que serve a qualquer leitor.
+
+🚨 **A GRAVAÇÃO É NA MESMA TRANSAÇÃO** do UPDATE da ficha
+(`tecnico_ficha.aplicar_da_solicitacao`, um `with banco.cursor()` só). Histórico
+escrito depois pode faltar se o processo cair no meio, e aí o valor antigo some
+sem registro — exatamente o que ele pediu para não acontecer. Há trava
+estrutural para isso em `tests/teste_ficha_do_tecnico_pelo_card.py`.
+
+⚠️ **SEM CHAVE ESTRANGEIRA, de propósito, e por três motivos diferentes:**
+`contato_id` — apagar um contato não pode apagar o registro de que a ficha dele
+mudou (é o molde do `pipeline_passagem`, que guarda o título de então em vez de
+apontar para a etapa); `solicitacao_id` — a solicitação é de outro módulo e pode
+ser depurada; `quem` — atendente desligado continua tendo assinado o que
+assinou.
+
+📏 **Dois índices:** `(contato_id, em DESC)` para *"o que mudou nesta ficha"* e
+`(campo, em DESC)` para *"como este campo andou"* — 🔵 *"em breve puxaremos ele
+para outro a fazer"*, e quem vier puxar vai querer os dois.
 
 ### 🚨 A passagem é um RETRATO (migração 093)
 

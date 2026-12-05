@@ -44,7 +44,7 @@ mensagem vai.
 import logging
 import re
 
-from . import banco
+from . import banco, telefone
 from .operacao import DadoInvalido
 
 log = logging.getLogger("movizap.disparo_etapa")
@@ -205,17 +205,75 @@ def _da_descricao(descricao: str | None) -> dict:
     return achado
 
 
-def resolver(texto: str, contexto: dict) -> str:
-    """Troca as variáveis dele pelos valores. O que não tem valor vira vazio.
+# As chaves que podem sair vazias sem barrar o envio.
+#
+# 🚨 SÓ O RASTREIO, e com razão: etapa que ainda não despachou não TEM código de
+# transporte, e barrar o envio aí impediria o aviso de uma etapa inteira. As
+# outras cinco, vazias, são frase com buraco.
+VARIAVEIS_OPCIONAIS = {"{{Código de envio/acompanhamento transporte}}"}
+
+
+def _fantasia_do_cliente(harmonit_id) -> str | None:
+    """O nome fantasia do cliente, do NOSSO cadastro, ou None.
+
+    🚨 A FICHA DA OS NÃO TRAZ FANTASIA: ela devolve `cliente` (razão social).
+    📏 Medido em 04/12: 772 dos 961 clientes do MoviZap têm `nome_fantasia`
+    preenchido, então a saudação ganha o nome usado de verdade na maioria.
+
+    ⚠️ BANCO MUDO NÃO BARRA O DISPARO: sem fantasia, o `nome_do_cumprimento`
+    cai na razão social, que é o comportamento de antes. Falta de fantasia não
+    é falta de dado da mensagem.
+    """
+    if not harmonit_id:
+        return None
+    linha = banco.um(
+        "SELECT nome_fantasia FROM cliente WHERE harmonit_id = %s LIMIT 1",
+        (str(harmonit_id),))
+    return (linha or {}).get("nome_fantasia")
+
+
+def nome_do_cumprimento(fantasia: str | None, razao: str | None) -> str:
+    """O nome que entra na saudação: fantasia, senão razão, senão NADA.
+
+    🔵 DECISÃO DELE, 04/12, escolhida entre quatro opções medidas: *"Fantasia,
+    senão razão, senão sem nome"*.
+
+    🚨 O QUE ISTO MATA. Até 04/12 o `resolver` fazia
+    `primeiro = nome.split()[0] if nome else "tudo bem"` -- sem nome, a
+    **palavra "tudo bem" entrava no lugar do nome** e a frase saía *"Olá tudo
+    bem, tudo bem?"*. 📏 Foi exatamente o que chegou no aparelho dele nas 5
+    mensagens de teste. Nome falso é pior que frase curta.
+
+    🚨 A FANTASIA VAI INTEIRA, A RAZÃO VAI SÓ A PRIMEIRA PALAVRA. São naturezas
+    diferentes: fantasia é como a empresa se chama ("BANANAS MAGARIO"); razão
+    social é o nome de registro, e "ZAGO COMERCIO E SERVICOS DE REBOQUE LTDA"
+    inteiro numa saudação não é uma saudação.
+
+    ⚠️ O SUFIXO DE FILIAL SAI DA FANTASIA. O cadastro guarda "BANANAS MAGARIO -
+    RIO PRETO", e foi "Olá BANANAS MAGARIO" que ele aprovou vendo o exemplo.
+    📏 Medido em 04/12: 772 dos 961 clientes têm fantasia -- os outros 189 caem
+    na razão, e quem não tem nenhum dos dois é saudado sem nome.
+    """
+    f = (fantasia or "").strip()
+    if f:
+        return f.split(" - ")[0].strip() or f
+    r = (razao or "").strip()
+    return r.split()[0] if r else ""
+
+
+def _resolver(texto: str, contexto: dict) -> tuple[str, list[str]]:
+    """Troca as variáveis dele pelos valores, e diz QUAIS ficaram sem valor.
 
     ⚠️ VARIÁVEL SEM VALOR SAI COMO NADA, e não como `{{...}}` cru: o cliente não
     tem o que fazer com a chave, e ver a chave é pior que ver a frase um pouco
     mais curta.
-    ⚠️ O primeiro nome cai em *"tudo bem"* quando não há nome -- é o que o plano
-    de 04/11 já previa, para a frase não começar com um vazio.
+
+    🚨 E A SAUDAÇÃO SEM NOME NÃO INVENTA NOME (04/12): ver
+    `nome_do_cumprimento`. Quando não há nome, a vírgula que sobraria antes do
+    "tudo bem" é costurada aqui -- `"Olá , tudo bem?"` é defeito visível.
     """
-    nome = (contexto.get("contato_nome") or "").strip()
-    primeiro = nome.split()[0] if nome else "tudo bem"
+    primeiro = nome_do_cumprimento(contexto.get("contato_fantasia"),
+                                   contexto.get("contato_nome"))
     da_os = _da_descricao(contexto.get("descricao"))
     # 🆕 17/11: *"Veículo e Placa"* na ordem em que ele escreveu a chave, e o
     # separador é ` - ` porque é o que esta casa já usa para dizer "depois disto
@@ -231,15 +289,44 @@ def resolver(texto: str, contexto: dict) -> str:
         "{{Veículo e Placa}}": veiculo_e_placa,
     }
     saida = texto or ""
+    # 🚨 QUEM FICOU SEM VALOR SE CONTA, e é o que o `preparar_da_etapa` usa para
+    # NÃO ENVIAR (04/12). Até aqui a chave sem valor virava vazio e só deixava
+    # `log.warning`: a frase saía com buraco, o cliente recebia, e ninguém via.
+    # 🔵 Ele autorizou em 04/12: *"se tiver correçõs das chaves, pode propor ja
+    # tbm e entra nesse"*.
+    # ⚠️ Só conta a chave que ESTÁ NO TEXTO: etapa cujo texto não cita o termo
+    # não pode ser barrada por não ter termo.
+    faltando: list[str] = []
     for chave, valor in valores.items():
+        if chave not in saida:
+            continue
+        if not str(valor or "").strip() and chave not in VARIAVEIS_OPCIONAIS:
+            faltando.append(chave)
         saida = saida.replace(chave, valor)
     # 🚨 Qualquer `{{...}}` que sobrou sai FORA. Variável que eu não conheço
     # chegando ao cliente é o pior resultado possível desta função.
     sobrou = re.findall(r"\{\{[^}]*\}\}", saida)
     if sobrou:
         log.warning("variaveis desconhecidas no disparo: %s", sobrou)
+        faltando.extend(sobrou)
         saida = re.sub(r"\{\{[^}]*\}\}", "", saida)
-    return re.sub(r"[ \t]{2,}", " ", saida).strip()
+    # ⚠️ A VÍRGULA ÓRFÃ DA SAUDAÇÃO SEM NOME. Com o nome vazio, `"Olá {{Contato:
+    # Primeiro nome}}, tudo bem?"` viraria `"Olá , tudo bem?"` -- e isso é
+    # defeito que se vê. Costura só o par ESPAÇO+VÍRGULA, que não existe em
+    # texto escrito por gente.
+    saida = re.sub(r"\s+,", ",", saida)
+    saida = re.sub(r"[ \t]{2,}", " ", saida).strip()
+    return saida, faltando
+
+
+def resolver(texto: str, contexto: dict) -> str:
+    """Só o texto, para quem não decide sobre envio.
+
+    ⚠️ EXISTE PARA O `enviar_preparado` NÃO MUDAR DE FORMA: ele chama isto para
+    varrer chave crua que o operador tenha colado na caixa, e ali não há decisão
+    a tomar -- o envio já foi confirmado por gente.
+    """
+    return _resolver(texto, contexto)[0]
 
 
 def _canal_de_atendimento() -> dict | None:
@@ -275,14 +362,51 @@ def telefone_da_os(ficha: dict) -> dict:
     📏 MEDIDO (17/11): 819 dos 960 clientes têm telefone pelo caminho do
     cadastro, então a reserva alcança a maioria -- mas não todos, e `telefone`
     nulo é resposta legítima.
+
+    🆕 04/12: O NÚMERO DA OS PASSA PELO `telefone.analisar()`, e devolve
+    `motivo` quando não dá.
+
+    🔵 Pedido dele: *"se faltar o + ou ddi ou ddd ou digitos, informar na caixa
+    para que o operador possa corrigilo ou enviar a mao"*.
+
+    🚨 O DEFEITO QUE ISTO FECHA: a perna do CADASTRO já era `e164` canônico; a
+    perna da OS devolvia o texto **cru, como o Harmonit o guardou**, sem passar
+    por nada. 📏 Na OS 17197 real ele vem `"551636384848"`; noutras vem
+    `"(16) 3638-4848"`. Número sem DDI ou sem o nono dígito não vira erro
+    bonito: vira envio para o número errado, ou recusa sem explicação.
+
+    🚨 E O VALIDADOR NÃO É NOVO. `movizap/telefone.py` já existe e já devolve o
+    motivo em português -- "DDD 80 não existe", "4 dígitos -- esperado 10 ou 11
+    com DDD", "sem dígito" --, e ainda **conserta** o `+55` que falta e o nono
+    dígito do celular na grafia antiga. Escrever outro aqui seria uma segunda
+    régua para a mesma coisa.
     """
     da_os = (ficha.get("cliente_telefone") or "").strip()
     if da_os:
-        return {"telefone": da_os, "de_onde": "o contato da OS"}
+        analise = telefone.analisar(da_os)
+        if analise.e164:
+            return {"telefone": analise.e164, "de_onde": "o contato da OS",
+                    "motivo": None, "bruto": da_os}
+        # ⚠️ NÃO CAI PARA O CADASTRO QUANDO O DA OS É ILEGÍVEL. 🔵 A regra dele
+        # é *"envia para o numero que estiver como contato na OS e depois do
+        # cliente"*: a reserva é para quem NÃO TEM contato na OS, não para
+        # contornar um contato que existe e está errado. Mandar para outro
+        # número sem ninguém saber é pior que não mandar.
+        # ⚠️ A FRASE ENVOLVE O MOTIVO, NÃO O CONJUGA. Os motivos do
+        # `telefone.analisar` são fragmentos ("6 dígitos -- esperado 10 ou 11
+        # com DDD", "DDD 80 não existe", "vazio"), e costurá-los com um verbo
+        # dava *"o telefone está 6 dígitos"*.
+        return {"telefone": None, "de_onde": "o contato da OS",
+                "motivo": ("não consigo usar o telefone do contato da OS: "
+                           f"{analise.motivo} (veio {da_os!r})"),
+                "bruto": da_os}
 
     harmonit_id = ficha.get("cliente_id")
     if not harmonit_id:
-        return {"telefone": None, "de_onde": None}
+        return {"telefone": None, "de_onde": None,
+                "motivo": "a OS não tem telefone de contato nem cliente para "
+                          "procurar no cadastro",
+                "bruto": None}
     linha = banco.um(
         """SELECT t.e164
              FROM cliente c
@@ -293,8 +417,12 @@ def telefone_da_os(ficha: dict) -> dict:
             LIMIT 1""", (str(harmonit_id),))
     if linha and (linha.get("e164") or "").strip():
         return {"telefone": linha["e164"].strip(),
-                "de_onde": "o cadastro do cliente"}
-    return {"telefone": None, "de_onde": None}
+                "de_onde": "o cadastro do cliente", "motivo": None,
+                "bruto": linha["e164"].strip()}
+    return {"telefone": None, "de_onde": None,
+            "motivo": "a OS não tem telefone de contato, e o cadastro deste "
+                      "cliente também não tem nenhum",
+            "bruto": None}
 
 
 def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
@@ -334,12 +462,22 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
 
     destino = telefone_da_os(ficha)
     if not destino["telefone"]:
+        # 🆕 04/12: O MOTIVO VEM DO `telefone_da_os`, não mais uma frase fixa.
+        # 🔵 *"se faltar o + ou ddi ou ddd ou digitos, informar na caixa"*. O
+        # `numero_bruto` vai junto para a caixa poder mostrar o que está na OS
+        # -- quem vai corrigir precisa ver o que está errado.
         return {"pergunta": False,
-                "motivo": "a OS não tem telefone do cliente, nem o cadastro"}
+                "motivo": destino.get("motivo")
+                          or "a OS não tem telefone do cliente, nem o cadastro",
+                "numero_bruto": destino.get("bruto")}
 
     rastreio = (campo_etapa.atuais(numero_os).get("rastreio") or {}).get("valor")
-    texto = resolver(conf["texto"], {
+    texto, faltando = _resolver(conf["texto"], {
         "contato_nome": ficha.get("cliente") or ficha.get("cliente_nome"),
+        # 🆕 04/12: a fantasia do cadastro, para a saudação (ver
+        # `nome_do_cumprimento`). ⚠️ Vem do NOSSO banco, pelo `harmonit_id` --
+        # a ficha da OS não traz fantasia.
+        "contato_fantasia": _fantasia_do_cliente(ficha.get("cliente_id")),
         "numero_os": numero_os,
         "rastreio": rastreio,
         "descricao": ficha.get("descricao"),
@@ -347,9 +485,33 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     if not texto:
         return {"pergunta": False, "motivo": "a mensagem ficou vazia"}
 
+    # 🚨 CHAVE SEM VALOR BARRA O ENVIO (04/12), e é o que fecha as quatro
+    # classes de defeito de uma vez. Até aqui a chave virava vazio e a frase
+    # saía com buraco -- *"Olá tudo bem, tudo bem..."*, *"O serviço  está"* --
+    # com `log.warning` que ninguém lê. 🔵 Ele autorizou: *"se tiver correçõs
+    # das chaves, pode propor ja tbm e entra nesse"*.
+    # ⚠️ `pergunta: False` e NÃO uma caixa de envio: a decisão é do operador,
+    # mas a opção de mandar frase furada não é oferecida.
+    if faltando:
+        quais = ", ".join(sorted(set(faltando)))
+        return {"pergunta": False,
+                "motivo": (f"a mensagem desta etapa usa {quais}, e a OS "
+                           f"{numero_os} não tem esse dado. Não enviei — "
+                           "corrija a OS ou fale com o cliente pela conversa."),
+                "chaves_sem_valor": sorted(set(faltando))}
+
+    # ⚠️ RASTREIO VAZIO NÃO BARRA, MAS SE DIZ (ver `VARIAVEIS_OPCIONAIS`): a
+    # frase vai sem o código, e quem envia precisa saber que vai assim.
+    avisos = []
+    if ("{{Código de envio/acompanhamento transporte}}" in (conf["texto"] or "")
+            and not (rastreio or "").strip()):
+        avisos.append("o código de transporte desta OS está em branco, então a "
+                      "mensagem vai sem ele")
+
     return {"pergunta": True, "situacao_id": int(situacao_id),
             "texto": texto, "telefone": destino["telefone"],
-            "destinatario": destino["de_onde"], "motivo": None}
+            "destinatario": destino["de_onde"], "motivo": None,
+            "avisos": avisos}
 
 
 def enviar_preparado(numero_os: int, situacao_id: int, texto: str,

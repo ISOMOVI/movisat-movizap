@@ -715,8 +715,28 @@ def quadro(painel: str, so_abertas: bool = True,
         aba_nossa = pipeline.aba_por_codigo(ABA_DA_OPERACAO)
         por_etapa = {e["id"]: e for e in etapas_nossas}
         if aba_nossa:
-            for c in pipeline.cards_da_aba(aba_nossa["id"],
-                                           teto=TETO_CARDS_POR_COLUNA):
+            cards_nossos = pipeline.cards_da_aba(aba_nossa["id"],
+                                                 teto=TETO_CARDS_POR_COLUNA)
+            # 🚨 O NOME DO CLIENTE DO CARD ÓRFÃO, e é uma linha que faltava.
+            #
+            # 🔵 Ele, 04/12, sobre o card do ressarcimento: *"proponha apenas a
+            # correção para o nome, pois ja vem na OS"*.
+            #
+            # 📏 O defeito, medido em 04/12: o `nomes` acima é montado só com os
+            # `cliente_id` das OS que A PONTE DEVOLVEU, e o card órfão é
+            # justamente o que ela não traz. Os 5 cards de ressarcimento tinham
+            # `cliente_id` gravado e o nome existia na tabela `cliente` --
+            # `_nomes_de_cliente` resolvia 5 de 5 --, mas a chave nunca entrava
+            # no dicionário, então `_card_do_chamado` desenhava `cliente: None`.
+            #
+            # 🚨 `update`, NUNCA REATRIBUIÇÃO: trocar o dicionário apagaria os
+            # nomes das OS da ponte, e aí o estrago seria maior que o defeito.
+            # 📏 É o mesmo padrão que o `quadro_da_aba` já usa mais abaixo neste
+            # arquivo, onde o dicionário sai dos CARDS. Não há código novo aqui.
+            nomes.update(_nomes_de_cliente(
+                {c.get("cliente_id") for c in cards_nossos
+                 if c.get("cliente_id")}))
+            for c in cards_nossos:
                 numero_do_card = c.get("numero_os")
                 if numero_do_card and numero_do_card in vistos:
                     continue

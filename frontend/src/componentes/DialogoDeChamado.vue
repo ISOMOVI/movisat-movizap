@@ -53,6 +53,100 @@ const props = defineProps({
 })
 const emit = defineEmits(['fechar', 'mudou'])
 
+/* ===========================================================================
+   A FICHA DO TÉCNICO — o botão "Enviar para ficha" do card de credenciamento
+
+   🔵 Dele, 04/12: *"via botão do card aberto, um modal em tela pode rodar
+   comparação no ato, se tiver em branco nada faz com o campo da ficha
+   interna"* · *"se não tiver cadastrado ja para e avisa operador"* · *"acho
+   mais seguro e temos o log de quando o operador enviou os dados e escolheu
+   isso"*.
+
+   🚨 NENHUMA TELA ESCREVE NA FICHA SEM MOSTRAR O DIFF ANTES. Era isto que
+   faltava: a `FichaDoTecnico.vue` despejava a sugestão no formulário em
+   silêncio, e o card do painel não tinha caminho nenhum.
+   =========================================================================== */
+const fichaDoTecnico = ref(null)      // o diff que o servidor devolveu
+const abrindoFicha = ref(false)
+const gravandoFicha = ref(false)
+const erroDaFicha = ref('')
+const marcados = ref(new Set())
+const caixaDaFicha = ref(null)
+/* ⚠️ Aviso PRÓPRIO, e não o do painel: este componente serve cinco telas
+   (`PNL_1.1` a `PNL_1.5`) e nenhuma delas pode depender do estado da outra. */
+const gravouNaFicha = ref('')
+
+/* 🚨 SÓ CARD DE FORMULÁRIO TEM O BOTÃO. Card de OS não tem solicitação, e
+   oferecer o botão ali seria a tela prometendo o que não existe. */
+const temFichaDeTecnico = computed(
+  () => !!(props.card && props.card.solicitacao_id))
+
+/* ⚠️ "o que muda" conta campo E preço: são duas listas na resposta porque
+   gravam em tabelas diferentes, mas para quem olha é uma só decisão. */
+const mudancasDaFicha = computed(() => {
+  const d = fichaDoTecnico.value
+  if (!d) return []
+  return [...(d.campos || []), ...(d.precos || [])].filter((c) => c.muda)
+})
+
+async function abrirFichaDoTecnico() {
+  if (!props.card) return
+  abrindoFicha.value = true
+  erroDaFicha.value = ''
+  fichaDoTecnico.value = null
+  try {
+    const d = await api.get(
+      `/api/paineis/operacao/chamado/${props.card.id}/ficha-do-tecnico`)
+    fichaDoTecnico.value = d
+    /* 🔵 *"se tiver em branco nada faz"*: o que não muda nem entra marcado, e
+       o que muda nasce marcado -- o operador desmarca o que não quiser, em vez
+       de ter de marcar dezesseis. */
+    marcados.value = new Set(
+      [...(d.campos || []), ...(d.precos || [])]
+        .filter((c) => c.muda).map((c) => c.campo))
+  } catch (e) {
+    erroDaFicha.value = e instanceof ErroDeApi
+      ? e.message : 'Não consegui ler a comparação.'
+  } finally {
+    abrindoFicha.value = false
+  }
+}
+
+function alternarCampo(campo) {
+  const s = new Set(marcados.value)
+  if (s.has(campo)) s.delete(campo)
+  else s.add(campo)
+  marcados.value = s
+}
+
+function fecharFichaDoTecnico() {
+  fichaDoTecnico.value = null
+  erroDaFicha.value = ''
+  marcados.value = new Set()
+}
+
+async function gravarFichaDoTecnico() {
+  if (!props.card || !marcados.value.size) return
+  gravandoFicha.value = true
+  erroDaFicha.value = ''
+  try {
+    const r = await api.post(
+      `/api/paineis/operacao/chamado/${props.card.id}/ficha-do-tecnico`,
+      { campos: [...marcados.value] })
+    /* 🚨 A TELA DIZ O QUE O SERVIDOR GRAVOU, não o que ela pediu. Se um campo
+       não entrou, quem olha tem de ver isso -- é a régua `M12`. */
+    gravouNaFicha.value = r.gravados === 1
+      ? 'Gravei 1 campo na ficha do técnico.'
+      : `Gravei ${r.gravados} campos na ficha do técnico.`
+    fecharFichaDoTecnico()
+  } catch (e) {
+    erroDaFicha.value = e instanceof ErroDeApi
+      ? e.message : 'Não consegui gravar na ficha.'
+  } finally {
+    gravandoFicha.value = false
+  }
+}
+
 const router = useRouter()
 const caixa = ref(null)
 const ficha = ref(null)
@@ -923,7 +1017,21 @@ async function salvarRecado() {
       </div>
 
       <footer class="modal__rodape">
+        <!-- 🚨 O AVISO VIVE AQUI, FORA DA COMPARAÇÃO, e isto foi um defeito que
+             a trava pegou: quando ele morava dentro do modal da ficha, gravar
+             fechava o modal e a confirmação sumia junto. O operador escrevia no
+             cadastro do técnico e a tela não dizia nada. -->
+        <p v-if="gravouNaFicha" class="aviso">{{ gravouNaFicha }}</p>
         <div class="modal__agir">
+          <!-- 🔵 04/12: *"via botão do card aberto"*.
+               🚨 SÓ ONDE HÁ SOLICITAÇÃO: card criado à mão não veio de
+               formulário, e o botão ali prometeria o que não existe. -->
+          <button v-if="temFichaDeTecnico" class="botao botao--contorno"
+                  type="button" :disabled="abrindoFicha"
+                  @click="abrirFichaDoTecnico">
+            {{ abrindoFicha ? 'Comparando…' : 'Enviar para ficha' }}
+          </button>
+
           <!-- ⚠️ Sem telefone o botão NÃO APARECE, em vez de oferecer um gesto
                que falha: o campo é obrigatório no formulário de suporte, mas um
                card criado a mão não terá. -->
@@ -1047,6 +1155,110 @@ async function salvarRecado() {
       </footer>
     </div>
   </div>
+    <!-- ====== O MODAL DE COMPARAÇÃO DA FICHA DO TÉCNICO (04/12) ======
+         🔵 *"um modal em tela pode rodar comparação no ato"*.
+         🚨 ELE MOSTRA ANTES DE ESCREVER, e é o único caminho de escrita: o
+         operador vê de→para campo a campo e escolhe. -->
+    <div v-if="fichaDoTecnico" class="modal modal--disparo" role="dialog"
+         aria-modal="true" aria-label="Enviar para a ficha do técnico">
+      <div ref="caixaDaFicha" tabindex="-1"
+           class="modal__caixa painel__dialogo--ficha">
+        <header class="modal__topo">
+          <strong>Enviar para a ficha do técnico</strong>
+          <span class="pequeno fraco">{{ fichaDoTecnico.contato_nome || '' }}</span>
+        </header>
+
+        <div class="modal__corpo">
+          <!-- 🔵 *"se não tiver cadastrado ja para e avisa operador"*.
+               🚨 NÃO CRIA FICHA e não adivinha vínculo: para e diz por quê. -->
+          <template v-if="!fichaDoTecnico.cadastrado">
+            <p class="aviso aviso--atencao">{{ fichaDoTecnico.motivo }}</p>
+            <p class="pequeno fraco">
+              Cadastre o técnico no Harmonit e abra esta comparação de novo.
+              A busca de técnicos roda 1× por dia, então pode levar até 24 h
+              para ele aparecer aqui.
+            </p>
+          </template>
+
+          <template v-else>
+            <!-- 🚨 PORTA TRANCADA DITA, NÃO ESCONDIDA (régua M14): quem vê o
+                 card e não tem a chave de escrita lê o motivo, em vez de
+                 clicar num botão que estoura 403. -->
+            <p v-if="!fichaDoTecnico.pode_gravar" class="aviso aviso--atencao">
+              {{ fichaDoTecnico.motivo_sem_gravar }}
+            </p>
+
+            <p v-if="!mudancasDaFicha.length" class="pequeno">
+              Nada a enviar: o que o técnico respondeu já está igual na ficha.
+            </p>
+
+            <table v-else class="ficha__diff">
+              <thead>
+                <tr><th>Enviar</th><th>Campo</th><th>Está na ficha</th><th>Vai ficar</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in mudancasDaFicha" :key="c.campo">
+                  <td>
+                    <input type="checkbox" :checked="marcados.has(c.campo)"
+                           :disabled="!fichaDoTecnico.pode_gravar || gravandoFicha"
+                           :aria-label="`Enviar ${c.rotulo}`"
+                           @change="alternarCampo(c.campo)">
+                  </td>
+                  <td>{{ c.rotulo }}</td>
+                  <!-- ⚠️ "em branco" escrito, e não célula vazia: célula vazia
+                       não distingue "não havia" de "eu não li". -->
+                  <td class="fraco">{{ c.atual_texto || 'em branco' }}</td>
+                  <td><strong>{{ c.novo_texto }}</strong></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <!-- 🔵 *"se tiver em branco nada faz com o campo da ficha
+                 interna"*: o que o técnico deixou em branco aparece aqui, dito,
+                 em vez de desaparecer e parecer esquecimento. -->
+            <details v-if="fichaDoTecnico.em_branco_conta" class="pequeno">
+              <summary>
+                {{ fichaDoTecnico.em_branco_conta }} campo(s) em branco no
+                formulário — não alteram a ficha
+              </summary>
+              <ul>
+                <li v-for="c in (fichaDoTecnico.campos || []).filter((x) => x.em_branco)"
+                    :key="c.campo">{{ c.rotulo }}</li>
+              </ul>
+            </details>
+
+            <!-- 🔵 *"deixar os 3 fora da comparação"* -- mas DITO, com o valor
+                 que ele respondeu, para quem credencia digitar. Esconder
+                 faria o painel engolir resposta de técnico. -->
+            <div v-if="(fichaDoTecnico.so_mostra || []).length" class="pequeno">
+              <p><strong>O técnico respondeu, e isto não entra sozinho:</strong></p>
+              <ul>
+                <li v-for="s in fichaDoTecnico.so_mostra" :key="s.rotulo">
+                  {{ s.rotulo }}: <strong>{{ s.respondeu }}</strong> — {{ s.motivo }}
+                </li>
+              </ul>
+            </div>
+          </template>
+
+          <p v-if="erroDaFicha" class="aviso aviso--erro">{{ erroDaFicha }}</p>
+        </div>
+
+        <div class="modal__rodape">
+          <button class="botao botao--contorno" type="button"
+                  :disabled="gravandoFicha"
+                  @click="fecharFichaDoTecnico">Fechar</button>
+          <button v-if="fichaDoTecnico.cadastrado" class="botao botao--primario"
+                  type="button"
+                  :disabled="gravandoFicha || !fichaDoTecnico.pode_gravar
+                            || !marcados.size"
+                  @click="gravarFichaDoTecnico">
+            {{ gravandoFicha ? 'Gravando…'
+               : `Enviar ${marcados.size} campo(s) para a ficha` }}
+          </button>
+        </div>
+      </div>
+    </div>
+
 </template>
 
 <style scoped>
@@ -1067,6 +1279,57 @@ async function salvarRecado() {
 }
 /* O card abre por cima do quadro, e abaixo dos avisos. */
 .modal--chamado { z-index: calc(var(--z-modal, 50) + 5); }
+
+/* ====== A COMPARAÇÃO DA FICHA DO TÉCNICO (04/12) ======
+   🚨 ESTA REGRA EXISTE PORQUE O CONFERIDOR DE CSS ME PEGOU. Eu escrevi
+   `painel__dialogo--ficha` e `ficha__diff` no template e nenhuma das duas tinha
+   regra: o navegador ignora classe inexistente EM SILÊNCIO e o elemento sai sem
+   forma -- a tabela viria colada, sem respiro e com 420px de largura herdada
+   da `.modal__caixa` global. Nenhuma trava de jsdom pega isso, porque o jsdom
+   não faz layout.
+   ⚠️ E o `.painel__dialogo` da tela da Operação NÃO alcança aqui: é `scoped`
+   daquele componente. Mesma lição do `--chamado` logo acima. */
+.painel__dialogo--ficha {
+  width: min(760px, 100%);
+  max-width: min(760px, 100%);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: min(88vh, 820px);
+}
+
+/* 🚨 POR CIMA DO CARD, que já está por cima do quadro: a comparação é a caixa
+   que escreve no cadastro do técnico, e caixa invisível atrás de outra já foi
+   defeito aqui em 05/11. */
+.modal--disparo { z-index: calc(var(--z-modal, 50) + 30); }
+
+.ficha__diff {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--e-3) 0;
+  font-size: 0.95rem;
+}
+.ficha__diff th,
+.ficha__diff td {
+  text-align: left;
+  padding: var(--e-2) var(--e-3);
+  border-bottom: 1px solid var(--borda, #E2E8F0);
+  vertical-align: top;
+}
+.ficha__diff th {
+  font-weight: 600;
+  /* ⚠️ Cabeçalho que não contrasta com a linha deixa de ser cabeçalho. */
+  background: var(--superficie-2, #F8FAFC);
+  white-space: nowrap;
+}
+/* ⚠️ A coluna da marca fica estreita e centrada: ela é um gesto, não um dado,
+   e larga ela empurra o "Vai ficar" para fora do campo de leitura. */
+.ficha__diff th:first-child,
+.ficha__diff td:first-child { width: 4rem; text-align: center; }
+/* 🚨 O "está na ficha" é o valor que SAI, e ele não pode competir com o que
+   entra: a decisão que a tela pede é olhar a coluna da direita. */
+.ficha__diff td.fraco { color: var(--texto-fraco, #64748B); }
 
 .modal__topo {
   display: flex; align-items: flex-start; gap: var(--e-3);

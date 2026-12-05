@@ -6840,6 +6840,97 @@ def _ficha_da_os(numero_os: int, usuario: dict) -> dict:
     return ficha
 
 
+class FichaDoTecnicoInput(BaseModel):
+    """Os campos que o operador MARCOU no modal de comparação."""
+    campos: list[str] = Field(default_factory=list, max_length=80)
+
+
+def _solicitacao_do_card(card_id: int) -> int:
+    """A solicitação de credenciamento daquele card, ou 404 com o motivo.
+
+    🚨 O CARD É A PORTA, e não o id da solicitação: 🔵 *"via botão do card
+    aberto"*. Quem está no painel tem o card na frente, não o número da
+    solicitação -- e pedir o segundo faria a tela ter de adivinhar a ligação.
+    """
+    card = banco.um(
+        "SELECT solicitacao_id FROM pipeline_card WHERE id = %s", (card_id,))
+    if not card:
+        raise HTTPException(status_code=404, detail="Este chamado nao existe.")
+    if not card["solicitacao_id"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Este card nao veio de formulario, entao nao ha o que "
+                   "enviar para a ficha do tecnico.")
+    return int(card["solicitacao_id"])
+
+
+@app.get("/api/paineis/operacao/chamado/{card_id}/ficha-do-tecnico")
+def diff_da_ficha_do_tecnico(card_id: int,
+                             usuario: dict = Depends(auth.get_usuario)):
+    """O que o botao MUDARIA na ficha do tecnico. 🚨 NAO GRAVA NADA.
+
+    🔵 04/12, dele: *"via botão do card aberto, um modal em tela pode rodar
+    comparação no ato, se tiver em branco nada faz com o campo da ficha
+    interna"* e *"se não tiver cadastrado ja para e avisa operador"*.
+
+    🚨 `GET` PORQUE NAO ESCREVE, e a permissao e a da ABA onde o card vive --
+    quem ve o card pode ver a comparacao. Quem GRAVA e a rota `POST` ao lado,
+    atras da `TEC_1.2`.
+
+    🚨 E E POR ISSO QUE A RESPOSTA TRAZ `pode_gravar`. Regua `M14` (porta
+    trancada): quem tem a aba e NAO tem a `TEC_1.2` recebe a comparacao com o
+    motivo escrito e o botao desabilitado, nunca um botao que estoura 403
+    depois de a pessoa escolher os campos.
+    """
+    _exigir_aba((pipeline.aba_do_card(card_id) or {}).get("codigo_tela"),
+                usuario)
+    d = tecnico_ficha.diff_da_solicitacao(_solicitacao_do_card(card_id))
+    d["card_id"] = card_id
+    d["pode_gravar"] = registro_telas.pode_acessar(usuario, "TEC_1.2")
+    if not d["pode_gravar"]:
+        d["motivo_sem_gravar"] = (
+            "voce pode ver a comparacao, mas nao tem permissao para escrever "
+            "na ficha do tecnico (TEC_1.2). Peca a quem credencia.")
+    return d
+
+
+@app.post("/api/paineis/operacao/chamado/{card_id}/ficha-do-tecnico")
+def gravar_ficha_do_tecnico(
+        card_id: int, dados: FichaDoTecnicoInput,
+        usuario: dict = Depends(auth.requer_tela("TEC_1.2"))):
+    """Grava SO os campos marcados, cada um com sua linha de historico.
+
+    🔵 *"esse historico de dados do campo não deve ser perdido, deve ficar
+    internalizado na VPS, em breve puxaremos ele para outro a fazer"*.
+
+    🚨 `TEC_1.2`, A CHAVE DE ESCRITA DA FICHA, e nao a permissao da aba: esta
+    rota escreve no cadastro do tecnico, inclusive preco de custo. Ter o painel
+    da Operacao aberto nao e autorizacao para mexer em quanto a casa paga.
+
+    🚨 UMA TRANSACAO SO para o valor e o historico -- ver
+    `tecnico_ficha.aplicar_da_solicitacao`. Historico gravado depois pode
+    faltar se o processo cair no meio, e ai o valor antigo some sem registro.
+    """
+    _exigir_aba((pipeline.aba_do_card(card_id) or {}).get("codigo_tela"),
+                usuario)
+    return tecnico_ficha.aplicar_da_solicitacao(
+        _solicitacao_do_card(card_id), dados.campos,
+        atendente_id=usuario.get("id"))
+
+
+@app.get("/api/tecnicos/{contato_id}/historico-da-ficha")
+def historico_da_ficha_do_tecnico(
+        contato_id: int,
+        usuario: dict = Depends(auth.requer_tela("TEC_1.1"))):
+    """O que ja mudou nesta ficha, do mais novo para o mais velho.
+
+    🔵 *"em breve puxaremos ele para outro a fazer"* -- a leitura existe desde
+    ja, com o rotulo resolvido, para quem vier puxar nao ter de conhecer os
+    nomes de coluna nem o formato `preco:<id>`.
+    """
+    return {"historico": tecnico_ficha.historico_da_ficha(contato_id)}
+
+
 @app.get("/api/paineis/operacao/chamado/{card_id}/os")
 def ficha_da_os_do_card(card_id: int,
                         usuario: dict = Depends(auth.get_usuario)):

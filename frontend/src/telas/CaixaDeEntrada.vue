@@ -27,6 +27,7 @@ import { linkificar, marcar, partir } from '../util/destaque.js'
 import { corDaInicial, iniciais } from '../util/avatar.js'
 import { corDoEstado, rotuloDoEstado } from '../util/estado.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import CampoDeResposta from '../componentes/CampoDeResposta.vue'
 import BotaoFormulario from '../componentes/BotaoFormulario.vue'
 import BotaoMensagensRapidas from '../componentes/BotaoMensagensRapidas.vue'
 import ModalAgendar from '../componentes/ModalAgendar.vue'
@@ -1429,6 +1430,34 @@ const DEMORA_ATE_AVISAR_MS = 3000
 const buscaDemorada = ref(false)
 let avisoDemora = null
 
+/* ---- a lista se ATUALIZA, não se substitui -----------------------------
+   🚨 ERA `lista.value = conversas`, E ISSO REMONTAVA 100 LINHAS A CADA 8 s.
+   Trocar o array inteiro troca a identidade de todo objeto de conversa, então
+   nenhuma linha da tela podia ser reaproveitada: a cada volta da varredura o
+   Vue recriava os vnodes das 100, de novo, para sempre.
+
+   📏 Medido em 04/12 (`caixa_desempenho_0412.teste.js`): com a caixa cheia a
+   mediana por tecla era 56,3 ms, e 31,9 ms vinham só das 100 linhas.
+
+   ⚠️ CASA POR `id` E MANTÉM O OBJETO: quem não mudou continua sendo o MESMO
+   objeto, e é isso que deixa a linha ser reaproveitada em vez de redesenhada.
+   🚨 E A ORDEM VEM DO SERVIDOR, sempre -- `conversas.py:1517` diz que ordenar
+   é no banco porque a lista tem limite. Aqui só se reordena o que já existe,
+   nunca se decide ordem. */
+function casarNaLista(vindas) {
+  const atuais = new Map(lista.value.map((c) => [c.id, c]))
+  lista.value = vindas.map((nova) => {
+    const velha = atuais.get(nova.id)
+    if (!velha) return nova
+    /* ⚠️ COPIA CAMPO A CAMPO NO OBJETO QUE JÁ EXISTE. `Object.assign` mantém a
+       identidade, que é o ponto todo. Campo que o servidor parou de mandar
+       continua como estava -- a rota manda a linha inteira, então some não é
+       caso real, e apagar por omissão seria apagar dado bom por silêncio. */
+    Object.assign(velha, nova)
+    return velha
+  })
+}
+
 async function carregar({ silencioso = false } = {}) {
   if (!silencioso) carregando.value = true
   clearTimeout(avisoDemora)
@@ -1438,7 +1467,7 @@ async function carregar({ silencioso = false } = {}) {
       api.get(`/api/conversas?${parametros()}`),
       api.get('/api/conversas/resumo'),
     ])
-    lista.value = conversas
+    casarNaLista(conversas)
     resumo.value = r
     erro.value = ''
   } catch (e) {
@@ -1745,7 +1774,34 @@ async function enviar(interna = false) {
    nunca por mensagem. É a única fonte que liga o `@lid` do participante a um
    telefone: desde que o WhatsApp passou a usar LID nos grupos, TODOS os
    remetentes que gravamos estão nesse formato. */
-const campoResposta = ref(null)
+/* ---- o campo de digitar saiu daqui para um componente -------------------
+   🚨 O TEXTO CONTINUA SENDO DESTE ARQUIVO (`resposta`, logo acima): os doze
+   pontos que leem e escrevem `resposta.value` -- rascunho, envio, anexo,
+   mensagem rápida, menção -- não mudaram uma letra. O que mudou é QUEM LÊ o
+   texto no template.
+
+   📏 Medido em 04/12 (`caixa_desempenho_0412.teste.js`): com a caixa cheia a
+   mediana por tecla era 56,3 ms, e 52 deles eram esta tela redesenhando a
+   lista de 100 conversas e os 60 balões -- que a tecla não mudou. O template
+   deste componente lia `resposta` em UM lugar só (o `v-model` do `textarea`),
+   e era esse um lugar que arrastava as 7.027 linhas a cada tecla.
+
+   🚨 `alvo` É UM OBJETO COMUM, E ISSO É O MECANISMO, não enfeite. Em
+   `<script setup>` o template desembrulha ref de primeiro nível: passar
+   `:alvo="resposta"` entregaria o TEXTO ao template e recriaria a dependência
+   que estamos tirando. Dentro de um objeto não reativo, o template lê só o
+   objeto -- que nunca muda. Não trocar por `reactive()` nem por `computed()`:
+   os dois voltariam a ser dependência. */
+const compositor = { texto: resposta }
+
+/* A referência do componente, e o `textarea` de verdade saindo dele.
+   🚨 TEM DE SER O ELEMENTO, não a instância: `inserirNoCampo`,
+   `escolherArroba` e o foco ao citar mexem em `selectionStart`,
+   `setSelectionRange` e `focus`. Instância no lugar do elemento não estoura --
+   `undefined` em `selectionStart` é silencioso --, o cursor só pararia de
+   funcionar sem ninguém saber. */
+const refCompositor = ref(null)
+const campoResposta = computed(() => refCompositor.value?.el ?? null)
 
 /* 🔵 25/09 (Plano 3): a mensagem rápida entra NO CURSOR, e o que já estava
    escrito fica. `{cliente}` é a empresa; `{contato}`, a pessoa -- sem nome
@@ -4667,10 +4723,15 @@ function carregarMidiasDaConversa(c) {
 
             <label class="campo compositor">
               <span class="so-leitor">Mensagem</span>
-              <textarea
-                ref="campoResposta"
-                v-model="resposta"
-                class="campo__entrada"
+              <!-- 🚨 O CAMPO É COMPONENTE DESDE 04/12, e o motivo é medido:
+                   `v-model="resposta"` aqui fazia cada tecla redesenhar a lista
+                   de 100 conversas e os 60 balões (56,3 ms por tecla, dos quais
+                   52 eram redesenho do que não mudou). Os atributos abaixo
+                   continuam valendo: caem no `textarea` por herança, e o
+                   `@input` daqui é mesclado com o de dentro. -->
+              <CampoDeResposta
+                ref="refCompositor"
+                :alvo="compositor"
                 rows="3"
                 :placeholder="ehGrupo
                   ? 'Escreva — @ chama alguém do grupo'
@@ -4683,7 +4744,7 @@ function carregarMidiasDaConversa(c) {
                 @keydown.up="andarNaLista(-1, $event)"
                 @keydown.esc="listaArroba = []"
                 @paste="colar"
-              ></textarea>
+              />
 
               <!-- A lista sobe: o compositor mora no rodapé da conversa. -->
               <ul v-if="listaArroba.length" class="arroba" role="listbox">
