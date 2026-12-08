@@ -319,13 +319,55 @@ def registrar_painel_aberto(atendente_id: int | None) -> None:
     """
     if not atendente_id:
         return
-    banco.executar(
+    carimbou = banco.executar(
         """UPDATE atendente
               SET painel_visto_em = now()
             WHERE id = %s
               AND (painel_visto_em IS NULL
                    OR painel_visto_em < now() - make_interval(secs => %s))""",
         (atendente_id, SEGUNDOS_ENTRE_CARIMBOS))
+    # 🆕 08/12: o dia da pessoa (migração 132) anda no MESMO ritmo do carimbo
+    # acima -- só quando ele grava, a cada 55 s, e não a cada requisição.
+    if carimbou:
+        _marcar_dia(atendente_id, login=False)
+
+
+# 🆕 08/12/2026 — a entrada e a última atividade de cada um, por dia (132).
+_DIA_LOCAL = "(now() AT TIME ZONE 'America/Sao_Paulo')::date"
+
+
+def _marcar_dia(atendente_id: int, login: bool, ip: str | None = None) -> None:
+    """Uma linha por pessoa e por dia em `atendente_dia`.
+
+    🚨 NUNCA DERRUBA O LOGIN NEM O BATIMENTO: é observação para a ficha interna
+    do FPSL, e uma falha aqui (tabela ainda não migrada, banco lento) não pode
+    impedir ninguém de entrar. Por isso o `except` largo, com log.
+    """
+    try:
+        if login:
+            banco.executar(
+                f"""INSERT INTO atendente_dia
+                        (atendente_id, dia, primeiro_login, ultimo_login, logins,
+                         primeiro_visto, ultimo_visto, ip_ultimo)
+                    VALUES (%(id)s, {_DIA_LOCAL}, now(), now(), 1, now(), now(), %(ip)s)
+                    ON CONFLICT (atendente_id, dia) DO UPDATE
+                       SET primeiro_login = COALESCE(atendente_dia.primeiro_login, now()),
+                           ultimo_login   = now(),
+                           logins         = atendente_dia.logins + 1,
+                           primeiro_visto = COALESCE(atendente_dia.primeiro_visto, now()),
+                           ultimo_visto   = now(),
+                           ip_ultimo      = COALESCE(%(ip)s, atendente_dia.ip_ultimo)""",
+                {"id": atendente_id, "ip": ip})
+        else:
+            banco.executar(
+                f"""INSERT INTO atendente_dia (atendente_id, dia, primeiro_visto, ultimo_visto)
+                    VALUES (%(id)s, {_DIA_LOCAL}, now(), now())
+                    ON CONFLICT (atendente_id, dia) DO UPDATE
+                       SET primeiro_visto = COALESCE(atendente_dia.primeiro_visto, now()),
+                           ultimo_visto   = now()""",
+                {"id": atendente_id})
+    except Exception as e:   # noqa: BLE001 -- ver a docstring
+        log.warning("atendente_dia nao gravou (atendente %s): %s", atendente_id, e)
 
 
 def definir_estado_manual(atendente_id: int, estado: str) -> None:
@@ -673,8 +715,12 @@ def conversas_abertas(atendente_id: int) -> list[int]:
 # medido no dia: o carimbo dela era de um minuto antes, AFASTADA, com a maquina
 # ligada e ninguem na frente.
 
-def registrar_login(atendente_id: int | None) -> None:
+def registrar_login(atendente_id: int | None, ip: str | None = None) -> None:
     """Esta pessoa ACABOU de entrar no painel.
+
+    🆕 08/12: também marca o dia dela em `atendente_dia` (migração 132) — a
+    hora de entrada que a ficha interna do FPSL mostra. `ip` só vem do login
+    por senha.
 
     🚨 CARIMBA SEMPRE, MAS SO LIGA DENTRO DA JORNADA. Fora do turno o login nao
     poe ninguem disponivel nem faz chegar conversa -- decisao dele, 13/11:
@@ -708,6 +754,7 @@ def registrar_login(atendente_id: int | None) -> None:
                   atualizado_em = now()
             WHERE id = %(id)s""",
         {"id": atendente_id, "agora": datetime.now(timezone.utc)})
+    _marcar_dia(atendente_id, login=True, ip=ip)
 
 
 def logaram_hoje(ids) -> set[int]:

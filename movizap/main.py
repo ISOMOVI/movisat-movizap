@@ -290,7 +290,8 @@ def login(dados: Credenciais, request: Request):
     # ⚠️ Dentro da jornada isto põe a pessoa disponível; fora dela, só carimba a
     # hora. É a decisão dele: *"logar fora do turno não disponibiliza status e
     # nem conversas"*.
-    presenca.registrar_login(_atendente_do_usuario(usuario))
+    presenca.registrar_login(_atendente_do_usuario(usuario),
+                             ip=ratelimit.ip_do_cliente(request))
     # 🔵 15/10: a sessão é do DIA. A resposta devolve a hora exata do fim, não
     # "quantas horas" -- "10 horas" não dizia nada a quem entrou às 17h.
     token, expira = auth.criar_token_e_expiracao(usuario["login"])
@@ -506,6 +507,16 @@ def ponte_fpsl_atendentes(request: Request):
     if not ponte_interno.chave_vale(request.headers.get("x-ponte-key")):
         raise HTTPException(status_code=401, detail="chave da ponte ausente ou errada")
     return ponte_interno.atendentes()
+
+
+@app.get("/api/ponte-fpsl/atendentes/{atendente_id}/acessos")
+def ponte_fpsl_acessos(atendente_id: int, request: Request, dias: int = 30):
+    """Entrada e última atividade por dia + o agente do MicroSIP de UMA pessoa,
+    para os diálogos da ficha interna do FPSL (08/12/2026). Mesma chave e mesma
+    regra da rota acima: só leitura, campos escolhidos um a um."""
+    if not ponte_interno.chave_vale(request.headers.get("x-ponte-key")):
+        raise HTTPException(status_code=401, detail="chave da ponte ausente ou errada")
+    return ponte_interno.acessos(atendente_id, dias)
 
 
 # ---------------------------------------------------------------- webhook

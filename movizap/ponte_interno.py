@@ -28,9 +28,12 @@ jornada_dias[]`.
 from __future__ import annotations
 
 import secrets
+from zoneinfo import ZoneInfo
 
 from . import banco
 from .config import settings
+
+_SP = ZoneInfo("America/Sao_Paulo")
 
 
 def chave_vale(recebida: str | None) -> bool:
@@ -64,3 +67,45 @@ def atendentes() -> dict:
         "jornada_faixas": int(r["jornada_faixas"] or 0),
         "jornada_dias": [int(d) for d in (r["jornada_dias"] or [])],
     } for r in linhas]}
+
+
+def _hora(v) -> str | None:
+    return v.astimezone(_SP).strftime("%H:%M") if v else None
+
+
+def acessos(atendente_id: int, dias: int = 30) -> dict:
+    """🆕 08/12: os dias de uma pessoa (migração 132) e o agente do MicroSIP.
+
+    `dias` fica entre 1 e 90 — o teto do filtro de período que ele deu para o
+    financeiro vale aqui também, e impede pedir o histórico inteiro de uma vez.
+    O histórico começa em 08/12/2026: antes disso nada guardava entrada e saída.
+    """
+    dias = max(1, min(int(dias or 30), 90))
+    linhas = banco.varios(
+        """SELECT dia, primeiro_login, ultimo_login, logins, primeiro_visto,
+                  ultimo_visto, ip_ultimo
+             FROM atendente_dia
+            WHERE atendente_id = %s
+              AND dia >= (now() AT TIME ZONE 'America/Sao_Paulo')::date - %s
+            ORDER BY dia DESC""", (atendente_id, dias))
+    ag = banco.um(
+        """SELECT ramal, ultimo_pc, ultimo_ip, ultima_versao, ultimo_contato_em
+             FROM agente_ligacao
+            WHERE atendente_id = %s AND revogado_em IS NULL
+            ORDER BY criado_em DESC LIMIT 1""", (atendente_id,))
+    return {
+        "atendente_id": atendente_id,
+        "dias": [{
+            "dia": r["dia"].isoformat(),
+            "entrada": _hora(r["primeiro_login"] or r["primeiro_visto"]),
+            "saida": _hora(r["ultimo_visto"]),
+            "logins": int(r["logins"] or 0),
+            "ip": r["ip_ultimo"],
+        } for r in linhas],
+        "microsip": ({
+            "ramal": ag["ramal"], "maquina": ag["ultimo_pc"], "ip": ag["ultimo_ip"],
+            "versao": ag["ultima_versao"],
+            "ultimo_contato": (ag["ultimo_contato_em"].astimezone(_SP).strftime("%d/%m/%Y %H:%M")
+                               if ag["ultimo_contato_em"] else None),
+        } if ag else None),
+    }

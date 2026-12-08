@@ -78,3 +78,38 @@ def test_a_lista_casa_com_a_tabela(chave, cliente):
     lista = cliente.get(ROTA, headers={"X-Ponte-Key": CHAVE}).json()["atendentes"]
     tabela = banco.um("SELECT count(*) AS n, count(*) FILTER (WHERE ativo) AS a FROM atendente")
     assert (len(lista), sum(a["ativo"] for a in lista)) == (tabela["n"], tabela["a"])
+
+
+# ── 🆕 08/12: a rota dos acessos (diálogos da ficha interna) ─────────────────
+ROTA_AC = "/api/ponte-fpsl/atendentes/{}/acessos"
+DIA = {"dia", "entrada", "saida", "logins", "ip"}
+MICROSIP = {"ramal", "maquina", "ip", "versao", "ultimo_contato"}
+
+
+def _um_atendente_com_agente():
+    r = banco.um("SELECT atendente_id FROM agente_ligacao WHERE revogado_em IS NULL "
+                 "AND atendente_id IS NOT NULL ORDER BY criado_em DESC LIMIT 1")
+    return r["atendente_id"] if r else banco.um("SELECT min(id) AS i FROM atendente")["i"]
+
+
+@pytest.mark.parametrize("cabecalho", [{}, {"X-Ponte-Key": "errada"}])
+def test_acessos_sem_chave_e_401(chave, cliente, cabecalho):
+    assert cliente.get(ROTA_AC.format(_um_atendente_com_agente()), headers=cabecalho).status_code == 401
+
+
+def test_acessos_devolve_so_o_contrato(chave, cliente):
+    r = cliente.get(ROTA_AC.format(_um_atendente_com_agente()), headers={"X-Ponte-Key": CHAVE})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert set(d) == {"atendente_id", "dias", "microsip"}
+    for linha in d["dias"]:
+        assert set(linha) == DIA
+    if d["microsip"] is not None:
+        # 🚨 chave_sha256 e cert_sha256 do agente NUNCA saem
+        assert set(d["microsip"]) == MICROSIP
+
+
+def test_acessos_teto_de_90_dias():
+    # a função recorta o pedido: 9999 dias vira 90, 0 vira 1 -- e não estoura
+    assert ponte_interno.acessos(_um_atendente_com_agente(), 9999)["atendente_id"]
+    assert ponte_interno.acessos(_um_atendente_com_agente(), 0)["atendente_id"]
