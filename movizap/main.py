@@ -57,6 +57,7 @@ from . import paineis as paineis_mod
 from . import campo_etapa
 from . import disparo_etapa
 from . import fpsl_ponte
+from . import ponte_interno
 from . import orcamento as orcamento_mod
 from . import orcamento_consulta
 from . import rotas
@@ -489,6 +490,22 @@ def desconectar_canal(canal_id: int, request: Request,
         log.warning("req=%s desconectar canal %s: %s",
                     request.state.req_id, canal_id, e)
         raise HTTPException(status_code=502, detail=f"Evolution: {e}")
+
+
+# ---------------------------------------------------- ponte de leitura (FPSL)
+
+@app.get("/api/ponte-fpsl/atendentes")
+def ponte_fpsl_atendentes(request: Request):
+    """Quem atende aqui, para a tela `CAD_2.4 Interno` do FPSL (08/12/2026).
+
+    🚨 SEM SESSÃO -- quem chama é o FPSL, máquina. O que protege é a chave
+    `X-Ponte-Key` (a mesma `PONTE_FPSL_SEGREDO` da outra ponte), comparada em
+    tempo constante; segredo vazio nunca vale. Só leitura, e só os campos do
+    contrato: ver `ponte_interno`.
+    """
+    if not ponte_interno.chave_vale(request.headers.get("x-ponte-key")):
+        raise HTTPException(status_code=401, detail="chave da ponte ausente ou errada")
+    return ponte_interno.atendentes()
 
 
 # ---------------------------------------------------------------- webhook

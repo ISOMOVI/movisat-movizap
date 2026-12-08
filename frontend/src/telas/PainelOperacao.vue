@@ -907,9 +907,35 @@ async function pousarNaEtapaNossa(card, coluna) {
   }
 }
 
-async function moverDoModal(paraSituacao) {
+/* 🚨 08/12: A LISTA DO CARD ABERTO PASSA PELA MESMA GUARDA DO ARRASTO. Ela
+   oferecia as colunas que sao etapas NOSSAS (`situacao_id` nulo) como se
+   fossem situacoes do ERP: a opcao sem `value` devolvia o TITULO, o
+   `Number(...)` virava `NaN`, o JSON levava `null` e a `/mover` recusava com
+   422 -- os tres 422 de 07 e 08/12, em 9-14 ms, sem nunca falar com o
+   Harmonit. Agora a etapa nossa vem como `etapa:<id>` e vai pela rota dela,
+   como no `soltarNaColuna`; e a `Chamados` nem aparece para card de OS. */
+function opcoesDeMover() {
+  return (quadro.value?.colunas || [])
+    .filter(c => c.situacao_id || (c.etapa_id && c.titulo !== 'Chamados'))
+    .map(c => ({ chave: c.chave, titulo: c.titulo,
+                 valor: c.situacao_id ? String(c.situacao_id) : `etapa:${c.etapa_id}` }))
+}
+
+async function moverDoModal(escolha) {
   const card = cardAberto.value
   if (!card) return
+  const bruto = String(escolha ?? '')
+  if (bruto.startsWith('etapa:')) {
+    const etapaId = Number(bruto.slice('etapa:'.length))
+    const coluna = (quadro.value?.colunas || []).find(c => c.etapa_id === etapaId)
+    if (!coluna) return
+    await pousarNaEtapaNossa(card, coluna)
+    fecharCard()
+    return
+  }
+  const paraSituacao = Number(bruto)
+  /* Valor que nao e situacao nao vai para a rota: seria o 422 de volta. */
+  if (!Number.isInteger(paraSituacao) || paraSituacao <= 0) return
   await mover(card, paraSituacao)
   /* 🚨 FECHA O MODAL depois de mover: o `carregar()` reconstroi os cards, e o
      `cardAberto` ficaria apontando para um retrato velho -- com a situacao
@@ -2397,12 +2423,12 @@ onBeforeUnmount(() => {
               <label v-if="quadro.pode_mover && cardAberto.numero_ordem"
                      class="faixa__campo">
                 <span class="faixa__rotulo">Mover para</span>
-                <select :value="cardAberto.situacao_id"
+                <select :value="String(cardAberto.situacao_id)"
                         :disabled="movendo !== null
                                   && movendo === cardAberto.numero_ordem"
-                        @change="moverDoModal(Number($event.target.value))">
-                  <option v-for="c in quadro.colunas" :key="c.chave"
-                          :value="c.situacao_id">{{ c.titulo }}</option>
+                        @change="moverDoModal($event.target.value)">
+                  <option v-for="o in opcoesDeMover()" :key="o.chave"
+                          :value="o.valor">{{ o.titulo }}</option>
                 </select>
               </label>
 

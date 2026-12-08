@@ -457,10 +457,14 @@ class TestPonteAoVivo:
         assert contagem, "a base tinha 96 clientes com OS aberta em 6 meses"
         # Alguma OS da base tem de vir marcada como sem situação -- se o filtro
         # voltar a usar `status_str <> 'Finalizado'` sozinho, elas somem.
+        # 🚨 08/12/2026: olhava so os 12 PRIMEIROS clientes. A base cresceu de
+        # 96 para 116, e a 1a OS sem situacao caiu para a 13a posicao -- o teste
+        # reprovou com o filtro inteiro. Varre a lista toda e para no 1o achado.
         achou = False
-        for harmonit_id in list(contagem)[:12]:
-            for o in fpsl_ponte.os_do_cliente(harmonit_id, meses=60):
-                achou = achou or o["sem_situacao"]
+        for harmonit_id in list(contagem):
+            if any(o["sem_situacao"] for o in fpsl_ponte.os_do_cliente(harmonit_id, meses=60)):
+                achou = True
+                break
         assert achou, "nenhuma OS sem situação voltou -- o filtro sumiu com as nulas"
 
 

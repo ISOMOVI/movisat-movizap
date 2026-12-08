@@ -2478,6 +2478,14 @@ def responder(conversa_id: int, texto: str, atendente_id: int | None,
     if not conversa_atual["instancia"]:
         return {"ok": False, "motivo": "O canal desta conversa não tem instância."}
 
+    # 🚨 08/12: A TRAVA DE DISPARO (ver `trava_disparo`). ANTES de assumir:
+    # envio barrado não pode tornar a atendente dona da conversa. E é AQUI, e
+    # não na rota, porque o encaminhar e o `+` também passam por esta função.
+    from . import trava_disparo
+    barrado = trava_disparo.conferir(conversa_id, atendente_id, texto)
+    if barrado:
+        return {"ok": False, "motivo": barrado, "trava_disparo": True}
+
     # Quem responde assume. Sem isto, dois atendentes respondem o mesmo cliente
     # sem nunca aparecer dono na lista.
     #
@@ -2743,6 +2751,13 @@ def responder_com_audio(conversa_id: int, dados: bytes,
     if not conversa_atual["instancia"]:
         return {"ok": False, "motivo": "O canal desta conversa não tem instância."}
 
+    # 🚨 08/12: a trava de disparo vale para voz também -- ver `responder`.
+    # Áudio não tem texto: só a regra de retomar conversa parada se aplica.
+    from . import trava_disparo
+    barrado = trava_disparo.conferir(conversa_id, atendente_id)
+    if barrado:
+        return {"ok": False, "motivo": barrado, "trava_disparo": True}
+
     if conversa_atual["atendente_id"] is None and atendente_id:
         banco.executar(
             """UPDATE conversa SET atendente_id = %s, estado = 'humano',
@@ -2958,6 +2973,21 @@ def iniciar_conversa(canal_id: int, numero_digitado: str, texto: str,
     if not canal or not canal["instancia"]:
         return {"ok": False, "motivo": "Canal inválido ou sem instância."}
 
+    # 🚨 08/12: A TRAVA DE DISPARO ANTES DO PASSO 2. Perguntar ao WhatsApp se
+    # dezenas de números existem, em sequência, é sinal de disparo tanto quanto
+    # escrever para eles -- e barrar depois deixaria a conversa criada e vazia.
+    # ⚠️ Se o número já tem conversa ABERTA neste canal, é ELA que se confere:
+    # cliente que escreveu nas últimas 24 h não é alvo frio, mesmo pelo `+`.
+    from . import trava_disparo
+    ja_aberta = banco.um(
+        """SELECT id FROM conversa
+            WHERE canal_id = %s AND telefone_e164 = %s AND estado <> 'resolvida'""",
+        (canal_id, e164))
+    barrado = trava_disparo.conferir(ja_aberta["id"] if ja_aberta else None,
+                                     atendente_id, texto)
+    if barrado:
+        return {"ok": False, "motivo": barrado, "trava_disparo": True}
+
     # ---- 2. o WhatsApp existe? ---------------------------------------------
     try:
         existe = evolution.tem_whatsapp(canal["instancia"], e164)
@@ -3077,6 +3107,13 @@ def responder_com_arquivo(conversa_id: int, dados: bytes, mime: str,
                 "motivo": "Conversa encerrada. Reabra ou espere o cliente escrever."}
     if not conversa_atual["instancia"]:
         return {"ok": False, "motivo": "O canal desta conversa não tem instância."}
+
+    # 🚨 08/12: a trava de disparo vale para arquivo também -- ver `responder`.
+    # A legenda é o texto que conta para a regra da mesma mensagem.
+    from . import trava_disparo
+    barrado = trava_disparo.conferir(conversa_id, atendente_id, legenda)
+    if barrado:
+        return {"ok": False, "motivo": barrado, "trava_disparo": True}
 
     # Quem responde assume, igual ao texto -- mas quem só repassa, não.
     if assumir and conversa_atual["atendente_id"] is None and atendente_id:

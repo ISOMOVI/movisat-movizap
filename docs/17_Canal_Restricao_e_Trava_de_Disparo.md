@@ -1,0 +1,124 @@
+# 17 — A restrição de 08/12/2026, a trava de disparo e a volta do canal
+
+## O que aconteceu
+
+| Hora (08/12) | Fato medido |
+|---|---|
+| 10:50:45 → 11:09:34 | 58 mensagens "Bom dia, tudo bem?" idênticas pela rota `/responder`, numa só sessão (Claudia, confirmado por ele), para conversas **sem nenhuma mensagem havia 7 a 30+ dias**; em 12 delas o cliente nunca tinha escrito |
+| 11:15:03 | `stream:error 401` com `conflict type="device_removed"`: o WhatsApp tirou o aparelho |
+| 11:17 / 16:03 / 16:12 | três pedidos de QR (Claudia, Rodrigo, Claudia); dezenas de QRs gerados, **nenhum escaneamento chegou ao servidor**; o Evolution desistiu (`refused`, limite de QRs) |
+| ~16:15 | o celular mostrou a **restrição de 24 h** (19 h restantes) — liberação prevista ~11:15 de 09/12 |
+
+**Não foi a API da Meta nem volume:** o MoviZap usa Baileys (Evolution), não a
+Cloud API, e o volume do dia era baixo (pico de 47 envios/hora). Zero
+`rate-overlimit` no dia. Os 45 `rate-overlimit` de 30/11 vieram todos do
+`groupMetadata`, no mesmo segundo, às 10:56 — 1,5 h depois do restart da
+2.3.8, causa não estabelecida.
+
+**O número já tinha histórico de disparo:** de 09/11 a 19/11 um aparelho "web"
+que **não é o nosso Evolution** mandou ~456 mensagens fora do painel (133 em
+13/11), avisos *"Olá X, a solicitação #N foi marcada como finalizada"* para
+conversas paradas havia semanas. Parou depois de 19/11. Como achar: em
+`webhook_evento`, `messages.upsert` com `de_mim` **sem** `send.message` do
+mesmo `id_externo` (todo envio pela nossa API gera `send.message`; o `source`
+do Evolution não separa, o nosso também é "web").
+
+**Onde está o histórico do canal:** `canal_evento` (o que o painel viu, com
+quem pediu QR) e `webhook_evento` (`connection.update`, `qrcode.updated`). O
+`docker logs` do Evolution **não** mostra QR: `LOG_LEVEL=ERROR`.
+
+## O que entrou no ar em 08/12
+
+### 1. A trava de disparo (`movizap/trava_disparo.py`, no ar às 17:56)
+
+Por atendente, numa janela de 10 min:
+
+| Regra | Normal (máx. em 30 dias) | Claudia 08/12 | Barra a partir de |
+|---|---|---|---|
+| **Mesma mensagem** (10+ caracteres, sem pontuação/maiúsculas) para conversas distintas — sem contar resposta a quem escreveu nas últimas 24 h | 2 | 53 | 6ª conversa (o teto do próprio WhatsApp para encaminhar é 5) |
+| **Retomar conversa parada** (nenhuma mensagem de nenhum lado há 7+ dias) | 8 (Aline, 03/12) | 53 | 11ª conversa |
+
+- Pega responder, áudio, arquivo, encaminhar e o `+` (este antes de perguntar
+  ao WhatsApp se o número existe). Grupo e envio automático não contam.
+- Ao barrar: a atendente lê quanto falta para liberar; ele recebe um aviso no
+  WhatsApp, no máximo um por hora por atendente.
+- Falha ao consultar **libera** o envio (com `log.exception`).
+- Números no `config`: `trava_disparo_mesmo_texto` (5), `trava_disparo_reativacao`
+  (10), `trava_disparo_janela_min` (10). Mudar não pede deploy.
+- 🔵 A 1ª versão ("o cliente não escreveu em 24 h") foi derrubada por ele —
+  *"nem sempre ausência significa queda, pode ser demora"* — e a medição
+  confirmou: 311 de 626 envios que ela chamaria de "frios" eram seguimento nosso.
+- 📏 No replay de 08/12 a Claudia seria barrada às **10:58:58**, ~50 mensagens
+  antes do fim.
+- Travas: `tests/teste_trava_disparo_0812.py` (18 testes, replay contra o
+  histórico real, só leitura). Com os 11 arquivos que enviam mensagem: 206 verdes.
+
+⚠️ **Aderência:** a trava reduz o risco, não deixa o uso aderente. O WhatsApp
+não autoriza clientes não oficiais nem envio em massa pelo app comum. O
+caminho aderente é a API oficial (WhatsApp Business Platform), com modelos
+aprovados — a frente de prospecção que espera o chip.
+
+### 2. O Evolution guarda o histórico do pareamento
+
+- `DATABASE_SAVE_DATA_HISTORIC: 'true'` no `/home/claude/movizap/docker-compose.yml`
+  (backup `.bak_2026-12-08_historico`), container recriado às ~18:00.
+- `MESSAGES_SET` acrescentado aos eventos do webhook do `atendimento`.
+- Lido no código da 2.3.8: o Evolution **sempre** emite `messages.set` no
+  `messaging-history.set`, mas só grava no banco com `HISTORIC=true` e só manda
+  ao webhook se a instância assinar o evento. Antes de 08/12, nenhum dos dois:
+  o que o cliente mandava com o aparelho fora ficava só no celular.
+
+### 3. A importação do histórico (`scripts/importar_historico.py`)
+
+- Lê do banco do Evolution as mensagens da janela (padrão: desde 08/12 11:15:03)
+  que o painel ainda não tem (por `id_externo`, conjunto) e grava pelo mesmo
+  caminho do webhook (`conversas._gravar_mensagem`), **sem automação** (sem
+  boas-vindas, sem fora do expediente).
+- Data gravada = a da mensagem; conversa resolvida dá lugar a uma nova, que
+  entra na fila (decisão dele: *"ambos"* — volta para a fila e ganha o histórico).
+- Sem `--gravar`, só lista. Rodar duas vezes é seguro.
+- 📏 Validado em janelas conhecidas: 30/11 08:20–09:00 achou **as mesmas 10**
+  mensagens da perda silenciosa daquele dia; 08/12 11:00–11:20 achou a das
+  11:07 que o vigia acusou. **Nenhuma das duas foi importada** — decisão dele.
+- Mídia do histórico entra como tipo, sem o arquivo.
+
+### 4. Painel da Operação: o "Mover para" do card aberto
+
+Os três 422 de 07 e 08/12 eram da lista do card aberto oferecendo as etapas
+nossas (`Chamados`, `Serviço Realizado`) com valor nulo. Agora a etapa vai pela
+rota dela (`/etapa-nossa`), como no arrasto, e `Chamados` não aparece para card
+de OS. Travas: `frontend/src/mover_do_modal_0812.teste.js`; 15 arquivos de tela
+do painel, 329 verdes. Build publicado às 18:02.
+
+## Roteiro da volta (09/12, depois das ~11:15)
+
+1. Conferir no celular que a restrição acabou.
+2. **Abrir "Dispositivos conectados" e remover qualquer aparelho que não seja o
+   nosso** — o que disparou de 09 a 19/11 pode voltar.
+3. **Uma** pessoa pede **um** QR no painel e escaneia na hora (cada QR vale
+   ~20 s). Não reiniciar o container.
+4. Prova de volta: `connection.update` com `open` **e** a primeira
+   `messages.upsert` de cliente depois disso.
+5. `PYTHONPATH=. venv/bin/python scripts/importar_historico.py` (lista) e, conferido,
+   `--gravar`.
+6. `scripts/canal_surdo.py --divergencia` para a régua 6.
+7. Avisar a equipe das 48 respostas recusadas das 11:15 em diante (409 no log).
+
+## Ainda aberto
+
+- O vigia (`canal_surdo.py`) avisa pelo **mesmo** canal que vigia: das 11:20 às
+  ~16:00 ele tentou 27 vezes e não conseguiu. Precisa de segunda via.
+
+## 08/12, 19:38–20:00 — o reboot reconectou o canal, e o logout o fechou
+
+- O reboot da VPS (kernel) reiniciou o Evolution, que **reconectou sozinho** a
+  `atendimento`: ela estava gravada `connecting` desde o QR das 16:12, e o
+  Evolution auto-conecta no boot toda instância `open`/`connecting`. Resultado:
+  **7 QRs** (19:40–19:44), nenhum escaneado, nada enviado.
+- 🔵 Dele: *"pode interromper a conexão e deixar pronto para o proximo QR code,
+  como programado - evitar novos bricks é acima da meta"* → `DELETE
+  /instance/logout/atendimento`: `close`, **instância preservada**, estado
+  gravado `close` (um próximo restart não a toca). 2 minutos de vigia sem
+  reconexão.
+- O roteiro de 09/12 acima segue igual; o passo 3 (um QR, uma pessoa) usa a
+  mesma instância.
