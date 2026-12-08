@@ -41,3 +41,29 @@ Ver `docs/17`, seção de 08/12 à noite.
 
 Volta de cada item: os composes antigos estão em
 `docker-compose.yml.bak_2026-12-08_auditoria` em cada pasta.
+
+## 08/12, 20:10 — descarte das Evolutions da prospecção
+
+🔵 Dele: *"não temos mais previsões de usar os chips aqui só o atendimento
+mesmo e o informativos até a segunda ordem permanece off"* e *"siga as
+propostas que montou"*. Sobre a Nina: *"está logada em outro painel tranquilo,
+nao deve mexer mesmo"* — **ela fica**.
+
+- **Guardado antes**, em `/root/descarte_prosp_2026-12-08/`: `pg_dump` dos dois
+  bancos (37 tabelas cada), as duas pastas de compose (com o `.env`), os dois
+  sites do nginx, o certificado do `prospeccaoia`, snapshot do Redis e os
+  volumes (vazios — o estado vivia no Postgres).
+- **Apagado:** containers e volumes `movisat_evolution_prosp`/`_prospia`
+  (instâncias `prospect` e `prospecta-ai`, ambas `close`, últimas mensagens
+  05/10 e 15/10); bancos `evolution_prosp_db`/`evolution_prospia_db` e os
+  papéis; Redis `db3` e `db4`; o site `prospeccaoia.movisat.com.br` e o
+  certificado.
+- **Mantido:** `prospeccao.movisat.com.br` com **só** `/webhook/meta` → app
+  `prospeccao` (8009, 0 requisições em 30 dias; decisão separada dele); a raiz
+  devolve 404. Prova: o webhook respondeu 403 do próprio app ("handshake
+  recusado", sem token) e o `nginx -t` passou.
+- `/home/claude/Evolutions_URL_e_Chave.md` atualizado (cópia do anterior na
+  mesma pasta de descarte).
+
+Ficam 2 Evolutions: a principal (`atendimento` + `informativos` desligada) e a
+Nina.
