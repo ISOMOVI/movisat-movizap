@@ -4554,3 +4554,25 @@ exatamente esse caso.
 
 ⚠️ **O escopo não se edita**, só se desativa: mudar o `problema_id` de um item
 já copiado faria a lista de um card mudar de dono sem que ninguém pedisse.
+
+#### `atendente_dia`: entrada e última atividade de cada atendente, por dia (132, 08/12)
+
+🔵 Dele, para a ficha interna do FPSL (`CAD_2.4`): *"controle de logs ocultos
+por botões com caixa de dialogo de hora de login e logout por dia e se possivel
+dados de MicroSIP e IP e nome maquina"*.
+
+```
+atendente_dia  (atendente_id, dia, primeiro_login, ultimo_login, logins,
+                primeiro_visto, ultimo_visto, ip_ultimo)   PK (atendente_id, dia)
+índice atendente_dia_dia_idx (dia)
+```
+
+- Uma linha por pessoa e por dia (America/Sao_Paulo), gravada por
+  `presenca._marcar_dia`: no login (`registrar_login`, com o IP do login por
+  senha; o Google não passa IP) e no carimbo da aba aberta
+  (`registrar_painel_aberto`, no mesmo ritmo de 55 s). **Nunca derruba o login.**
+- "Saída" = `ultimo_visto`, o último sinal do painel: não há logout explícito.
+- 🚨 Até 08/12 nada guardava isso (`atendente.logou_em` é só o último): o
+  histórico começa nesta migração.
+- Lida pela ponte `GET /api/ponte-fpsl/atendentes/{id}/acessos` (`ponte_interno.acessos`),
+  junto com o agente do MicroSIP (`agente_ligacao`: ramal, máquina, IP, versão).
