@@ -15,17 +15,22 @@ tirou o aparelho (`401 device_removed`) e restringiu o número por 24 h.
 disparo"* (ver o docstring de `responder_conversa` no `main.py`). Não proíbe
 falar com quem não escreveu: limita o RITMO e a REPETIÇÃO.
 
-## As duas regras (por atendente, janela de `JANELA_PADRAO_MIN` minutos)
+## As regras (09/12/2026, decisão dele)
 
-1. **MESMA MENSAGEM** -- o mesmo texto (10+ caracteres, comparado sem
-   pontuação nem maiúsculas) para mais de `LIMITE_MESMO_TEXTO` conversas.
-   📏 Uso normal em 30 dias: no máximo **2**. Claudia: **53**. O limite 5 é o
-   mesmo teto que o próprio WhatsApp põe no encaminhar (5 conversas por vez),
-   o único número que a Meta publica.
-   ⚠️ **Resposta a quem escreveu nas últimas 24 h não conta.** Sem isso, o
-   recado de fim de expediente da Ludmila (16/11, o mesmo texto para 5
-   clientes ATIVOS) seria contado como disparo.
-2. **RETOMAR CONVERSA PARADA** -- mais de `LIMITE_REATIVACAO` conversas sem
+🔵 Dele, 09/12: *"essa regra não deve ser sobre caracteres, devem ser sobre o
+tempo entre 1 envio e outro, seja encaminhando ou respondendo"*, *"mantendo o
+max de 4 simultâneos para envio"* e *"o problema não é o agente ter conversas,
+é disparar mensagens mais do 4 no mesmo instante"*. A regra "MESMA MENSAGEM"
+(texto igual para mais de 5 conversas, por caracteres) SAIU nesse dia.
+
+1. **RITMO (T1, nova)** -- no máximo `RITMO_ATENDENTE` envios por atendente em
+   `RITMO_ATENDENTE_S` segundos, e `RITMO_CONTA` envios no número inteiro em
+   `RITMO_CONTA_S` segundos. **O excedente ESPERA e sai sozinho** (no máximo
+   `ESPERA_MAXIMA_S`): não barra, não perde, a tela não muda. 📏 30 dias de
+   uso: o pico normal foi 4 envios em 5 s por atendente (sempre na MESMA
+   conversa: mensagem em partes) e 6 em 10 s na conta -- ninguém teria
+   esperado. ⚠️ Ela NÃO teria pego 08/12: a Claudia mandava ~1 a cada 20 s.
+2. **RETOMAR CONVERSA PARADA** (janela de `JANELA_PADRAO_MIN` min) -- mais de `LIMITE_REATIVACAO` conversas sem
    NENHUMA mensagem (de nenhum lado) há `REATIVACAO_DIAS` dias.
    📏 Uso normal em 30 dias: no máximo **8** (Aline, 03/12). Claudia: **53**.
 
@@ -36,8 +41,9 @@ e a medição confirmou -- **311 de 626** envios que essa regra chamaria de
 cliente só demorando. A regra 2 olha a última mensagem de QUALQUER lado: quem
 está esperando o cliente responder não está retomando nada.
 
-📏 Com as duas, o disparo de 08/12 pararia às **10:58:58**, cerca de 50
-mensagens antes do fim.
+📏 A regra 2 é a que pega o padrão de 08/12 (conversas frias), e não olha
+caractere nenhum. ⚠️ O "10:58:58" que este texto citava era da regra MESMA
+MENSAGEM, que saiu; o horário da regra 2 está no teste de replay.
 
 ## O que nunca conta
 
@@ -48,9 +54,9 @@ mensagens antes do fim.
 
 ## Os números
 
-São decisão dele e vivem no `config` (`trava_disparo_mesmo_texto`,
-`trava_disparo_reativacao`, `trava_disparo_janela_min`): mudar não pede
-deploy. Valor inválido cai no padrão, com aviso no log.
+São decisão dele e vivem no `config` (`trava_disparo_reativacao`,
+`trava_disparo_janela_min`): mudar não pede deploy. Os do ritmo (T1) ficam no
+código, com a medição ao lado. Valor inválido cai no padrão, com aviso no log.
 
 ## Se a trava falhar
 
@@ -58,31 +64,40 @@ deploy. Valor inválido cai no padrão, com aviso no log.
 derruba o atendimento quando o banco engasga troca um risco por um prejuízo
 certo. A falha fica no log do serviço, que é onde se procura.
 """
+import collections
 import logging
 import math
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import banco
 
 log = logging.getLogger("movizap.trava_disparo")
 
-LIMITE_MESMO_TEXTO = 5
 LIMITE_REATIVACAO = 10
 JANELA_PADRAO_MIN = 10
 REATIVACAO_DIAS = 7
 RESPOSTA_HORAS = 24
-MINIMO_CARACTERES = 10
 SILENCIO_AVISO_MIN = 60
 
-CHAVE_MESMO_TEXTO = "trava_disparo_mesmo_texto"
+# 🆕 09/12, T1 -- o ritmo (ver o topo). 📏 Pico normal em 30 dias: 4 em 5 s por
+# atendente e 6 em 10 s na conta.
+RITMO_ATENDENTE, RITMO_ATENDENTE_S = 4, 5
+RITMO_CONTA, RITMO_CONTA_S = 6, 10
+ESPERA_MAXIMA_S = 12
+
 CHAVE_REATIVACAO = "trava_disparo_reativacao"
 CHAVE_JANELA = "trava_disparo_janela_min"
 _PREFIXO_AVISO = "trava_disparo_aviso_"
 
-# 🚨 A NORMALIZAÇÃO É FEITA NO POSTGRES, para o texto novo e para os antigos,
-# pela MESMA expressão. Fazer uma metade em Python e outra em SQL deixaria
-# emoji e acento comparando diferente dos dois lados, em silêncio.
-_NORM = "trim(lower(regexp_replace(coalesce({}, ''), '[[:punct:][:space:]]+', ' ', 'g')))"
+# ⚠️ EM MEMÓRIA, de propósito: o serviço roda com `--workers 1`, e o envio só
+# vira linha em `mensagem` DEPOIS de sair -- contar no banco deixaria 5
+# cliques simultâneos passarem juntos. Reiniciar perde no máximo 10 s de
+# histórico, que é a própria janela.
+_ritmo_lock = threading.Lock()
+_ritmo_atendente: dict[int, collections.deque] = collections.defaultdict(collections.deque)
+_ritmo_conta: collections.deque = collections.deque()
 
 
 def _inteiro_do_config(chave: str, padrao: int) -> int:
@@ -104,8 +119,7 @@ def _inteiro_do_config(chave: str, padrao: int) -> int:
 
 def parametros() -> dict:
     """Lidos a cada envio -- mudar no `config` vale na hora."""
-    return {"mesmo_texto": _inteiro_do_config(CHAVE_MESMO_TEXTO, LIMITE_MESMO_TEXTO),
-            "reativacao": _inteiro_do_config(CHAVE_REATIVACAO, LIMITE_REATIVACAO),
+    return {"reativacao": _inteiro_do_config(CHAVE_REATIVACAO, LIMITE_REATIVACAO),
             "janela_min": _inteiro_do_config(CHAVE_JANELA, JANELA_PADRAO_MIN)}
 
 
@@ -141,20 +155,6 @@ def esta_parada(conversa_id: int | None, agora: datetime) -> bool:
     return bool(linha and linha["parada"])
 
 
-def e_resposta(conversa_id: int | None, agora: datetime) -> bool:
-    """O cliente escreveu nesta conversa nas `RESPOSTA_HORAS` antes de agora."""
-    if conversa_id is None:
-        return False
-    linha = banco.um(
-        """SELECT EXISTS (
-                SELECT 1 FROM mensagem
-                 WHERE conversa_id = %s AND direcao = 'entrada'
-                   AND criada_em <= %s
-                   AND criada_em > %s - make_interval(hours => %s)
-               ) AS resposta""",
-        (conversa_id, agora, agora, RESPOSTA_HORAS))
-    return bool(linha and linha["resposta"])
-
 
 def retomadas(atendente_id: int, janela_min: int,
               agora: datetime) -> dict[int, datetime]:
@@ -178,33 +178,43 @@ def retomadas(atendente_id: int, janela_min: int,
     return {linha["conversa_id"]: linha["primeiro"] for linha in linhas}
 
 
-def mesmo_texto(atendente_id: int, texto: str, janela_min: int,
-                agora: datetime) -> dict[int, datetime]:
-    """`{conversa_id: primeiro envio}` das conversas que receberam ESTE texto da
-    atendente na janela -- sem contar as que eram resposta a quem escreveu nas
-    `RESPOSTA_HORAS` antes daquele envio."""
-    linhas = banco.varios(
-        f"""SELECT m.conversa_id, min(m.criada_em) AS primeiro
-              FROM mensagem m JOIN conversa c ON c.id = m.conversa_id
-             WHERE m.direcao = 'saida' AND m.atendente_id = %s
-               AND c.grupo_jid IS NULL
-               AND m.criada_em <= %s
-               AND m.criada_em > %s - make_interval(mins => %s)
-               AND {_NORM.format('m.conteudo')} = {_NORM.format('%s')}
-               AND NOT EXISTS (
-                     SELECT 1 FROM mensagem e
-                      WHERE e.conversa_id = m.conversa_id
-                        AND e.direcao = 'entrada'
-                        AND e.criada_em < m.criada_em
-                        AND e.criada_em > m.criada_em - make_interval(hours => %s))
-             GROUP BY m.conversa_id""",
-        (atendente_id, agora, agora, janela_min, texto, RESPOSTA_HORAS))
-    return {linha["conversa_id"]: linha["primeiro"] for linha in linhas}
+def espera_do_ritmo(atendente_id: int, agora_s: float | None = None) -> float:
+    """Segundos até o próximo envio caber no ritmo (T1); 0 = cabe agora. Sem banco."""
+    agora_s = time.monotonic() if agora_s is None else agora_s
+    espera = 0.0
+    for fila, limite, janela in ((_ritmo_atendente[atendente_id], RITMO_ATENDENTE, RITMO_ATENDENTE_S),
+                                 (_ritmo_conta, RITMO_CONTA, RITMO_CONTA_S)):
+        while fila and agora_s - fila[0] >= janela:
+            fila.popleft()
+        if len(fila) >= limite:
+            espera = max(espera, fila[0] + janela - agora_s)
+    return espera
 
 
-def _texto_conta(texto: str | None) -> bool:
-    linha = banco.um(f"SELECT length({_NORM.format('%s')}) AS n", (texto or "",))
-    return bool(linha and (linha["n"] or 0) >= MINIMO_CARACTERES)
+def esperar_vez(atendente_id: int) -> float:
+    """O 5º envio do mesmo instante ESPERA a vaga e sai sozinho (T1, 09/12).
+
+    Devolve quantos segundos esperou. 🚨 Nunca recusa: passado
+    `ESPERA_MAXIMA_S`, libera e deixa no log -- não perder mensagem é regra.
+    """
+    inicio = time.monotonic()
+    while True:
+        with _ritmo_lock:
+            agora_s = time.monotonic()
+            espera = espera_do_ritmo(atendente_id, agora_s)
+            if espera <= 0 or agora_s - inicio >= ESPERA_MAXIMA_S:
+                _ritmo_atendente[atendente_id].append(agora_s)
+                _ritmo_conta.append(agora_s)
+                esperou = agora_s - inicio
+                if espera > 0:
+                    log.warning("trava de disparo (ritmo): atendente %s passou do "
+                                "teto de espera (%.1f s); envio liberado",
+                                atendente_id, esperou)
+                elif esperou >= 0.05:
+                    log.info("trava de disparo (ritmo): atendente %s esperou %.1f s",
+                             atendente_id, esperou)
+                return esperou
+        time.sleep(min(max(espera, 0.05), 1.0))
 
 
 def _libera_em(tocadas: dict[int, datetime], janela_min: int,
@@ -225,6 +235,7 @@ def conferir(conversa_id: int | None, atendente_id: int | None,
     """
     if not atendente_id:
         return None
+    agora_real = agora is None
     agora = agora or datetime.now(timezone.utc)
     try:
         if conversa_id is not None and eh_grupo(conversa_id):
@@ -232,15 +243,8 @@ def conferir(conversa_id: int | None, atendente_id: int | None,
         p = parametros()
         janela = p["janela_min"]
 
-        # ---- 1. a mesma mensagem para muitas conversas ------------------------
-        if not e_resposta(conversa_id, agora) and _texto_conta(texto):
-            iguais = mesmo_texto(atendente_id, texto, janela, agora)
-            if barra(conversa_id not in iguais, len(iguais), p["mesmo_texto"]):
-                return _recusar("mesmo_texto", atendente_id, conversa_id,
-                                len(iguais), janela, p["mesmo_texto"],
-                                _libera_em(iguais, janela, agora), agora, avisar)
-
-        # ---- 2. retomar muitas conversas paradas --------------------------
+        # ---- retomar muitas conversas paradas (a regra que pega 08/12) -----
+        # ⚠️ 09/12: a regra "mesma mensagem" (por caracteres) saiu -- ver o topo.
         if esta_parada(conversa_id, agora):
             paradas = retomadas(atendente_id, janela, agora)
             if barra(conversa_id not in paradas, len(paradas), p["reativacao"]):
@@ -250,16 +254,17 @@ def conferir(conversa_id: int | None, atendente_id: int | None,
     except Exception:  # noqa: BLE001 -- ver "Se a trava falhar" no topo
         log.exception("trava de disparo: nao consegui conferir (atendente %s, "
                       "conversa %s); envio liberado", atendente_id, conversa_id)
+    # ---- T1, o ritmo: o que passou ESPERA a vaga (nunca recusa) -----------
+    # 🚨 Só no envio de verdade: o replay e os testes chamam com `agora` fixo.
+    if agora_real:
+        try:
+            esperar_vez(atendente_id)
+        except Exception:  # noqa: BLE001 -- falhar aqui libera, como o resto
+            log.exception("trava de disparo (ritmo): falhou; envio liberado")
     return None
 
 
 def _frase(regra: str, n: int, janela_min: int, libera_em_min: int) -> str:
-    if regra == "mesmo_texto":
-        return (f"Envio pausado para proteger o número: esta mesma mensagem já "
-                f"foi para {n} conversas nos últimos {janela_min} min. Para "
-                f"mandar o mesmo texto a mais clientes, tente de novo em "
-                f"{libera_em_min} min. Respostas a quem escreveu nas últimas "
-                f"{RESPOSTA_HORAS} h continuam liberadas.")
     return (f"Envio pausado para proteger o número: nos últimos {janela_min} min "
             f"você retomou {n} conversas que estavam paradas há mais de "
             f"{REATIVACAO_DIAS} dias. Conversas em andamento continuam "
@@ -303,9 +308,7 @@ def _avisar_dono(regra: str, atendente_id: int, n: int, janela_min: int,
         quem = banco.um("SELECT nome FROM atendente WHERE id = %s",
                         (atendente_id,))
         nome = (quem or {}).get("nome") or f"atendente {atendente_id}"
-        o_que = (f"mandou a mesma mensagem para {n} conversas"
-                 if regra == "mesmo_texto" else
-                 f"retomou {n} conversas paradas há mais de {REATIVACAO_DIAS} dias")
+        o_que = f"retomou {n} conversas paradas há mais de {REATIVACAO_DIAS} dias"
         texto = (f"MoviZap - trava de disparo\n\n{nome} {o_que} em {janela_min} "
                  f"min. Os próximos envios desse tipo foram pausados; o "
                  f"atendimento de quem está conversando segue normal.")

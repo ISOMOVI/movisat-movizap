@@ -53,6 +53,13 @@ ESCOPO_CAIXA = " ".join([
     "https://www.googleapis.com/auth/gmail.modify",
     # enviar e responder
     "https://www.googleapis.com/auth/gmail.send",
+    # 🆕 09/12 (D3 dele: "Sim, uma vez"): autocompletar destinatário pelos
+    # contatos do Google, e filtros + resposta automática (férias). Quem já
+    # tinha a caixa conectada reconecta UMA vez; até lá, só esses recursos
+    # ficam de fora (`gmail_extra.PrecisaReconectar`), o resto segue.
+    "https://www.googleapis.com/auth/contacts.readonly",
+    "https://www.googleapis.com/auth/contacts.other.readonly",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
 ])
 # gmail.modify cobre ler, marcar lida, mover e arquivar. Fica de fora o
 # https://mail.google.com/, que e acesso total inclusive apagar em
@@ -110,8 +117,29 @@ def url_da_caixa(atendente_id: int) -> str:
             settings.jwt_secret, algorithm=auth.ALGORITMO),
         "hd": settings.google_dominio,
         "access_type": "offline",
+        # 🆕 09/12 (B8 dele: uma tela de consentimento só): acumula com o que a
+        # pessoa já deu ao login (openid/agenda) em vez de pedir de novo.
+        "include_granted_scopes": "true",
         "prompt": "consent",
     })
+
+
+def url_para_conectar_agenda(atendente_id: int | None) -> str:
+    """🆕 09/12 (B8): o "Conectar" do cartão da agenda.
+
+    Quem tem caixa PRÓPRIA (`via = 'oauth'`) vai para o MESMO pedido da caixa,
+    que já traz Gmail + contatos/filtros + agenda -- UMA tela de consentimento
+    para tudo, e o token serve à agenda (`agenda._refresh_de`). Quem não tem
+    caixa, ou só a tem por delegação (que não pede nada à pessoa), conecta só
+    a agenda pela entrada com consentimento.
+    """
+    if atendente_id:
+        propria = banco.um(
+            "SELECT 1 FROM email_conta WHERE atendente_id = %s AND ativa "
+            "AND via = 'oauth' LIMIT 1", (atendente_id,))
+        if propria:
+            return url_da_caixa(atendente_id)
+    return url_de_entrada(consentir=True)
 
 
 def _e_state_de_caixa(state: str) -> bool:
@@ -137,7 +165,7 @@ def conectar_caixa(codigo: str, state: str) -> dict:
     que existe é a que foi autorizada. Cadastrar endereço sem consentimento
     criaria conta que nunca vai ler nada.
     """
-    from . import banco
+    from . import banco, cifra
 
     if not _e_state_de_caixa(state):
         raise GoogleRecusado("Pedido de autorização expirado. Tente de novo.")
@@ -178,31 +206,50 @@ def conectar_caixa(codigo: str, state: str) -> dict:
     # InvalidColumnReference: o ON CONFLICT citava uma constraint que não
     # existe mais.
     banco.executar(
+        # 🆕 09/12 (E1): token CIFRADO (`cifra.py`), `via` = oauth, os
+        # escopos concedidos (para saber quem ainda precisa reconectar) e
+        # estado ok -- reconectar limpa o "precisa reconectar".
         """INSERT INTO email_conta (atendente_id, endereco, provedor,
-                                    refresh_token, puxar_desde, ativa)
-           VALUES (%s, %s, 'gmail', %s, DATE '2026-01-01', true)
+                                    refresh_token, puxar_desde, ativa,
+                                    via, escopos, estado, estado_motivo,
+                                    pendurada_por, pendurada_em)
+           VALUES (%s, %s, 'gmail', %s, DATE '2026-01-01', true,
+                   'oauth', %s, 'ok', NULL, %s, now())
            ON CONFLICT ON CONSTRAINT ux_email_conta_dono DO UPDATE
               SET refresh_token = EXCLUDED.refresh_token,
-                  ativa = true,
+                  ativa = true, via = 'oauth', escopos = EXCLUDED.escopos,
+                  estado = 'ok', estado_motivo = NULL, estado_em = now(),
+                  removida_por = NULL, removida_em = NULL,
                   atualizada_em = now()""",
-        (atendente_id, email, refresh))
+        (atendente_id, email, cifra.cifrar(refresh), dados.get("scope"), atendente_id))
 
     log.info("caixa autorizada: %s", email)
     return {"endereco": email}
 
 
-def url_de_entrada() -> str:
+def url_de_entrada(consentir: bool = False) -> str:
+    """🆕 09/12: a entrada pede também a AGENDA (`calendar.readonly`), com
+    acesso offline -- é o que permite *"sincronizada ao logar"* (dele).
+
+    ⚠️ O Google só devolve o refresh token quando há CONSENTIMENTO: na primeira
+    entrada depois desta mudança a tela de consentimento aparece sozinha
+    (escopo novo); nas seguintes, não, e o token guardado continua valendo.
+    `consentir=True` força a tela -- é o botão "Conectar" do cartão da agenda,
+    para quem perdeu o token ou desmarcou a agenda.
+    """
     return AUTORIZAR + "?" + urlencode({
         "client_id": settings.google_client_id,
         "redirect_uri": settings.google_redirect,
         "response_type": "code",
-        "scope": "openid email profile",
+        "scope": f"openid email profile {ESCOPO_AGENDA}",
         "state": _novo_state(),
         # `hd` é dica ao Google, NÃO garantia: ele filtra a tela de escolha,
         # mas quem manipular a URL passa por cima. A trava de verdade é a
         # conferência do domínio abaixo.
         "hd": settings.google_dominio,
-        "prompt": "select_account",
+        "access_type": "offline",
+        "include_granted_scopes": "true",
+        "prompt": "consent select_account" if consentir else "select_account",
     })
 
 
@@ -237,7 +284,8 @@ def entrar(codigo: str, state: str) -> dict:
         log.warning("troca de código recusada: HTTP %s", resposta.status_code)
         raise GoogleRecusado("O Google recusou a entrada.")
 
-    dados = _corpo_do_id_token(resposta.json().get("id_token") or "")
+    troca = resposta.json()
+    dados = _corpo_do_id_token(troca.get("id_token") or "")
 
     if dados.get("aud") != settings.google_client_id:
         raise GoogleRecusado("Este acesso não é deste aplicativo.")
@@ -282,5 +330,16 @@ def entrar(codigo: str, state: str) -> dict:
     # dia teve em 15/10, quando só a resposta do login sabia a hora do fim.
     from . import presenca
     presenca.registrar_login(linha["id"])
+
+    # 🆕 09/12: a AGENDA, sincronizada ao logar (dele). O token só vem quando
+    # houve consentimento -- e só é guardado se o escopo da agenda veio. A
+    # sincronização roda em SEGUNDO PLANO: a entrada nunca espera o Google.
+    from . import agenda
+    try:
+        agenda.guardar_autorizacao(linha["id"], email, troca.get("refresh_token"),
+                                   troca.get("scope"))
+    except Exception:  # noqa: BLE001 -- guardar a agenda nunca derruba a entrada
+        log.exception("não guardei a autorização da agenda (atendente %s)", linha["id"])
+    agenda.ao_logar(linha["id"])
     log.info("entrada pelo Google: %s (atendente %s)", email, linha["id"])
     return {"token": auth.criar_token(linha["login"]), "nome": linha["nome"]}

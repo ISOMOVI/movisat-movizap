@@ -26,8 +26,25 @@
    🚨 NENHUMA REGRA DE NEGÓCIO MUDOU NESTA VOLTA. Cancelar continua exigindo
    motivo, reagendar continua mandando ISO, reenviar continua não enviando, e o
    agrupamento dos irmãos é o mesmo. O que mudou é a forma.
+   ----------------------------------------------------------------------------
+   🆕 09/12 — "PRECISA DE VOCÊ" + LINHA DO TEMPO. 🔵 Dele: *"precisa ficar mais
+   claro o que tem para fazer, centralizado e esteticamente melhor"*; e, sobre o
+   mockup: *"mockup agendamento ok"*.
+   · coluna centralizada (`agd--centro`, até 1080px);
+   · no topo, a faixa "Precisa de você", derivada SÓ do que a rota já devolve:
+     atrasado (aguardando/rascunho com a hora já passada), aguardando
+     confirmação (futuro), não foi para a OS no Harmonit (`harmonit_erro` sem
+     `harmonit_agendamento_id`) e não vistos (por pessoa). Cada item traz o
+     botão que o resolve, e o botão é a MESMA função do cartão;
+   · 🆕 09/12 (noite): o "Tentar de novo" do mockup ENTROU, com rota própria
+     (`POST /api/agendamentos/{id}/harmonit/tentar-de-novo`) que repete só as
+     OS sem compromisso; ao lado, "Ver detalhes" (abre o cartão) e "Ir para o card";
+   · a agenda do dia ORDENADA pela hora (a rota já ordena; a tela não depende
+     disso), hora grande à esquerda DENTRO do cabeçalho do cartão — o cabeçalho
+     é o alvo de toque que abre, e a hora continua nele;
+   · os 7 dias com a contagem escrita ("3 agend." / "livre").
    ============================================================================ */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '../api/cliente.js'
@@ -72,8 +89,35 @@ const dias = computed(() => {
   return lista
 })
 
+/* 🆕 09/12: ordenado pela hora AQUI também. A rota manda `ORDER BY a.inicio`,
+   mas a linha do tempo é a promessa desta tela, e promessa não fica apoiada
+   num detalhe de outro arquivo. */
 const doDia = computed(() =>
-  agendamentos.value.filter((a) => (a.inicio || '').slice(0, 10) === selecionado.value))
+  agendamentos.value
+    .filter((a) => (a.inicio || '').slice(0, 10) === selecionado.value)
+    .slice()
+    .sort((x, y) => String(x.inicio || '').localeCompare(String(y.inicio || ''))))
+
+/* O resumo do dia, pelo estado. ⚠️ O "serviços" e o "não vistos" ficam com a
+   mesma redação de 26/11 (há trava nela); os estados entram ao lado. */
+const resumoDoDia = computed(() => {
+  const conta = { confirmado: 0, aguardando: 0, cancelado: 0, rascunho: 0 }
+  for (const a of doDia.value) conta[a.estado] = (conta[a.estado] || 0) + 1
+  const partes = []
+  if (conta.confirmado) partes.push(`${conta.confirmado} ${conta.confirmado === 1 ? 'confirmado' : 'confirmados'}`)
+  if (conta.aguardando) partes.push(`${conta.aguardando} aguardando`)
+  if (conta.rascunho) partes.push(`${conta.rascunho} ${conta.rascunho === 1 ? 'rascunho' : 'rascunhos'}`)
+  if (conta.cancelado) partes.push(`${conta.cancelado} ${conta.cancelado === 1 ? 'cancelado' : 'cancelados'}`)
+  return partes
+})
+
+function nomeDoDia(diaIso) {
+  if (diaIso === iso(hoje)) return 'hoje'
+  const d = new Date(`${diaIso}T12:00:00`)
+  return d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
+}
+
+const dataDeHoje = hoje.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
 
 /* Quantos por dia, para o carrossel marcar os dias com serviço — um ponto no
    dia vazio e um no dia cheio seria a mesma tela para casos diferentes. */
@@ -114,6 +158,8 @@ function ordens(a) {
 async function carregar() {
   carregando.value = true
   erro.value = ''
+  // O "agora" da faixa é o da leitura: atrasado se mede contra a lista lida.
+  agora.value = Date.now()
   const base = new Date(`${ancora.value}T12:00:00`)
   const de = new Date(base)
   de.setDate(base.getDate() - DIAS_ANTES)
@@ -466,46 +512,161 @@ function abrirConversa(a) {
   router.push(`/atendimento/${a.conversa_id}`)
 }
 
+/* ---- "PRECISA DE VOCÊ" (09/12) ----------------------------------------------
+   🚨 DERIVADO DO QUE A ROTA JÁ DEVOLVE, nada inventado: a janela carregada é a
+   do carrossel (ontem + hoje + 5), e a faixa fala dela. Cancelado nunca entra:
+   não há o que resolver.
+   ⚠️ "Atrasado" é compromisso que PASSOU DA HORA sem o cliente confirmar
+   (aguardando ou rascunho). Confirmado que passou não é atraso: a tela não
+   sabe se o serviço foi feito, e afirmar seria mentir. */
+const agora = ref(Date.now())
+
+function vivo(a) { return a.estado !== 'cancelado' }
+function passou(a) { return a.inicio && new Date(a.inicio).getTime() < agora.value }
+
+const pendencias = computed(() => {
+  const itens = []
+  const lista = agendamentos.value.filter(vivo).slice()
+    .sort((x, y) => String(x.inicio || '').localeCompare(String(y.inicio || '')))
+  for (const a of lista) {
+    if ((a.estado === 'aguardando' || a.estado === 'rascunho') && passou(a)) {
+      itens.push({ tipo: 'atrasado', a })
+    }
+  }
+  for (const a of lista) {
+    if (a.estado === 'aguardando' && !passou(a)) itens.push({ tipo: 'aguardando', a })
+  }
+  for (const a of lista) {
+    if (!a.harmonit_agendamento_id && a.harmonit_erro) itens.push({ tipo: 'harmonit', a })
+  }
+  return itens
+})
+
+const naoVistosDaJanela = computed(() =>
+  agendamentos.value.filter((a) => vivo(a) && !a.visto_em))
+
+const totalPendencias = computed(() =>
+  pendencias.value.length + (naoVistosDaJanela.value.length ? 1 : 0))
+
+function quandoCurto(a) {
+  const d = (a.inicio || '').slice(0, 10)
+  const rotulo = d === iso(hoje) ? 'hoje'
+    : new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '')
+  return `${rotulo} ${hora(a.inicio)}`
+}
+
+function haQuanto(valor) {
+  if (!valor) return ''
+  const horas = Math.floor((agora.value - new Date(valor).getTime()) / 3600000)
+  if (horas < 1) return 'há menos de 1 h'
+  if (horas < 48) return `há ${horas} h`
+  return `há ${Math.floor(horas / 24)} dias`
+}
+
+/* Abre o cartão NO DIA DELE e o traz para a vista. ⚠️ Só abre, nunca fecha:
+   quem chega pela faixa quer ver, e um clique que fechasse um cartão já
+   aberto seria o contrário do pedido. Mesma marca de "visto" do clique no
+   cartão (o gesto é abrir). */
+
+/* 🆕 09/12 (noite): o "Tentar de novo" que o mockup tinha e a rota não. A
+   rota repete SÓ as OS ainda sem compromisso no Harmonit (a que já foi nunca
+   ganha um segundo); o resultado aparece no aviso e a lista relê. */
+const tentando = ref(null)
+const resultadoTentativa = ref('')
+async function tentarDeNovo(a) {
+  tentando.value = a.id
+  erro.value = ''
+  resultadoTentativa.value = ''
+  try {
+    const r = await api.post(`/api/agendamentos/${a.id}/harmonit/tentar-de-novo`, {})
+    resultadoTentativa.value = r.erro
+      ? `Foram ${r.quantas_foram} de ${r.pendentes}. Ainda não: ${r.erro}`
+      : `Foi para o Harmonit (${r.quantas_foram} OS).`
+    await carregar()
+  } catch (e) {
+    erro.value = e?.message || 'Não deu para levar ao Harmonit.'
+  } finally {
+    tentando.value = null
+  }
+}
+
+async function abrirNoDia(a) {
+  selecionado.value = (a.inicio || '').slice(0, 10)
+  if (!abertos.value.has(a.id)) {
+    const novo = new Set(abertos.value)
+    novo.add(a.id)
+    abertos.value = novo
+    marcarVisto(a, { automatico: true })
+  }
+  await nextTick()
+  const el = document.getElementById(`agd-cartao-${a.id}`)
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
+
+async function reenviarPelaFaixa(a) {
+  await abrirNoDia(a)
+  reenviarConfirmacao(a)
+}
+
+/* Marca os não vistos da janela, um a um, com `automatico: false` -- é a
+   pessoa dando ciência, como o botão do cartão. */
+const marcandoTodos = ref(false)
+async function marcarTodosVistos() {
+  marcandoTodos.value = true
+  try {
+    for (const a of naoVistosDaJanela.value.slice()) {
+      await marcarVisto(a)
+    }
+  } finally {
+    marcandoTodos.value = false
+  }
+}
+
 onMounted(carregar)
 </script>
 
 <template>
-  <section class="agd">
+  <section class="agd agd--centro">
     <!-- 🚨 CABEÇALHO NO PADRÃO DA CASA (`G2`, 26/11): `tela__cabecalho`, `h1`,
-         ajuda e o chip do código, como a `CAD_1.2` e as outras 27. Esta tela
-         era uma das 14 sem `AjudaDaTela` nenhuma.
-         ⚠️ E A FAIXA DE COBERTURA VIROU A AJUDA, não some: era um `aviso--info`
-         ocupando uma linha inteira todo dia para dizer uma coisa que se aprende
-         uma vez. O texto é o MESMO -- quem precisa, passa o mouse. -->
-    <header class="tela__cabecalho">
-      <div>
+         ajuda e o chip do código. 🆕 09/12: a navegação da semana mora nele, à
+         direita, como no mockup aprovado -- uma linha a menos antes do que
+         importa. A cobertura continua na ajuda, com o MESMO texto. -->
+    <header class="tela__cabecalho agd__cabecalho">
+      <div class="agd__titulo">
         <h1>Agendamentos</h1>
+        <span class="agd__data">{{ dataDeHoje }}</span>
         <AjudaDaTela>
           Aparece aqui o que foi agendado <b>por este painel</b>. Serviço
           combinado por fora, ou marcado direto no Harmonit, não entra nesta
           lista.
         </AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">ATD_7.1</span>
+      <div class="agd__navegacao">
+        <button class="botao botao--contorno agd__nav-seta" type="button"
+                aria-label="Semana anterior" @click="andar(-7)">
+          <i class="bi bi-chevron-left" aria-hidden="true"></i>
+        </button>
+        <button class="botao botao--contorno" type="button" @click="irParaHoje">Hoje</button>
+        <button class="botao botao--contorno agd__nav-seta" type="button"
+                aria-label="Próxima semana" @click="andar(7)">
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
+        </button>
+        <!-- Ponta 3: o mês ao lado, para pular para um dia distante sem andar
+             de sete em sete. Atalho de navegação, não uma segunda lista. -->
+        <button class="botao botao--contorno" type="button"
+                :aria-expanded="mesAberto ? 'true' : 'false'"
+                @click="mesAberto = !mesAberto">
+          <i class="bi bi-calendar3" aria-hidden="true"></i> Mês
+        </button>
+        <span class="chip chip--codigo chip--acento">ATD_7.1</span>
+      </div>
     </header>
 
-    <div class="agd__navegacao">
-      <button class="botao botao--fantasma" type="button" @click="andar(-7)">
-        <i class="bi bi-chevron-left" aria-hidden="true"></i> Semana anterior
-      </button>
-      <button class="botao botao--fantasma" type="button" @click="irParaHoje">Hoje</button>
-      <button class="botao botao--fantasma" type="button" @click="andar(7)">
-        Próxima semana <i class="bi bi-chevron-right" aria-hidden="true"></i>
-      </button>
-      <!-- Ponta 3: o mês ao lado, para pular para um dia distante sem andar
-           de sete em sete. Atalho de navegação, não uma segunda lista. -->
-      <button class="botao botao--fantasma" type="button"
-              :aria-expanded="mesAberto ? 'true' : 'false'"
-              @click="mesAberto = !mesAberto">
-        <i class="bi bi-calendar3" aria-hidden="true"></i> Mês
-      </button>
-    </div>
-
+    <!-- Os 7 dias, com a contagem ESCRITA (09/12): "3 agend." diz mais que um
+         ponto, e "livre" diz o oposto. ⚠️ Conta só o que não foi cancelado,
+         como desde 21/10. -->
     <nav class="agd__carrossel" aria-label="Dias">
       <button
         v-for="d in dias"
@@ -513,12 +674,12 @@ onMounted(carregar)
         type="button"
         class="agd__dia"
         :class="{ 'agd__dia--ativo': d.iso === selecionado, 'agd__dia--hoje': d.hoje }"
+        :aria-pressed="d.iso === selecionado ? 'true' : 'false'"
         @click="selecionado = d.iso"
       >
-        <span class="agd__dia-semana">{{ d.semana }}</span>
+        <span class="agd__dia-semana">{{ d.hoje ? 'Hoje' : d.semana }}</span>
         <span class="agd__dia-numero">{{ d.dia }}</span>
-        <span class="agd__dia-mes">{{ d.mes }}</span>
-        <span v-if="porDia[d.iso]" class="agd__dia-selo">{{ porDia[d.iso] }}</span>
+        <span class="agd__dia-conta">{{ porDia[d.iso] ? `${porDia[d.iso]} agend.` : 'livre' }}</span>
       </button>
     </nav>
 
@@ -536,7 +697,102 @@ onMounted(carregar)
     </div>
 
     <p v-if="erro" class="aviso aviso--erro">{{ erro }}</p>
+    <p v-if="resultadoTentativa" class="aviso aviso--ok" role="status">{{ resultadoTentativa }}</p>
     <p v-if="acaoErro" class="aviso aviso--erro" role="alert">{{ acaoErro }}</p>
+
+    <!-- 🆕 09/12 — "PRECISA DE VOCÊ". O que pede ação, da semana carregada,
+         cada um com o botão que o resolve. Some quando não há nada. -->
+    <section v-if="!carregando && totalPendencias" class="agd__pendencias"
+             aria-label="Precisa de você">
+      <div class="agd__secao-topo">
+        <h2 class="agd__secao-titulo">Precisa de você</h2>
+        <span class="agd__secao-conta">
+          {{ totalPendencias }} {{ totalPendencias === 1 ? 'item' : 'itens' }}
+        </span>
+      </div>
+      <div class="agd__pend-grade">
+        <article v-for="p in pendencias" :key="`${p.tipo}-${p.a.id}`"
+                 class="agd__pend"
+                 :class="p.tipo === 'atrasado' ? 'agd__pend--erro' : 'agd__pend--aviso'">
+          <span class="agd__pend-rotulo">
+            <template v-if="p.tipo === 'atrasado'">Atrasado · {{ quandoCurto(p.a) }}</template>
+            <template v-else-if="p.tipo === 'aguardando'">Aguardando confirmação · {{ quandoCurto(p.a) }}</template>
+            <template v-else>Não foi para a OS no Harmonit</template>
+          </span>
+          <strong class="agd__pend-cliente">{{ p.a.cliente_nome }}</strong>
+          <span class="agd__pend-detalhe">
+            <template v-if="p.tipo === 'atrasado'">
+              Sem confirmação do cliente · {{ p.a.tecnico_nome || 'sem técnico' }}
+            </template>
+            <template v-else-if="p.tipo === 'aguardando'">
+              Agendado {{ haQuanto(p.a.criado_em) }}, sem resposta do cliente
+            </template>
+            <template v-else>
+              {{ quandoCurto(p.a) }} · OS {{ ordens(p.a) }} · {{ p.a.harmonit_erro }}
+            </template>
+          </span>
+          <div class="agd__pend-acoes">
+            <template v-if="p.tipo === 'atrasado'">
+              <button class="botao botao--primario botao--pequeno" type="button"
+                      @click="pedirReagendar(p.a)">Reagendar</button>
+              <button v-if="p.a.conversa_id" class="botao botao--contorno botao--pequeno"
+                      type="button" @click="abrirConversa(p.a)">Abrir conversa</button>
+            </template>
+            <template v-else-if="p.tipo === 'aguardando'">
+              <button class="botao botao--primario botao--pequeno" type="button"
+                      @click="reenviarPelaFaixa(p.a)">Reenviar confirmação</button>
+            </template>
+            <template v-else>
+              <!-- 🆕 09/12 (noite): repete SÓ as OS sem compromisso no Harmonit. -->
+              <button class="botao botao--primario botao--pequeno" type="button"
+                      :disabled="tentando === p.a.id" @click="tentarDeNovo(p.a)">
+                {{ tentando === p.a.id ? 'Tentando…' : 'Tentar de novo' }}
+              </button>
+              <button class="botao botao--contorno botao--pequeno" type="button"
+                      @click="abrirNoDia(p.a)">Ver detalhes</button>
+              <a v-if="podeVerOQuadro && ordensDoCartao(p.a)"
+                 class="botao botao--contorno botao--pequeno"
+                 :href="linkDoCard(p.a)" target="_blank" rel="noopener noreferrer">
+                Ir para o card
+                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+              </a>
+            </template>
+          </div>
+        </article>
+
+        <!-- Os não vistos vêm JUNTOS: um cartão por compromisso repetiria a
+             lista de baixo. ⚠️ Por pessoa, como o selo NOVO. -->
+        <article v-if="naoVistosDaJanela.length" class="agd__pend agd__pend--acento">
+          <span class="agd__pend-rotulo">Novos · não vistos</span>
+          <strong class="agd__pend-cliente">
+            {{ naoVistosDaJanela.length }}
+            {{ naoVistosDaJanela.length === 1 ? 'agendamento' : 'agendamentos' }}
+          </strong>
+          <span class="agd__pend-detalhe">
+            {{ naoVistosDaJanela.slice(0, 3).map((a) => `${a.cliente_nome} (${quandoCurto(a)})`).join(' · ') }}<template v-if="naoVistosDaJanela.length > 3"> · e mais {{ naoVistosDaJanela.length - 3 }}</template>
+          </span>
+          <div class="agd__pend-acoes">
+            <button class="botao botao--primario botao--pequeno" type="button"
+                    :disabled="marcandoTodos" @click="marcarTodosVistos">
+              {{ naoVistosDaJanela.length === 1 ? 'Marcar como visto' : 'Marcar todos como vistos' }}
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- A agenda do dia escolhido, em linha do tempo. -->
+    <div class="agd__secao-topo">
+      <h2 class="agd__secao-titulo">Agenda de {{ nomeDoDia(selecionado) }}</h2>
+      <!-- ⚠️ O "não vistos" é POR PESSOA, como o selo: diz o que FALTA a quem
+           está olhando, e não quantos a equipe deixou de ver. -->
+      <span v-if="!carregando && doDia.length" class="agd__dia-titulo">
+        {{ doDia.length }} {{ doDia.length === 1 ? 'serviço' : 'serviços' }}<template
+          v-for="parte in resumoDoDia" :key="parte"> · {{ parte }}</template><template
+          v-if="naoVistos(doDia)"> · {{ naoVistos(doDia) }} não {{ naoVistos(doDia) === 1 ? 'visto' : 'vistos' }}</template>
+      </span>
+    </div>
+
     <p v-if="carregando" class="agd__vazio">Carregando…</p>
 
     <p v-else-if="!doDia.length" class="agd__vazio">
@@ -544,18 +800,9 @@ onMounted(carregar)
     </p>
 
     <template v-else>
-      <!-- ⚠️ O "não vistos" é POR PESSOA, como o selo: diz o que FALTA a quem
-           está olhando, e não quantos a equipe deixou de ver. -->
-      <p class="agd__dia-titulo">
-        {{ doDia.length }} {{ doDia.length === 1 ? 'serviço' : 'serviços' }}
-        <template v-if="naoVistos(doDia)">
-          · {{ naoVistos(doDia) }} não {{ naoVistos(doDia) === 1 ? 'visto' : 'vistos' }}
-        </template>
-      </p>
-
       <ul class="agd__lista">
         <li v-for="a in doDia" :key="a.id">
-          <article class="agd__cartao"
+          <article :id="`agd-cartao-${a.id}`" class="agd__cartao"
                    :class="{ 'agd__cartao--cancelado': a.estado === 'cancelado',
                              'agd__cartao--aberto': estaAberto(a),
                              'agd__cartao--novo': !a.visto_em && a.estado !== 'cancelado' }">
@@ -578,10 +825,13 @@ onMounted(carregar)
               <span v-else-if="a.visto_em" class="agd__selo-visto">
                 Visto {{ hora(a.visto_em) }}
               </span>
-              <i class="bi" :class="estaAberto(a) ? 'bi-chevron-up' : 'bi-chevron-down'"
+              <i class="bi agd__cartao-seta" :class="estaAberto(a) ? 'bi-chevron-up' : 'bi-chevron-down'"
                  aria-hidden="true"></i>
             </button>
 
+            <!-- 🆕 09/12: o resto do cartão fica na coluna do conteúdo, à
+                 direita da hora -- é o que desenha a linha do tempo. -->
+            <div class="agd__cartao-conteudo">
             <p class="agd__cartao-resumo">
               {{ a.tecnico_nome || 'sem técnico' }} · OS {{ ordens(a) }} ·
               {{ placas(a) }}
@@ -736,6 +986,7 @@ onMounted(carregar)
                 </p>
               </div>
             </div>
+            </div>
           </article>
         </li>
       </ul>
@@ -823,74 +1074,106 @@ onMounted(carregar)
 </template>
 
 <style scoped>
-.agd { display: flex; flex-direction: column; gap: var(--e-3); min-height: 0; }
-.agd__navegacao { display: flex; gap: var(--e-2); flex-wrap: wrap; }
+/* 🆕 09/12: a COLUNA CENTRALIZADA do mockup aprovado. */
+.agd { display: flex; flex-direction: column; gap: var(--e-4); min-height: 0; }
+.agd--centro { width: 100%; max-width: 1080px; margin: 0 auto; }
+.agd__cabecalho { flex-wrap: wrap; gap: var(--e-3); }
+.agd__titulo { display: flex; align-items: center; gap: var(--e-2); flex-wrap: wrap; }
+.agd__data { color: var(--texto-fraco); font-size: var(--txt-sm); }
+.agd__navegacao { display: flex; align-items: center; gap: var(--e-2); flex-wrap: wrap; margin-left: auto; }
+/* 44px de alvo nas setas: botão quadrado, só o ícone. */
+.agd__nav-seta { min-width: var(--altura-toque); justify-content: center; }
 
-.agd__carrossel { display: flex; gap: var(--e-2); overflow-x: auto; padding-bottom: var(--e-1); }
+/* Os 7 dias numa grade de 7: nada de rolagem lateral no computador. Em tela
+   estreita a grade vira rolagem, para o dia não encolher abaixo do toque. */
+.agd__carrossel {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(64px, 1fr));
+  gap: var(--e-2);
+  overflow-x: auto;
+  padding-bottom: var(--e-1);
+}
 .agd__dia {
-  position: relative;
-  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  min-width: 68px;
-  padding: var(--e-2);
+  min-height: 72px;
+  padding: var(--e-2) var(--e-1);
   border: var(--borda-fina) solid var(--borda);
   border-radius: var(--r-md);
-  background: var(--superficie-2);
+  background: var(--superficie);
   color: inherit;
   cursor: pointer;
 }
-.agd__dia--hoje { border-color: var(--acento); }
-.agd__dia--ativo { background: var(--acento); color: #fff; border-color: var(--acento); }
-.agd__dia-semana, .agd__dia-mes { font-size: var(--txt-xs); text-transform: uppercase; }
-.agd__dia-numero { font-size: var(--txt-lg); font-weight: var(--peso-forte); }
-.agd__dia-selo {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--acento);
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-}
-.agd__dia--ativo .agd__dia-selo { background: rgba(255, 255, 255, .35); }
+.agd__dia--hoje .agd__dia-semana { color: var(--acento); font-weight: var(--peso-forte); }
+.agd__dia--ativo { border: 2px solid var(--acento); background: var(--acento-suave); }
+.agd__dia-semana { font-size: var(--txt-xs); text-transform: uppercase; color: var(--texto-fraco); }
+.agd__dia-numero { font-size: var(--txt-xl); font-weight: var(--peso-forte); }
+.agd__dia-conta { font-size: var(--txt-xs); color: var(--texto-fraco); }
 
-/* ---- A LISTA DE CARTÕES (26/11) ---------------------------------------- */
-.agd__dia-titulo {
-  margin: 0;
-  color: var(--texto-fraco);
-  font-size: var(--txt-sm);
-  text-transform: uppercase;
-  letter-spacing: .02em;
+/* ---- "PRECISA DE VOCÊ" (09/12) ----------------------------------------- */
+.agd__pendencias {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+  padding: var(--e-4);
+  border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-md);
+  background: var(--superficie);
 }
-.agd__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--e-2); }
-.agd__cartao {
+.agd__secao-topo { display: flex; align-items: baseline; gap: var(--e-2); flex-wrap: wrap; }
+.agd__secao-titulo { margin: 0; font-size: var(--txt-md); font-weight: var(--peso-forte); }
+.agd__secao-conta { color: var(--texto-fraco); font-size: var(--txt-sm); }
+.agd__pend-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--e-2); }
+.agd__pend {
   display: flex;
   flex-direction: column;
   gap: var(--e-1);
   padding: var(--e-3);
   border: var(--borda-fina) solid var(--borda);
-  border-left: 3px solid var(--borda);
   border-radius: var(--r-md);
-  background: var(--superficie-2);
 }
-/* ⚠️ A borda da esquerda é o que distingue de longe sem contar casa por casa:
-   acento para o que esta pessoa ainda não viu. */
-.agd__cartao--novo { border-left-color: var(--acento); }
-.agd__cartao--aberto { background: var(--superficie); }
+.agd__pend--erro { background: var(--erro-suave); border-color: var(--erro-borda); }
+.agd__pend--erro .agd__pend-rotulo { color: var(--erro); }
+.agd__pend--aviso { background: var(--aviso-suave); border-color: var(--aviso-borda); }
+.agd__pend--aviso .agd__pend-rotulo { color: var(--aviso-texto); }
+.agd__pend--acento { background: var(--acento-suave); border-color: var(--acento-borda); }
+.agd__pend--acento .agd__pend-rotulo { color: var(--acento-texto); }
+.agd__pend-rotulo {
+  font-size: var(--txt-xs);
+  font-weight: var(--peso-forte);
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.agd__pend-cliente { font-size: var(--txt-sm); }
+.agd__pend-detalhe { color: var(--texto-fraco); font-size: var(--txt-sm); overflow-wrap: anywhere; }
+.agd__pend-acoes { display: flex; gap: var(--e-2); flex-wrap: wrap; margin-top: var(--e-1); }
+
+/* ---- A LINHA DO TEMPO DO DIA (26/11 → 09/12) ---------------------------- */
+.agd__dia-titulo { color: var(--texto-fraco); font-size: var(--txt-sm); }
+.agd__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--e-2); }
+.agd__cartao {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-1);
+  padding: var(--e-3) var(--e-4);
+  border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-md);
+  background: var(--superficie);
+}
+/* O que esta pessoa ainda não viu: contorno de acento (o selo NOVO diz o
+   resto). ⚠️ Sem a borda grossa à esquerda de antes, que o mockup tirou. */
+.agd__cartao--novo { border-color: var(--acento-borda); }
+.agd__cartao--aberto { box-shadow: var(--sombra-1); }
 .agd__cartao--cancelado { opacity: .65; }
 /* 🚨 44px de alvo de toque: é tela de celular, e o padrão visual é explícito
-   em que "16px e 44px não são estética". */
+   em que "16px e 44px não são estética". A HORA mora aqui dentro, grande e à
+   esquerda: é a coluna da linha do tempo, e o cabeçalho inteiro abre. */
 .agd__cartao-topo {
   display: flex;
   align-items: center;
-  gap: var(--e-2);
+  gap: var(--e-3);
   flex-wrap: wrap;
   min-height: 44px;
   padding: 0;
@@ -900,8 +1183,22 @@ onMounted(carregar)
   text-align: left;
   cursor: pointer;
 }
-.agd__cartao-hora { font-size: var(--txt-lg); font-weight: var(--peso-forte); }
+.agd__cartao-hora {
+  flex: 0 0 64px;
+  font-size: var(--txt-xl);
+  font-weight: var(--peso-forte);
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
 .agd__cartao-cliente { flex: 1 1 auto; font-weight: var(--peso-forte); }
+.agd__cartao-seta { color: var(--texto-fraco); }
+/* O resto do cartão alinha com o cliente, à direita da coluna da hora. */
+.agd__cartao-conteudo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-1);
+  padding-left: calc(64px + var(--e-3));
+}
 .agd__cartao-resumo { margin: 0; color: var(--texto-fraco); font-size: var(--txt-sm); }
 .agd__cartao-corpo {
   display: flex;
@@ -910,6 +1207,10 @@ onMounted(carregar)
   margin-top: var(--e-2);
   padding-top: var(--e-2);
   border-top: var(--borda-fina) solid var(--borda);
+}
+@media (max-width: 640px) {
+  .agd__cartao-conteudo { padding-left: 0; }
+  .agd__cartao-hora { flex-basis: auto; }
 }
 /* O detalhe em duas colunas: rótulo estreito, valor quebrando à vontade. */
 .agd__ficha {
@@ -1010,10 +1311,19 @@ onMounted(carregar)
 .agd__vazio { color: var(--texto-fraco); font-size: var(--txt-sm); }
 .agd__acoes { display: flex; gap: var(--e-1); flex-wrap: wrap; }
 .agd__motivo { color: var(--texto-fraco); }
-.agd__estado { font-size: var(--txt-xs); font-weight: var(--peso-forte); }
-.agd__estado--confirmado { color: var(--ok); }
-.agd__estado--aguardando { color: var(--aviso); }
-.agd__estado--cancelado { color: var(--erro); }
+/* O estado como etiqueta preenchida (mockup de 09/12). */
+.agd__estado {
+  padding: 2px var(--e-2);
+  border-radius: var(--r-full);
+  font-size: var(--txt-xs);
+  font-weight: var(--peso-forte);
+  background: var(--superficie-3);
+  color: var(--texto-fraco);
+}
+.agd__estado--confirmado { background: var(--ok-suave); color: var(--ok-texto); }
+.agd__estado--aguardando { background: var(--aviso-suave); color: var(--aviso-texto); }
+.agd__estado--cancelado { background: var(--superficie-3); color: var(--texto-fraco); }
+.agd__estado--rascunho { background: var(--superficie-3); color: var(--texto-fraco); }
 .agd__sem-harmonit {
   color: var(--aviso);
   font-size: var(--txt-xs);

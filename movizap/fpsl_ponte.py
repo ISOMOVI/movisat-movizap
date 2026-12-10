@@ -652,9 +652,14 @@ def _orcamento_por_os() -> dict:
     nunca o contrário.
     """
     mapa: dict[int, dict] = {}
+    # 🆕 09/12 (M9): orçamento CANCELADO não vale como vínculo -- o anterior
+    # válido da mesma OS volta a ser o que o card mostra (o mapa guarda o
+    # último por `numero`, então basta não ler o cancelado).
+    from movizap import orcamento as _orc
+    valido = " AND cancelado_em IS NULL" if _orc.tem_cancelamento() else ""
     for linha in banco.varios(
             "SELECT numero, ordens_os, total_centavos FROM orcamento "
-            " WHERE ordens_os IS NOT NULL ORDER BY numero"):
+            " WHERE ordens_os IS NOT NULL" + valido + " ORDER BY numero"):
         for numero_os in (linha["ordens_os"] or []):
             try:
                 mapa[int(numero_os)] = {

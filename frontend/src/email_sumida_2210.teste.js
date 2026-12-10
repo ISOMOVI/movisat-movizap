@@ -216,7 +216,9 @@ describe('Enviados é lugar, não etiqueta', () => {
   it('a aba Enviados está na fileira de caixas', async () => {
     const w = await montar()
     const abas = w.findAll('.caixas--secundaria .caixas__aba').map((n) => n.text())
-    expect(abas).toEqual(['Entrada', 'Enviados', 'Arquivadas', 'Lixeira'])
+    // 🆕 09/12 (e-mail E4/E5): entraram Rascunhos (do Gmail) e Agendados (a fila
+    // do MoviZap), depois da Lixeira. Enviados continua lugar, na posição do Gmail.
+    expect(abas).toEqual(['Entrada', 'Enviados', 'Arquivadas', 'Lixeira', 'Rascunhos', 'Agendados'])
   })
 
   it('🚨 "Entrada" e "Enviados" NÃO aparecem mais na lista de etiquetas', async () => {

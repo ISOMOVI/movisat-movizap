@@ -2225,3 +2225,39 @@ a situação nova.
 e **preserva** `pipeline_passagem`). Sem isso, `cards_por_os` continuaria
 capturando a OS e ela não apareceria na 16487: seria trocar um card invisível
 por outro.
+
+## 09/12/2026 — `card_de_ressarcimento.py` DESLIGADO e apagado
+
+🔵 Dele, 09/12: *"do ressarcimento eu já falei que não é em chamados é para nascer em 'Pendente ação Movisat' - revise de forma definitiva"*.
+
+- Desde 04/12 o ressarcimento já nasce em **16487** (coluna "Pendente de ação da Movisat" da Operação) e ganha o card do Financeiro pela `pipeline_destino` (16487 + problema 7524). O cron de 12/11 (`*/2`, só 15746 + 7524) continuava ligado: qualquer OS de ressarcimento que passasse pela 15746 ganharia um card em **Chamados** de novo.
+- Saíram: a linha do crontab (cópia em `~/crontab_copia_2026-12-09_antes_ressarcimento.txt`), `scripts/card_de_ressarcimento.py` e `tests/teste_card_de_ressarcimento.py` (o histórico está no git).
+- Os 5 cards antigos em Chamados (OS 17120, 17141, 17165, 17170, 17184) ficam como histórico — todos já resolvidos.
+
+
+## 09/12/2026 — a coluna 38 saiu; a avaliação voltou; a auditoria fecha
+
+- 🔵 *"o 'Nova solicitação' se não for usado para nada deve sumir, pois dos
+  forms vão para Chamados"*. 📏 0 de 74 OS abertas na 38; 0 de 71 chamados com
+  OS. `paineis.SITUACOES` tem **13** colunas do ERP (+ Chamados + Serviço
+  Realizado = 15); a primeira é a **16487**, onde toda OS nasce agora (FPSL e
+  `chamado_os.SITUACAO_INICIAL`). OS que ainda caia na 38 é CONTADA em "fora do
+  quadro", nunca escondida. A cópia do FPSL (`os_ponte._SITUACOES_DO_PAINEL`)
+  mudou junto. O recado "não é uma das 17" virou "não é coluna do painel".
+- **Avaliação de "Atendimento finalizado" (etapa 13):** o texto usava `{{ID}}` e
+  `{{Tipo de Solicitação}}`, desconhecidas → 14 barradas desde 02/12. Agora
+  `{{Nome}}` no texto; `{{Tipo de Solicitação}}` existe (= serviço do cabeçalho
+  da OS); `{{Termo}}` opcional SÓ nesta etapa (a linha some). 📏 11 de 12 OS que
+  foram a 15694 desde 02/12 passariam; a 17141 segue barrada (sem nome do
+  contato). As antigas não são reenviadas.
+- **`auditoria_os`:** as linhas de 17054/17114 (18/11) nunca fechavam — o
+  `_ja_aceito` achava a própria linha aberta e pulava o fechamento. Corrigido
+  (fecha como `ainda_diferente`) e as 2 fechadas: 0 abertas.
+- **Teste que podia apagar card de gente:** `teste_servico_realizado` pousava
+  uma OS real e, na limpeza, apagava TODOS os cards daquela OS (e o `pousar_os`
+  MOVE o card existente). Agora só escolhe OS sem card e apaga só o que criou,
+  pelo id. (Achado porque a 17153 entrou em "Serviço Realizado" às 10:40.)
+- **Aba oculta não consulta** (`util/visivel.js`, 7 laços; o Notificador segue
+  a 8 s, porque avisa e carimba a presença). **Chat interno** não reatribui a
+  sala sem mudança (`util/mesclar.js`). Mídia com `Cache-Control: private,
+  max-age=86400`.

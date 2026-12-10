@@ -287,6 +287,15 @@ onMounted(carregar)
             <div><dt>Id no Harmonit</dt><dd class="mono">{{ selecionado.harmonit_id || '—' }}</dd></div>
           </dl>
 
+          <!-- 🆕 09/12 (mescla do Cadastro): a ficha que veio SÓ do FPSL (dos
+               contratos, sem cadastro no Harmonit) diz isso de forma SUTIL.
+               🔵 Dele: *"no painel e dentro da ficha, deve informar isso como
+               comentario de forma sutil"*. Comentário, não selo. -->
+          <p v-if="selecionado.origem === 'fpsl'" class="cli__origem">
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+            Ficha vinda do cadastro do FPSL (contrato), sem cadastro no Harmonit.
+          </p>
+
           <!-- 🚨 O ALCANCE, LOGO NO TOPO. `tem_whatsapp` distingue NULL
                (ninguém verificou) de false (verificado e não tem), e essa
                diferença não aparecia em tela nenhuma: quem abria a ficha não
@@ -427,6 +436,15 @@ onMounted(carregar)
   gap: var(--e-3);
   margin-top: var(--e-4);
   align-items: center;
+}
+
+.cli__origem {
+  display: flex;
+  align-items: center;
+  gap: var(--e-2);
+  margin: calc(-1 * var(--e-3)) 0 var(--e-4);
+  font-size: var(--txt-sm);
+  color: var(--texto-apagado);
 }
 
 .cli__alcance { display: flex; gap: var(--e-1); flex-wrap: wrap; margin-bottom: var(--e-3); }

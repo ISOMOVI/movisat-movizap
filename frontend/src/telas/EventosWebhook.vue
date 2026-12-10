@@ -19,6 +19,7 @@
 import { ref, onMounted } from 'vue'
 
 import { api, ErroDeApi } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const dados = ref(null)
 const carregando = ref(true)
@@ -71,6 +72,15 @@ onMounted(carregar)
 
 <template>
   <div class="tela">
+    <header class="tela__cabecalho">
+      <div>
+        <h1>Eventos do WhatsApp</h1>
+        <AjudaDaTela>
+          O que o WhatsApp mandou ao painel, evento por evento, do jeito que chegou. Serve para ver um formato novo antes de ele virar defeito. O conteúdo completo de um evento só é buscado quando você o abre.
+        </AjudaDaTela>
+      </div>
+    </header>
+
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
 
     <section v-if="dados" class="cartao tela__bloco">

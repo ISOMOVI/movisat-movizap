@@ -58,7 +58,7 @@ ESCOPOS_SA = " ".join([
 ])
 
 
-def _token_delegado(endereco: str) -> str:
+def _token_delegado(endereco: str, escopos: str | None = None) -> str:
     """Token agindo COMO `endereco`, sem consentimento individual.
 
     🚨 A conta de serviço assina um JWT dizendo "sou eu, e quero agir como
@@ -80,7 +80,7 @@ def _token_delegado(endereco: str) -> str:
     sa = json.loads(CHAVE_SA.read_text(encoding="utf-8"))
     agora = int(time.time())
     assinado = jwt.encode(
-        {"iss": sa["client_email"], "sub": endereco, "scope": ESCOPOS_SA,
+        {"iss": sa["client_email"], "sub": endereco, "scope": escopos or ESCOPOS_SA,
          "aud": sa["token_uri"], "iat": agora, "exp": agora + 3600},
         sa["private_key"], algorithm="RS256",
         headers={"kid": sa["private_key_id"]})
@@ -112,18 +112,25 @@ def _token_de_acesso(conta: dict) -> str:
     if not conta.get("refresh_token"):
         return _token_delegado(conta["endereco"])
 
+    # 🆕 09/12 (E1): o refresh token é guardado CIFRADO (`cifra.py`); o
+    # formato antigo, em texto puro, continua passando até ser cifrado.
+    from . import cifra
     resposta = httpx.post(TROCAR, timeout=20, data={
         "client_id": settings.google_client_id,
         "client_secret": settings.google_client_secret,
-        "refresh_token": conta["refresh_token"],
+        "refresh_token": cifra.decifrar(conta["refresh_token"]),
         "grant_type": "refresh_token",
     })
     if resposta.status_code != 200:
         log.warning("refresh recusado para conta %s: HTTP %s",
                     conta["id"], resposta.status_code)
+        # 🆕 09/12: a caixa recusada não SOME -- fica marcada para reconectar
+        # (aba e ficha Interno mostram o estado).
         banco.executar(
-            "UPDATE email_conta SET ativa = false, atualizada_em = now() "
-            " WHERE id = %s", (conta["id"],))
+            "UPDATE email_conta SET ativa = false, estado = 'reconectar', "
+            "       estado_motivo = %s, estado_em = now(), atualizada_em = now() "
+            " WHERE id = %s",
+            (f"o Google recusou a autorização (HTTP {resposta.status_code})", conta["id"]))
         raise GmailIndisponivel(
             "O Google revogou a autorização desta caixa. Autorize de novo.")
     return resposta.json()["access_token"]

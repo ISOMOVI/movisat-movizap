@@ -48,10 +48,16 @@ vi.mock('vue-router', () => ({
   RouterLink: { template: '<a><slot /></a>' },
 }))
 
-vi.mock('./estado/sessao.js', () => ({
-  sessao: { nome: 'Fulano de Tal', telas: [], owner: true },
-  sair: () => {},
-}))
+/* 09/12: a tela passou a ler `codigosPermitidos` (o cancelar é de quem emite,
+   `ATD_1.2`). Aqui SEM `ATD_1.2`: estas travas falam de quem só consulta. */
+vi.mock('./estado/sessao.js', async () => {
+  const { computed } = await import('vue')
+  return {
+    sessao: { nome: 'Fulano de Tal', telas: [], owner: true },
+    codigosPermitidos: computed(() => new Set(['ORC_1.1'])),
+    sair: () => {},
+  }
+})
 
 import Orcamentos from './telas/Orcamentos.vue'
 
@@ -140,15 +146,17 @@ describe('A aba Orçamentos', () => {
   })
 
   /* 🚨 O que esta aba NÃO faz, escrito. É a entrega, não enfeite. */
-  it('diz que é só de consulta, e diz ONDE se emite', async () => {
+  /* 🆕 09/12 (M9): deixou de ser "só de consulta" -- o cancelar entrou. A
+     trava segue prendendo o que NÃO se faz aqui (editar, emitir) e onde emite. */
+  it('diz o que não se faz aqui, e diz ONDE se emite', async () => {
     const tela = await montar()
     const texto = tela.text()
-    expect(texto).toContain('só de consulta')
-    expect(texto).toContain('não se edita')
+    expect(texto).toContain('não se edita nem se emite')
     expect(texto).toContain('conversa do técnico')
   })
 
-  it('não oferece botão de editar, cancelar nem emitir', async () => {
+  // 09/12: sem `ATD_1.2` (o mock acima), nem o cancelar aparece.
+  it('sem a tela de emitir, não oferece editar, cancelar nem emitir', async () => {
     const tela = await montar()
     const botoes = tela.findAll('button').map((b) => b.text().toLowerCase())
     for (const proibido of ['editar', 'cancelar', 'emitir', 'excluir', 'apagar']) {

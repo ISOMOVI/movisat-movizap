@@ -70,6 +70,8 @@ VARIAVEIS = {
     "{{Termo}}": "o número do termo, lido da descrição da OS",
     "{{Serviço Técnico}}": "o serviço, lido da descrição da OS",
     "{{Veículo e Placa}}": "o veículo e a placa, lidos da descrição da OS",
+    # 🆕 09/12: a grafia é a que ele já tinha escrito no texto da avaliação.
+    "{{Tipo de Solicitação}}": "o serviço do cabeçalho da OS (ex.: INSTALAÇÃO)",
 }
 
 
@@ -212,6 +214,13 @@ def _da_descricao(descricao: str | None) -> dict:
 # outras cinco, vazias, são frase com buraco.
 VARIAVEIS_OPCIONAIS = {"{{Código de envio/acompanhamento transporte}}"}
 
+# 🆕 09/12: opcionais SÓ NUMA ETAPA, e a LINHA inteira sai quando vazia.
+# 🔵 Dele, sobre a avaliação de "Atendimento finalizado" (15694): *"ok para o
+# termo tbm nessa mensagem"* -- OS de manutenção não tem termo, e a avaliação
+# era barrada por isso. Some a linha "Termo: ..." inteira, não só o valor:
+# "Termo:" seguido de nada é frase com buraco.
+OPCIONAIS_POR_ETAPA = {15694: {"{{Termo}}"}}
+
 
 def _fantasia_do_cliente(harmonit_id) -> str | None:
     """O nome fantasia do cliente, do NOSSO cadastro, ou None.
@@ -261,7 +270,8 @@ def nome_do_cumprimento(fantasia: str | None, razao: str | None) -> str:
     return r.split()[0] if r else ""
 
 
-def _resolver(texto: str, contexto: dict) -> tuple[str, list[str]]:
+def _resolver(texto: str, contexto: dict,
+              opcionais_da_etapa: set | frozenset = frozenset()) -> tuple[str, list[str]]:
     """Troca as variáveis dele pelos valores, e diz QUAIS ficaram sem valor.
 
     ⚠️ VARIÁVEL SEM VALOR SAI COMO NADA, e não como `{{...}}` cru: o cliente não
@@ -287,8 +297,17 @@ def _resolver(texto: str, contexto: dict) -> tuple[str, list[str]]:
         "{{Termo}}": da_os["termo"],
         "{{Serviço Técnico}}": da_os["servico"],
         "{{Veículo e Placa}}": veiculo_e_placa,
+        # 🆕 09/12: a chave que o texto da avaliação já usava (com a grafia
+        # dele) e que não existia -- 14 avaliações barradas desde 02/12. O valor
+        # é o SERVIÇO DO CABEÇALHO da OS (INSTALAÇÃO, RETIRADA CLIENTE...), que
+        # desde 09/12 é amarrado por perfil no FPSL e por isso é sempre certo.
+        "{{Tipo de Solicitação}}": str(contexto.get("tipo_solicitacao") or ""),
     }
     saida = texto or ""
+    # 🆕 09/12: a opcional DESTA etapa que veio vazia leva a linha inteira.
+    for chave in opcionais_da_etapa:
+        if chave in saida and not str(valores.get(chave) or "").strip():
+            saida = "\n".join(l for l in saida.split("\n") if chave not in l)
     # 🚨 QUEM FICOU SEM VALOR SE CONTA, e é o que o `preparar_da_etapa` usa para
     # NÃO ENVIAR (04/12). Até aqui a chave sem valor virava vazio e só deixava
     # `log.warning`: a frase saía com buraco, o cliente recebia, e ninguém via.
@@ -481,7 +500,8 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
         "numero_os": numero_os,
         "rastreio": rastreio,
         "descricao": ficha.get("descricao"),
-    })
+        "tipo_solicitacao": ficha.get("produto_descricao"),
+    }, OPCIONAIS_POR_ETAPA.get(int(situacao_id), frozenset()))
     if not texto:
         return {"pergunta": False, "motivo": "a mensagem ficou vazia"}
 

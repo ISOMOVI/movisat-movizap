@@ -153,8 +153,12 @@ class TestInadimplentes:
         pipeline que não existe não é automação, é perder o card.
         """
         assert "cobranca" not in paineis.PAINEIS
+        # 🆕 09/12: a `COB_1.1` (tela da Cobrança, migrada do FPSL) existe e
+        # NÃO é painel -- o que esta trava proíbe é um PAINEL (kanban) de
+        # cobrança como destino de card. Por isso o filtro é o grupo.
         assert not [c for c in registro_telas.CODIGOS_VALIDOS
-                    if "COB" in c.upper()]
+                    if "COB" in c.upper()
+                    and registro_telas.grupo_da(registro_telas.por_codigo(c)) == "Painéis"]
         assert banco.um("SELECT count(*) n FROM painel_aba "
                         "WHERE painel = 'cobranca'")["n"] == 0
 
@@ -218,7 +222,9 @@ def teste_o_financeiro_aparece_na_aba_de_permissao_sem_uma_linha_de_codigo():
     """
     assert CODIGO in permissao_paineis.codigos_concediveis()
     grade = permissao_paineis.grade()
-    codigos = [t["codigo"] for t in grade["telas"]]
+    # 🆕 09/12 (Fase 1): a CFG_15.1 virou uma PÁGINA por grupo; esta trava
+    # fala da página "Painéis" e por isso filtra pelo grupo.
+    codigos = [t["codigo"] for t in grade["telas"] if t.get("grupo") == "Painéis"]
     assert CODIGO in codigos
     # 🚨 NÃO FIXA A LISTA INTEIRA, e isto é conserto de um defeito meu de hoje:
     # a primeira versão asseverava `== ["PNL_1.1", ..., "PNL_1.4"]` e ficou

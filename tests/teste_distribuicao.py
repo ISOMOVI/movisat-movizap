@@ -76,6 +76,17 @@ def pessoa(estado="disponivel", painel_ha_min=0, logou_ha_dias=0):
                                   ELSE now() - make_interval(days => %s::int) END
             WHERE id = %s""",
         (estado, painel_ha_min, logou_ha_dias, logou_ha_dias, a["id"]))
+    # 🆕 09/12 (jornada, migração 142): a fila só entrega a quem INICIOU O
+    # TURNO hoje. As pessoas deste arquivo testam as OUTRAS travas, então nascem
+    # com o turno iniciado -- a trava do turno tem o seu próprio teste
+    # (`teste_jornada_0912.py`). Sem a 142 a jornada não barra e isto não roda.
+    from movizap import jornada
+    if jornada.disponivel():
+        banco.executar(
+            """INSERT INTO atendente_dia (atendente_id, dia, turno_iniciado_em)
+               VALUES (%s, (now() AT TIME ZONE 'America/Sao_Paulo')::date, now())
+               ON CONFLICT (atendente_id, dia) DO UPDATE SET turno_iniciado_em = now()""",
+            (a["id"],))
     return a["id"]
 
 

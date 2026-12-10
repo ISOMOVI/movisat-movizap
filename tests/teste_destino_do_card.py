@@ -40,7 +40,7 @@ class TestAsTresSairamDaOperacao:
     def test_a_lista_tem_quatorze_situacoes(self):
         """🚨 Eram 17; as três do fim saíram. ⚠️ O número fica aqui porque é
         ele que denuncia uma coluna que volta sem ninguém pedir."""
-        assert len(paineis.SITUACOES) == 14
+        assert len(paineis.SITUACOES) == 13
 
     def test_nenhuma_das_tres_e_coluna_da_operacao(self):
         ids = {sid for sid, _ in paineis.SITUACOES}

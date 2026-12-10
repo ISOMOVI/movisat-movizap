@@ -155,7 +155,9 @@ def teste_o_que_e_concedivel_sai_do_REGISTRO_e_nao_de_lista_escrita_a_mao():
     ele der as colunas -- sem tocar o `permissao_paineis.py`."""
     do_registro = {t["codigo"] for t in registro_telas.ativas()
                    if registro_telas.grupo_da(t) == "Painéis"}
-    assert permissao_paineis.codigos_concediveis() == do_registro
+    # 🆕 09/12 (Fase 1): a CFG_15.1 virou uma PÁGINA por grupo; esta trava
+    # fala da página "Painéis" e por isso filtra pelo grupo.
+    assert permissao_paineis.codigos_concediveis("Painéis") == do_registro
     # E hoje são exatamente as três que existem.
     assert do_registro == os_paineis()
 
@@ -312,7 +314,9 @@ class TestGrade:
         donos = [p for p in g["pessoas"] if p["owner"]]
         assert donos, "nenhum owner ativo na base"
         for d in donos:
-            assert set(d["concedidas"]) == os_paineis()
+            # 🆕 09/12: o owner vem com TODAS as páginas marcadas.
+            assert set(d["concedidas"]) == permissao_paineis.codigos_concediveis()
+            assert os_paineis() <= set(d["concedidas"])
             assert d["editavel"] is False
 
     def teste_quem_nao_e_owner_nasce_sem_nada_e_editavel(self, pessoa):

@@ -18,6 +18,7 @@ import { useRouter } from 'vue-router'
 import { api, ErroDeApi } from '../api/cliente.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import AvisoDistribuicao from '../componentes/AvisoDistribuicao.vue'
+import { repetirVisivel } from '../util/visivel.js'
 
 const router = useRouter()
 const grupos = ref([])
@@ -40,9 +41,10 @@ async function carregar({ silencioso = false } = {}) {
 
 onMounted(async () => {
   await carregar()
-  timer = setInterval(() => carregar({ silencioso: true }), 10000)
+  // 🆕 09/12: aba oculta não consulta (ver `util/visivel.js`).
+  timer = repetirVisivel(() => carregar({ silencioso: true }), 10000)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => timer && timer())
 
 async function assumir(id) {
   try {

@@ -422,7 +422,13 @@ class TestRotas:
             if r.path.startswith("/api/orcamentos"):
                 escrita += [m for m in r.methods
                             if m in {"POST", "PUT", "PATCH", "DELETE"}]
-        assert escrita == [], f"a aba de consulta ganhou escrita: {escrita}"
+        # 🆕 09/12, dele ("3 sim"): a única escrita é CANCELAR com motivo
+        # (marca, não apaga). Conteúdo de orçamento emitido continua imutável.
+        caminhos = sorted({r.path for r in main.app.routes
+                           if isinstance(r, APIRoute) and r.path.startswith("/api/orcamentos")
+                           and r.methods & {"POST", "PUT", "PATCH", "DELETE"}})
+        assert caminhos == ["/api/orcamentos/{orcamento_id}/cancelar"], caminhos
+        assert escrita == ["POST"], f"a aba ganhou outra escrita: {escrita}"
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +443,9 @@ class TestATelaNaoMente:
         pior que não ter o gesto -- e não ter o gesto sem explicar faz a aba
         parecer incompleta. A frase é parte da entrega."""
         fonte = TELA.read_text(encoding="utf-8")
-        assert "só de consulta" in fonte
+        # 🆕 09/12: deixou de ser "só de consulta" (o cancelar entrou); a
+        # frase verdadeira agora é que não se edita nem se emite aqui.
+        assert "só de consulta" not in fonte
         assert "não se edita" in fonte
 
     def test_a_tela_diz_onde_se_emite(self):

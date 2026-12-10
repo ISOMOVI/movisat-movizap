@@ -293,6 +293,8 @@ onMounted(carregar)
             <strong>transferência à mão</strong> — quem transfere é avisado. Isto
             não muda o status dela na tela.
           </p>
+          <!-- 09/12: a pausa NÃO tem limite (dele: dura até o play) — a
+               linha "Aviso de pausa depois de" saiu. -->
           <!-- 🔵 19/10: *"a Geral não diz os valores em vigor"*. 🚨 O que se
                mostra é a última vez que a régua MUDOU alguém -- não existe carimbo
                de "passada", e ler `atualizado_em` seria mentira (nome, foto e

@@ -424,10 +424,65 @@ def reenviar(orcamento_id: int, enviar_na_conversa) -> dict:
     return {"id": orcamento_id, "numero": guardado["numero"], "enviado": envio}
 
 
-def por_id(orcamento_id: int) -> dict | None:
+class JaCancelado(RuntimeError):
+    """Cancelar duas vezes: 409 na rota."""
+
+
+_TEM_CANCELAMENTO = False
+
+
+def tem_cancelamento() -> bool:
+    """A migração 140 (`orcamento.cancelado_*`) já foi aplicada?
+
+    ⚠️ EXISTE PARA A PUBLICAÇÃO NÃO DERRUBAR NADA: se o código subir antes da
+    migração, as leituras (lista da aba, mapa OS -> orçamento do card) seguem
+    como antes em vez de estourar por coluna que não existe. Guarda só o SIM
+    (depois de aplicada, não volta a perguntar)."""
+    global _TEM_CANCELAMENTO
+    if not _TEM_CANCELAMENTO:
+        _TEM_CANCELAMENTO = bool(banco.um(
+            "SELECT 1 AS x FROM information_schema.columns "
+            " WHERE table_name = 'orcamento' AND column_name = 'cancelado_em'"))
+    return _TEM_CANCELAMENTO
+
+
+def cancelar(orcamento_id: int, *, motivo: str, atendente_id: int | None) -> dict:
+    """🆕 09/12 (M9), dele: "3 sim" -- MARCA como cancelado, com motivo.
+
+    🚨 NÃO APAGA: o número continua gasto e o documento continua existindo
+    (pode já ter ido ao cliente -- isso NÃO é desfeito; só fica registrado).
+    Cancelado sai da soma/contagem de emitidos da aba e do vínculo OS ->
+    orçamento do card (`fpsl_ponte._orcamento_por_os`): o anterior válido da
+    mesma OS volta a valer. Reemitir é emitir de novo, com número novo.
+    """
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise ValueError("diga o motivo do cancelamento")
+    if len(motivo) > 500:
+        raise ValueError("motivo longo demais (até 500 caracteres)")
     linha = banco.um(
-        "SELECT o.*, c.nome AS tecnico_nome FROM orcamento o "
-        "  LEFT JOIN contato c ON c.id = o.tecnico_contato_id "
+        "UPDATE orcamento SET cancelado_em = now(), cancelado_por = %s, "
+        "       cancelado_motivo = %s "
+        " WHERE id = %s AND cancelado_em IS NULL "
+        "RETURNING id, numero, midia_id",
+        (atendente_id, motivo, orcamento_id))
+    if not linha:
+        if banco.um("SELECT 1 AS x FROM orcamento WHERE id = %s", (orcamento_id,)):
+            raise JaCancelado("este orçamento já está cancelado")
+        raise LookupError("orçamento não encontrado")
+    log.info("orçamento nº %s cancelado por %s (%s)%s", linha["numero"],
+             atendente_id, motivo,
+             " -- o PDF já tinha ido na conversa e continua lá" if linha["midia_id"] else "")
+    return por_id(orcamento_id)
+
+
+def por_id(orcamento_id: int) -> dict | None:
+    extra = (", ca.nome AS cancelado_por_nome" if tem_cancelamento() else "")
+    junta = (" LEFT JOIN atendente ca ON ca.id = o.cancelado_por "
+             if tem_cancelamento() else "")
+    linha = banco.um(
+        "SELECT o.*, c.nome AS tecnico_nome" + extra + " FROM orcamento o "
+        "  LEFT JOIN contato c ON c.id = o.tecnico_contato_id " + junta +
         " WHERE o.id = %s", (orcamento_id,))
     if not linha:
         return None
@@ -441,6 +496,8 @@ def por_id(orcamento_id: int) -> dict | None:
 def da_conversa(conversa_id: int) -> list[dict]:
     """Os orçamentos já emitidos nesta conversa — o modal mostra para não
     emitir dois iguais sem querer."""
+    # 🆕 09/12: o cancelado vem marcado (o modal não o conta como emitido).
+    extra = (", cancelado_em, cancelado_motivo" if tem_cancelamento() else "")
     return banco.varios(
-        "SELECT id, numero, total_centavos, midia_id, criado_em FROM orcamento "
-        " WHERE conversa_id = %s ORDER BY numero DESC", (conversa_id,))
+        "SELECT id, numero, total_centavos, midia_id, criado_em" + extra +
+        " FROM orcamento WHERE conversa_id = %s ORDER BY numero DESC", (conversa_id,))

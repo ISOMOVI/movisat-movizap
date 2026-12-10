@@ -67,3 +67,16 @@ nao deve mexer mesmo"* — **ela fica**.
 
 Ficam 2 Evolutions: a principal (`atendimento` + `informativos` desligada) e a
 Nina.
+
+## 09/12/2026 — `prospeccao` apagado e logrotate no lugar certo
+
+- 🔵 *"pode apagar, é lixo"*: unit `prospeccao.service` parada e desabilitada,
+  site do nginx e certificado (`certbot delete`) removidos, fora do
+  `backup_projetos.sh` e do autocommit, porta 8009 livre. Arquivo em
+  `~/backups/prospeccao_2026-12-09.tar.gz` (sem `.env` nem venv); configs em
+  `/root/descarte_prospeccao_2026-12-09/`. `prospectar.service` (ImagoHub) intacto.
+- Logrotate: o `-f` e o horário 23:58 saíram do unit DO PACOTE (o `apt upgrade`
+  os desfaria) para drop-ins em `/etc/systemd/system/logrotate.{service,timer}.d/`;
+  pacote reinstalado (`dpkg -V` limpo); `AccuracySec=1s`; `claude-logs` com
+  `daily` e `rotate 60`. Os 116 `.N` de antes do `dateext` foram para
+  `~/backups/logs_pre_dateext_2026-12-09.tar.gz`.

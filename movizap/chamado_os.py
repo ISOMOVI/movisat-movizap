@@ -45,6 +45,8 @@ log = logging.getLogger("movizap.chamado_os")
 # memória: `1782` Demanda Interna · `1783` Solicitação de Cliente · `12760`
 # ANÁLISE OPERACIONAL · `38` Novo Solicitação 1ª · `382` Normal. Id de
 # catálogo errado não dá erro de escrita -- dá OS torta e muda no ERP.
+# ⚠️ 09/12: a 38 saiu do painel por decisão dele; a OS de chamado nasce em
+# 16487 "Pendente de ação da Movisat" (ver `SITUACAO_INICIAL` abaixo).
 #
 # ⚠️ `ABERTURA DE OS` (670990) NÃO FOI CONFERIDO POR LEITURA: está cadastrado
 # como SERVIÇO, e `/Produto/ObterServicos` é a rota que o lista. O número vem
@@ -61,7 +63,9 @@ TIPO_POR_ORIGEM = {
 }
 
 # 🔵 *"todas elas abre como Nova Solicitação por padrão do harmonit"*.
-SITUACAO_INICIAL = 38
+# 🔵 09/12: a 38 saiu do painel; a OS de chamado nasce em 16487, como
+# toda OS gerada ("só nasce em pendente movisat o que vem de OS").
+SITUACAO_INICIAL = 16487
 # 🔵 *"sempre padrão atual, normal"*.
 PRIORIDADE_PADRAO = 382
 # 🔵 O item de R$ 0,01 que ele criou para contar abertura de OS.

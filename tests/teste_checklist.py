@@ -166,7 +166,7 @@ class TestOModelo:
     def test_etapa_fora_das_17_recusa_com_frase(self):
         with pytest.raises(DadoInvalido) as e:
             checklist.criar_modelo(999999, MARCA + " fantasma")
-        assert "não é uma das 17" in str(e.value)
+        assert "não é coluna do painel" in str(e.value)  # 09/12: texto sem contagem
 
     def test_texto_vazio_recusa(self):
         with pytest.raises(DadoInvalido):

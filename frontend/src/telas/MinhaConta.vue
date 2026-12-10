@@ -25,11 +25,17 @@
    deve aparecer somente para admin e owner"* e *"o 'Login' pode ser oculto a
    todos menos owner, pois usamos o auth google para logar"*.
    ============================================================================ */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 
 import { api, ErroDeApi } from '../api/cliente.js'
 import { sessao } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import { aplicarEscala, aplicarAparencia, normalizarAparencia, APARENCIA_PADRAO,
+         FUNDOS_MENU, LETRAS_MENU, FONTES } from '../util/fonte.js'
+import { TONS, tocar } from '../util/som.js'
+import { notificacoes } from '../estado/notificacoes.js'
+import { useRouter } from 'vue-router'
+import { jornada, pausar as pausarJornada, voltar as voltarJornada } from '../estado/jornada.js'
 
 const carregando = ref(true)
 const salvando = ref(false)
@@ -39,6 +45,23 @@ const perfil = ref(null)
 /* Muda a cada troca de foto para o navegador não servir a antiga do cache:
    o caminho da imagem é o mesmo, só o conteúdo mudou. */
 const versaoFoto = ref(Date.now())
+/* 🆕 09/12: 🚨 A FOTO VEM COM O TOKEN. Era `<img src="/api/atendentes/N/foto">`,
+   e a rota é protegida por `Bearer` -- o navegador não manda cabeçalho em
+   `src`, então a pré-visualização voltaria 401. Ninguém viu porque, medido em
+   09/12, 0 dos 9 atendentes ativos tinha foto. Mesmo conserto do `pedirBlob`
+   da mídia (27/08). */
+const fotoBlob = ref('')
+watch(() => [perfil.value?.id, perfil.value?.tem_foto, versaoFoto.value], async ([id, tem]) => {
+  if (fotoBlob.value) URL.revokeObjectURL(fotoBlob.value)
+  fotoBlob.value = ''
+  if (!id || !tem) return
+  try {
+    const { pedirBlob } = await import('../api/cliente.js')
+    fotoBlob.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
+  } catch {
+    fotoBlob.value = ''
+  }
+})
 
 /* ---- o nome de exibição (24/09) ---- */
 const nomeNovo = ref('')
@@ -170,12 +193,30 @@ async function mudarVolta () {
   }
 }
 
+/* 🆕 09/12, dele: a pausa é UMA só. "Em pausa" aqui é a mesma Pausa do Início
+   (sai da fila, fica até o play) e leva ao Início, onde o play está; sair da
+   pausa por "Disponível" é o mesmo "Voltar". Sem a jornada ativa no servidor,
+   segue o caminho antigo (só o estado). */
+const router = useRouter()
+
 async function definirEstado (valor) {
   if (salvando.value || afastado.value || perfil.value?.estado === valor) return
   salvando.value = true
   erro.value = ''
   recado.value = ''
   try {
+    if (jornada.disponivel && valor === 'ausente') {
+      await pausarJornada()
+      await carregar()
+      router?.push({ name: 'INI_1.1', query: { play: '1' } })
+      return
+    }
+    if (jornada.disponivel && jornada.em_pausa && valor === 'disponivel') {
+      await voltarJornada()
+      await carregar()
+      recado.value = 'Agora você está como "Disponível".'
+      return
+    }
     await api.put('/api/eu/estado', { estado: valor })
     /* 🚨 RELÊ EM VEZ DE CONFIAR NO 200 -- a prova é o estado, não o código de
        retorno. Vale para o painel inteiro e já custou caro em 12/08. */
@@ -186,6 +227,125 @@ async function definirEstado (valor) {
   } finally {
     salvando.value = false
   }
+}
+
+/* ---- 🆕 09/12: tamanho da letra e som, salvos POR PESSOA no servidor ----
+   🔵 Dele: *"aumentar o tamanho das fontes em +1, +2 e +3 e salvar e ficar"*
+   e *"biblioteca com mais opções de som de notificação"*. A escala vale na
+   hora (`aplicarEscala`) e no próximo login em qualquer máquina (a sessão
+   devolve `escala_fonte`). O tom é o mesmo `PUT /api/eu/notificacao` da tela
+   de Notificações, com o volume que já estava escolhido. */
+const ESCALAS = [
+  { valor: 0, rotulo: 'Normal' },
+  { valor: 1, rotulo: '+1' },
+  { valor: 2, rotulo: '+2' },
+  { valor: 3, rotulo: '+3' },
+]
+
+/* ---- 🆕 09/12 (noite): A APARÊNCIA (mockup aprovado) ----------------------
+   🔵 Dele: fundo do menu nas cores da logo, letra *"preto ou branco"*, fonte
+   Inter / Arial / Roboto, e o tamanho que já existia -- num cartão só. A
+   escolha aparece NA HORA (prévia no menu de verdade); "Salvar" grava
+   (`PUT /api/eu/aparencia` + `PUT /api/eu/fonte`) e vale em qualquer máquina.
+   Sair da tela sem salvar devolve o que estava gravado. Cada fundo tem UMA
+   letra com contraste: a outra fica bloqueada, e o servidor recusa também. */
+const escolha = ref({ ...normalizarAparencia(sessao.aparencia), escala: 0 })
+const salvoAparencia = ref(false)
+
+function _contraste(a, b) {
+  const lum = (h) => {
+    const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  }
+  const x = lum(a); const y = lum(b)
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+const fundoAtual = computed(() => FUNDOS_MENU.find((f) => f.chave === escolha.value.fundo) || FUNDOS_MENU[0])
+const letrasOferecidas = computed(() => LETRAS_MENU.map((l) => {
+  const r = _contraste(fundoAtual.value.hex, l.hex)
+  return { ...l, razao: r.toFixed(1).replace('.', ','), ok: l.chave === fundoAtual.value.letra }
+}))
+
+function preVer() {
+  aplicarAparencia(escolha.value)
+  aplicarEscala(escolha.value.escala)
+  salvoAparencia.value = false
+}
+function escolherFundo(chave) {
+  const f = FUNDOS_MENU.find((x) => x.chave === chave)
+  escolha.value = { ...escolha.value, fundo: chave, letra: f.letra }
+  preVer()
+}
+function escolherLetra(l) {
+  if (!l.ok) return
+  escolha.value = { ...escolha.value, letra: l.chave }
+  preVer()
+}
+function escolherFonte(chave) {
+  escolha.value = { ...escolha.value, fonte: chave }
+  preVer()
+}
+function escolherEscala(n) {
+  escolha.value = { ...escolha.value, escala: n }
+  preVer()
+}
+function voltarAoPadrao() {
+  escolha.value = { ...APARENCIA_PADRAO, escala: 0 }
+  preVer()
+}
+
+async function salvarAparencia() {
+  if (salvando.value) return
+  salvando.value = true
+  erro.value = ''
+  recado.value = ''
+  try {
+    const ap = normalizarAparencia(escolha.value)
+    const r = await api.put('/api/eu/aparencia', ap)
+    const f = await api.put('/api/eu/fonte', { escala: escolha.value.escala })
+    sessao.aparencia = aplicarAparencia(r?.aparencia || ap)
+    perfil.value = { ...perfil.value, escala_fonte: f.escala }
+    aplicarEscala(f.escala)
+    salvoAparencia.value = true
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui salvar a aparência.'
+  } finally {
+    salvando.value = false
+  }
+}
+
+/* A escala gravada chega com o perfil. */
+watch(() => perfil.value?.escala_fonte, (n) => {
+  escolha.value = { ...escolha.value, escala: n || 0 }
+}, { immediate: true })
+
+/* Saiu sem salvar: volta ao gravado. */
+onUnmounted(() => {
+  aplicarAparencia(sessao.aparencia)
+  aplicarEscala(perfil.value?.escala_fonte || 0)
+})
+
+async function escolherTom (evento) {
+  const tom = evento.target.value
+  salvando.value = true
+  erro.value = ''
+  recado.value = ''
+  try {
+    const r = await api.put('/api/eu/notificacao', { tom, volume: perfil.value.volume || 3 })
+    perfil.value = { ...perfil.value, tom: r.tom, volume: r.volume }
+    notificacoes.tom = r.tom
+    notificacoes.volume = r.volume
+    tocar(r.tom, r.volume)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui trocar o som.'
+  } finally {
+    salvando.value = false
+  }
+}
+
+function ouvir () {
+  tocar(perfil.value.tom, perfil.value.volume)
 }
 
 async function alternarEnter (evento) {
@@ -378,7 +538,7 @@ onMounted(carregar)
             <img
               v-if="perfil.tem_foto"
               class="conta__foto"
-              :src="`/api/atendentes/${perfil.id}/foto?v=${versaoFoto}`"
+              :src="fotoBlob"
               :alt="`Foto de ${perfil.nome}`"
             />
             <span v-else class="conta__foto conta__foto--iniciais" aria-hidden="true">
@@ -418,6 +578,106 @@ onMounted(carregar)
                  apontava para uma tela que ele não abre. -->
             <template v-if="perfil.perfil === 'owner'">É a mesma preferência que aparece em Atalhos.</template>
           </p>
+        </div>
+      </section>
+
+      <!-- ------------------ 🆕 09/12 (noite) APARÊNCIA (mockup aprovado) -->
+      <section class="cartao tela__bloco conta__aparencia">
+        <div class="cartao__corpo pilha">
+          <div class="linha conta__aparencia-topo">
+            <h2 class="cartao__titulo">Aparência</h2>
+            <span v-if="salvoAparencia" class="conta__salvo" role="status">
+              Salvo. Vale em qualquer computador em que você entrar.
+            </span>
+          </div>
+
+          <div class="conta__grupo">
+            <div class="conta__grupo-topo">
+              <h3 class="conta__subtitulo">Fundo do menu</h3>
+              <span class="apagado pequeno">Cores da logo Movisat. O topo do menu acompanha.</span>
+            </div>
+            <div class="conta__fundos" role="group" aria-label="Fundo do menu">
+              <button v-for="f in FUNDOS_MENU" :key="f.chave" type="button" class="conta__fundo"
+                      :aria-pressed="escolha.fundo === f.chave" @click="escolherFundo(f.chave)">
+                <span class="conta__amostra" :class="{ 'conta__amostra--ativa': escolha.fundo === f.chave }"
+                      :style="{ background: f.hex, color: f.letra === 'branco' ? '#FFFFFF' : '#111111' }"
+                      aria-hidden="true">
+                  <i v-if="escolha.fundo === f.chave" class="bi bi-check-lg"></i>
+                </span>
+                {{ f.nome }}
+              </button>
+            </div>
+          </div>
+
+          <div class="conta__grupo">
+            <h3 class="conta__subtitulo">Cor da letra do menu</h3>
+            <div class="conta__letras" role="group" aria-label="Cor da letra do menu">
+              <button v-for="l in letrasOferecidas" :key="l.chave" type="button" class="conta__letra"
+                      :class="{ 'conta__letra--ativa': escolha.letra === l.chave, 'conta__letra--bloqueada': !l.ok }"
+                      :aria-pressed="escolha.letra === l.chave" :aria-disabled="!l.ok"
+                      @click="escolherLetra(l)">
+                <span class="conta__letra-amostra" :style="{ background: fundoAtual.hex, color: l.hex }"
+                      aria-hidden="true">Aa</span>
+                <span class="conta__letra-texto">
+                  <strong>{{ l.nome }}</strong>
+                  <small :class="l.ok ? 'apagado' : 'conta__letra-ruim'">
+                    {{ l.ok ? `contraste ${l.razao}:1` : 'pouco contraste neste fundo' }}
+                  </small>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="conta__grupo">
+            <div class="conta__grupo-topo">
+              <h3 class="conta__subtitulo">Fonte</h3>
+              <span class="apagado pequeno">Vale para o painel inteiro.</span>
+            </div>
+            <div class="conta__fontes" role="group" aria-label="Fonte">
+              <button v-for="o in FONTES" :key="o.chave" type="button" class="conta__fonte"
+                      :class="{ 'conta__fonte--ativa': escolha.fonte === o.chave }"
+                      :style="{ fontFamily: o.familia }"
+                      :aria-pressed="escolha.fonte === o.chave" @click="escolherFonte(o.chave)">
+                <span class="conta__fonte-aa">Aa</span>
+                <strong>{{ o.nome }}</strong>
+                <span class="apagado pequeno">Atendimento concluído às 14:30</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="conta__grupo">
+            <h3 class="conta__subtitulo">Tamanho da letra</h3>
+            <div class="linha conta__escala" role="group" aria-label="Tamanho da letra">
+              <button v-for="e in ESCALAS" :key="e.valor" type="button"
+                      class="botao botao--pequeno"
+                      :class="escolha.escala === e.valor ? 'botao--primario' : 'botao--contorno'"
+                      :aria-pressed="escolha.escala === e.valor"
+                      @click="escolherEscala(e.valor)">{{ e.rotulo }}</button>
+            </div>
+          </div>
+
+          <div class="conta__aparencia-acoes">
+            <button type="button" class="botao botao--contorno" :disabled="salvando"
+                    @click="voltarAoPadrao">Voltar ao padrão</button>
+            <button type="button" class="botao botao--primario" :disabled="salvando"
+                    @click="salvarAparencia">Salvar</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------ 🆕 09/12 som da notificação -->
+      <section class="cartao tela__bloco">
+        <div class="cartao__corpo pilha">
+          <h2 class="cartao__titulo">Som da notificação</h2>
+          <div class="linha conta__som">
+            <select id="conta_tom" class="campo__entrada" :value="perfil.tom || 'classico'"
+                    :disabled="salvando" aria-label="Som da notificação" @change="escolherTom">
+              <option v-for="t in TONS" :key="t.valor" :value="t.valor">{{ t.rotulo }} — {{ t.ajuda }}</option>
+            </select>
+            <button class="botao botao--contorno botao--pequeno" type="button" @click="ouvir">
+              <i class="bi bi-play-fill" aria-hidden="true"></i> Ouvir
+            </button>
+          </div>
         </div>
       </section>
 
@@ -532,4 +792,62 @@ onMounted(carregar)
 .conta__dados > div { display: flex; gap: var(--e-2); flex-wrap: wrap; }
 .conta__dados dt { color: var(--texto-apagado); min-width: 10rem; }
 .conta__dados dd { margin: 0; }
+/* 🆕 09/12 */
+.conta__escala { gap: var(--e-2); flex-wrap: wrap; }
+
+/* 🆕 09/12 (noite): o cartão Aparência (mockup aprovado). */
+.conta__aparencia .pilha { gap: var(--e-5); }
+.conta__aparencia-topo { justify-content: space-between; flex-wrap: wrap; gap: var(--e-2); }
+.conta__salvo {
+  padding: var(--e-1) var(--e-3); border-radius: var(--r-full);
+  background: var(--ok-suave); color: var(--ok-texto); font-size: var(--txt-sm);
+}
+.conta__grupo { display: flex; flex-direction: column; gap: var(--e-2); }
+.conta__grupo-topo { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--e-2); }
+.conta__subtitulo { margin: 0; font-size: var(--txt-md); font-weight: var(--peso-forte); }
+.conta__fundos { display: flex; flex-wrap: wrap; gap: var(--e-3); }
+.conta__fundo {
+  display: flex; flex-direction: column; align-items: center; gap: var(--e-1);
+  width: 84px; padding: var(--e-1) 0; border: 0; background: transparent;
+  color: var(--texto-fraco); font-family: var(--fonte); font-size: var(--txt-xs); cursor: pointer;
+}
+.conta__fundo:focus-visible { outline: none; box-shadow: var(--foco); border-radius: var(--r-md); }
+.conta__amostra {
+  width: 44px; height: 44px; border-radius: var(--r-md);
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12); font-size: var(--txt-lg);
+}
+.conta__amostra--ativa { box-shadow: 0 0 0 3px var(--superficie), 0 0 0 5px var(--acento); }
+.conta__letras { display: flex; flex-wrap: wrap; gap: var(--e-3); }
+.conta__letra {
+  display: flex; align-items: center; gap: var(--e-2); min-width: 210px;
+  padding: var(--e-2) var(--e-3) var(--e-2) var(--e-2);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-lg);
+  background: var(--superficie); color: var(--texto); text-align: left;
+  font-family: var(--fonte); cursor: pointer;
+}
+.conta__letra--ativa { border: 2px solid var(--acento); }
+.conta__letra--bloqueada { opacity: .5; cursor: not-allowed; }
+.conta__letra-amostra {
+  width: 44px; height: 44px; border-radius: var(--r-md); flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: var(--peso-forte); font-size: var(--txt-lg);
+}
+.conta__letra-texto { display: flex; flex-direction: column; gap: 2px; }
+.conta__letra-ruim { color: var(--erro); }
+.conta__fontes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--e-3); }
+.conta__fonte {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--e-1);
+  padding: var(--e-3) var(--e-4); border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-lg); background: var(--superficie); color: var(--texto);
+  text-align: left; cursor: pointer;
+}
+.conta__fonte--ativa { border: 2px solid var(--acento); }
+.conta__fonte-aa { font-size: var(--txt-xl); font-weight: var(--peso-forte); line-height: 1; }
+.conta__aparencia-acoes {
+  display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--e-2);
+  padding-top: var(--e-3); border-top: var(--borda-fina) solid var(--borda);
+}
+.conta__som { gap: var(--e-2); align-items: center; }
+.conta__som .campo__entrada { max-width: 360px; }
 </style>

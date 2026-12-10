@@ -20,6 +20,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { api, ErroDeApi } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const etapas = ref([])
 const variaveis = ref([])
@@ -103,8 +104,15 @@ onMounted(carregar)
 
 <template>
   <section class="disparos">
+    <header class="tela__cabecalho">
+      <div>
+        <h1>Disparos Operação</h1>
+        <AjudaDaTela>
+          A mensagem que vai ao cliente quando o card entra em cada etapa, com um interruptor por etapa. Ligado, mover o card envia sem outra confirmação. Só liga com texto.
+        </AjudaDaTela>
+      </div>
+    </header>
     <header class="disparos__topo">
-      <h2>Disparos Operação</h2>
       <!-- 🚨 ESTADO, NÃO PARÁGRAFO (ele já tirou texto explicativo 3 vezes). -->
       <p class="nota pequeno">
         <strong>{{ ligadas }} de {{ etapas.length }}</strong> etapas ligadas ·

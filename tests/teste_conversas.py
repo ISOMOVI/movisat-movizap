@@ -35,6 +35,13 @@ def limpar():
         "(SELECT id FROM conversa WHERE telefone_e164 IN (%s, %s))", (FONE, FONE2))
     banco.executar("DELETE FROM conversa WHERE telefone_e164 IN (%s, %s)", (FONE, FONE2))
     banco.executar("DELETE FROM webhook_evento WHERE id_externo LIKE %s", (MARCA + "%",))
+    # 🆕 09/12: o evento de CONEXÃO não tem `id_externo`, e a linha acima não o
+    # pegava -- cada rodada deixava um `connection.update open` FALSO no banco de
+    # produção (5 em 08/12), e a prova de "QR lido" lia isso como canal aberto.
+    # A marca vai no próprio payload; evento real do Evolution nunca a tem.
+    banco.executar(
+        "DELETE FROM webhook_evento WHERE evento = 'connection.update' "
+        "AND payload::jsonb ->> 'zz_teste' = %s", (MARCA,))
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -127,10 +134,15 @@ class TestEventoViraConversa:
 
     def test_evento_de_conexao_nao_vira_conversa(self):
         webhook.registrar({"event": "connection.update", "instance": "atendimento",
-                           "data": {"state": "open"}})
+                           "data": {"state": "open"}, "zz_teste": MARCA})
         antes = banco.um("SELECT COUNT(*) AS n FROM conversa")["n"]
         conversas.processar_pendentes()
         assert banco.um("SELECT COUNT(*) AS n FROM conversa")["n"] == antes
+        # 🆕 09/12: e o evento falso NÃO fica no banco de produção.
+        limpar()
+        assert banco.um(
+            "SELECT COUNT(*) AS n FROM webhook_evento WHERE evento = 'connection.update' "
+            "AND payload::jsonb ->> 'zz_teste' = %s", (MARCA,))["n"] == 0
 
     def test_nada_pendente_fica_para_tras(self):
         chegou("1")

@@ -190,6 +190,19 @@ def auditar(*, ler=None) -> dict:
             # que *"aviso que aparece todo dia vira aviso que ninguém lê"*.
             if _ja_aceito(n, agora):
                 resumo["ja_aceito"] += 1
+                # 🆕 09/12: E FECHA A LINHA QUE FICOU ABERTA. As de 17054 e
+                # 17114 nasceram em 18/11, antes do `fechar=True`, e o
+                # `_ja_aceito` achava a PRÓPRIA linha aberta como "já aceita":
+                # o `continue` pulava o `_registrar` e ninguém a fechava.
+                # 🔵 Dele: *"Fechar e corrigir o defeito"*. `ainda_diferente` é
+                # o mesmo valor do fechamento de mudança no ERP logo abaixo
+                # (o CHECK da tabela só aceita `igual` e `ainda_diferente`).
+                banco.executar(
+                    "UPDATE auditoria_os SET fechada_em = now(), "
+                    "       fechada_como = 'ainda_diferente' "
+                    " WHERE numero_os = %s AND fechada_em IS NULL "
+                    "   AND veredito = 'mudou_no_erp' AND situacao_do_erp = %s",
+                    (n, agora))
                 continue
             # ⚠️ Fecha na hora: não há o que fazer. O card já segue o ERP, que
             # vem do cache. A linha existe para avisar UMA vez e ficar no

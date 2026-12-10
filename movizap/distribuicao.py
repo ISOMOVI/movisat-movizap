@@ -167,7 +167,9 @@ def paradas(cfg: dict | None = None, somente: list[int] | None = None) -> list[d
     return linhas
 
 
-def _pode_receber_da_fila(aid: int, logados_hoje: set[int]) -> tuple[bool, str]:
+def _pode_receber_da_fila(aid: int, logados_hoje: set[int],
+                          iniciados: set[int] | None = None,
+                          pausados: set[int] | None = None) -> tuple[bool, str]:
     """A régua da FILA, que é mais estreita que a da transferência à mão.
 
     🔵 19/10, decisão dele: dentro da jornada ninguém aparece como "fora do
@@ -201,7 +203,30 @@ def _pode_receber_da_fila(aid: int, logados_hoje: set[int]) -> tuple[bool, str]:
         return False, motivo
     if aid not in logados_hoje:
         return False, "não logou hoje"
+    # 🆕 09/12, dele: *"ninguém recebe antes de apertar Iniciar turno"* e a
+    # pausa *"impede novas conversas"*. `iniciados`/`pausados` vêm prontos do
+    # `_destino`/`situacao` (uma consulta para a cadeia toda) ou são lidos aqui.
+    # ⚠️ Sem a migração 142 a jornada não barra ninguém (`jornada.disponivel`).
+    from . import jornada
+    if iniciados is None or pausados is None:
+        if not jornada.disponivel():
+            return True, ""
+        iniciados = jornada.turno_iniciado_hoje([aid]) if iniciados is None else iniciados
+        pausados = jornada.em_pausa([aid]) if pausados is None else pausados
+    if aid in pausados:
+        return False, "em pausa"
+    if aid not in iniciados:
+        return False, "não iniciou o turno"
     return True, ""
+
+
+def _jornada_da_cadeia(candidatos) -> tuple[set[int] | None, set[int] | None]:
+    """Os dois conjuntos da jornada para a cadeia toda, numa leitura só.
+    `(None, None)` sem a migração 142 -- e então ninguém é barrado por ela."""
+    from . import jornada
+    if not jornada.disponivel():
+        return None, None
+    return jornada.turno_iniciado_hoje(candidatos), jornada.em_pausa(candidatos)
 
 
 def _destino(cfg: dict) -> int | None:
@@ -209,8 +234,12 @@ def _destino(cfg: dict) -> int | None:
     from .presenca import logaram_hoje
     candidatos = list(cfg["ordem"])
     logados = logaram_hoje(candidatos)
+    iniciados, pausados = _jornada_da_cadeia(candidatos)
     for aid in candidatos:
-        if _pode_receber_da_fila(aid, logados)[0]:
+        if iniciados is None:
+            if _pode_receber_da_fila(aid, logados, set(candidatos), set())[0]:
+                return aid
+        elif _pode_receber_da_fila(aid, logados, iniciados, pausados)[0]:
             return aid
     return None
 
@@ -278,10 +307,15 @@ def situacao(cfg: dict | None = None) -> dict:
     destino = _destino(cfg)
     primeiro_ok = False
     motivo_parada = ""
+    # 🆕 09/12: a MESMA régua do `_destino`, jornada incluída.
+    iniciados, pausados = _jornada_da_cadeia(candidatos)
+    if iniciados is None:
+        iniciados, pausados = set(candidatos), set()
     if candidatos:
-        primeiro_ok = _pode_receber_da_fila(candidatos[0], logados)[0]
+        primeiro_ok = _pode_receber_da_fila(candidatos[0], logados, iniciados, pausados)[0]
     if destino is None and candidatos:
-        motivos = {aid: _pode_receber_da_fila(aid, logados)[1] for aid in candidatos}
+        motivos = {aid: _pode_receber_da_fila(aid, logados, iniciados, pausados)[1]
+                   for aid in candidatos}
         # Se todos pararam pelo mesmo motivo, a frase é esse motivo; se
         # pararam por motivos diferentes, a tela diz "ninguém disponível" em vez
         # de escolher um deles e mentir sobre o outro.

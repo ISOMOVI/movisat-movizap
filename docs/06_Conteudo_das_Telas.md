@@ -759,9 +759,51 @@ Evolution **2.3.7** · escopo Google `gmail.modify` + `gmail.send`.
 
 ---
 
-## INI_1.1 — no ar em 25/08
+## INI_1.1 — no ar em 25/08; VARIANTE aprovada no ar em 09/12
 
-### A tela mostra desfecho, não só pendência
+### 🆕 09/12 — a variante "uma lista única de pendências"
+
+```
+Objetivo:     dele, 09/12: *"mockup 'Início — variante: uma lista única de
+              pendências' aprovado"* (canvas FN2t8bYfwhS8BWMj3tEdBA, linha
+              "Tela de Início — proposta e variante", a variante)
+Hoje:         = o objetivo. De cima para baixo: cabeçalho "Início" + data +
+              ajuda + canal Atendimento (conectado / "Desconectado — acione
+              Iago"); barra "Você" (avatar com o ponto do status e a foto da
+              Minha conta, status em menu, recado 139 sem seletor de validade
+              -- grava "sempre" --, e UM botão de turno: Iniciar turno / Pausa
+              / Voltar da pausa); agenda em faixa (próximo compromisso em
+              destaque com "em N min" e "Entrar no Meet"; os seguintes em
+              pílulas que abrem o evento); a lista "Para fazer" com filtros
+              Tudo / Conversas N / Menções N / Agenda N; só owner, a faixa
+              "Sistema" (canais e fila técnica) numa linha. Sem turno ou em
+              pausa, a faixa pede o play e o resto fica esmaecido
+Por quê:      a tela de número ("O seu dia", desfecho) não dizia O QUE fazer;
+              a lista diz e leva lá (Abrir → /atendimento/{id}; Responder →
+              /chat?sala={id}; Ver → /agendamentos)
+Reavaliar se: ele pedir de volta algum número da tela antiga
+```
+
+- **Backend:** `inicio.resumo()` ganhou `para_fazer` (`_para_fazer`):
+  `conversas` (minhas em aberto cuja ÚLTIMA mensagem é do cliente; adiada que
+  não venceu fica fora; teto 30), `mencoes` (a mais recente de cada sala com
+  menção não lida, pelo mesmo `lido_ate`) e `agendamentos` (hoje em São
+  Paulo, sem cancelados). 🚨 Menção só para quem abre `ATD_6.1`, agendamento
+  só para quem abre `ATD_7.1` -- resolvido em `inicio._pode_abrir` pela mesma
+  `telas.pode_acessar` das rotas; sem a tela a lista nem consulta.
+- **Saíram da TELA** (o JSON continua trazendo, a rota é aditiva): os cartões
+  "O seu dia", o desfecho com período e o "Como você está configurado" (que
+  também levava o aviso "sem jornada — a fila te conta como fora do
+  expediente"). Decisão do mockup aprovado; se voltar a fazer falta, o dado
+  já está na rota.
+- Espera de 30 min ou mais aparece em vermelho (da proposta, mantido na variante).
+- Provas: `tests/teste_inicio_para_fazer_0912.py` (6, inclusive permissão
+  comparada por valor e agendamentos comparados com `agendamento.do_dia`) e
+  `frontend/src/inicio_variante_0912.teste.js` (12). 📏 No ar em 09/12 17:39
+  (`index-D-Wgzss-.js`; com o M5, os campos e o hub unificado: `index-n0QOMdf2.js`, 18:01); medido no mesmo minuto: Claudia com 25 conversas
+  esperando, Erika/Ludmila/Thiago 2, os demais 0; 2 agendamentos hoje.
+
+### A tela mostra desfecho, não só pendência (25/08 — SUBSTITUÍDO em 09/12 pela variante)
 
 ```
 Objetivo:     a tela inicial responder "o que espera alguém" E "o que eu já
@@ -789,7 +831,7 @@ Por quê:      a CFG_1.1 é tela de owner desde sempre, e esta rota entregava a
 Reavaliar se: — fechado
 ```
 
-⚠️ No lugar, quem não é owner recebe **"Como você está configurado"**: perfil,
+⚠️ (Até 09/12; a rota ainda manda, a tela não mostra mais.) No lugar, quem não é owner recebe **"Como você está configurado"**: perfil,
 estado, jornada de hoje, times, filas que enxerga e se recebe transferência,
 tudo só-leitura. Existe porque quem não é owner não abre CAD_2.1 nem CAD_2.2 e
 não tinha **nenhum** lugar onde descobrir por que não vê uma tela ou uma fila —
@@ -9977,3 +10019,242 @@ campo que não aceita, e o obrigatório cobrado pelo servidor.
 
 ⚠️ Em cada arquivo há trava para o caminho **novo** e para o **antigo** — este
 diálogo serve quatro painéis dele.
+
+
+---
+
+# 🆕 09/12/2026 — telas migradas do FPSL
+
+O conteúdo de cada uma é o da tela de origem no FPSL (mesmas rotas, mesmos
+dados, mesmas ações), redesenhado no padrão do MoviZap (`tela__cabecalho`,
+`AjudaDaTela`, `tabela`, tokens). Ver `docs/03` para a passagem.
+
+## REC_1.1 — Resumo (Financeiro)
+
+Rota `/financeiro/resumo`. Fala com o FPSL em `receita/*`.
+
+## CAR_1.1 — Contas a Receber
+
+Rota `/financeiro/contas-a-receber`. Fala com o FPSL em `car/*`.
+
+## CAR_1.2 — Gerar Contas a Receber
+
+Rota `/financeiro/contas-a-receber/gerar`. Fala com o FPSL em `car/gerar*, car/os, car/termo`.
+
+## COB_1.1 — Cobrança
+
+Rota `/financeiro/cobranca`. Fala com o FPSL em `cobranca/macros, car/gerar*`.
+
+## FIN_1.1 — Conferência de Fechamento
+
+Rota `/financeiro/conferencia`. Fala com o FPSL em `conferencia-fechamento*`.
+
+## CTR_2.1 — Resumo (Contratual)
+
+Rota `/contratual/resumo`. Fala com o FPSL em `contratos/visao, contratos/carteira`.
+
+## CTR_1.1 — Gestão de Contratos
+
+Rota `/contratual/gestao`. Fala com o FPSL em `contratos/*`.
+
+## CTR_2.2 — Movimentação
+
+Rota `/contratual/movimentacao`. Fala com o FPSL em `contratos/conferir, contratos/gravar`.
+
+## CTR_2.3 — Auditoria de Contratos
+
+Rota `/contratual/auditoria`. Fala com o FPSL em `contratos/auditoria`.
+
+## CAD_3.1 — Resumo (Cadastro)
+
+Rota `/cadastro/resumo`. Fala com o FPSL em `cadastros/resumo`.
+
+## CAD_3.2 — Empresas e Pessoas
+
+Rota `/cadastro/empresas`. Fala com o FPSL em `cadastros/empresas, espelho, interruptor`.
+
+## CAD_3.3 — Parceiros
+
+Rota `/cadastro/parceiros`. Fala com o FPSL em `cadastros/parceiros`.
+
+## CAD_3.4 — Interno
+
+Rota `/cadastro/interno`. Fala com o FPSL em `cadastros/interno`.
+
+## COB_2.1 — Regras de Cobrança (09/12, nova)
+
+Rota `/financeiro/regras-de-cobranca`. Fala com o FPSL em `cobranca/regras*`.
+Cada regra: quando (dias em relação ao vencimento), canal (WhatsApp ou
+e-mail), ação (lembrete, aviso, inadimplência, bloqueio sugerido) e o modelo
+da mensagem com chaves. 🚨 Nascem desligadas e a tela não envia nada.
+
+## FIN_3.1 — Gastos (09/12, nova)
+
+Rota `/financeiro/gastos`. Fala com o FPSL em `gastos*`. Lançamento livre com
+data, competência, descrição, valor (centavos), categoria, centro de custo e
+fornecedor; anular com motivo (nunca apagar); grade com filtros e CSV.
+
+
+## EST_1.1 — Resumo (Estoque, 09/12)
+
+Rota `/estoque/resumo`. O estoque lido do Harmonit: grupos de produto, rastreadores e chips. Fala com o FPSL em `estoque/*`.
+
+## EST_1.2 — Compras (Estoque, 09/12)
+
+Rota `/estoque/compras`. Compras de aparelhos, chips e acessórios; recebidas entram no saldo. Fala com o FPSL em `estoque/*`.
+
+## EST_1.3 — Inventário (Estoque, 09/12)
+
+Rota `/estoque/inventario`. Contagem física por estado do aparelho; grava o saldo com motivo. Fala com o FPSL em `estoque/*`.
+
+## EST_1.4 — Base tecnológica (Estoque, 09/12)
+
+Rota `/estoque/base`. Rastreadores e chips como estão no Harmonit. Fala com o FPSL em `estoque/*`.
+
+## EST_1.5 — Relatórios (Estoque, 09/12)
+
+Rota `/estoque/relatorios`. Fora de veículo e instalados por modelo, saldo por estado, chips. Fala com o FPSL em `estoque/*`.
+
+
+
+## EML_1.1 — 09/12/2026: aderência ao Gmail e caixas penduradas (E1 a E5)
+
+🔵 Dele: *"e-mail faltando recursos, deve ser 100% aderente ao Gmail e permitir
+por abas logar mais contas de google também, que ficarão fixas e não precisarão
+de recall, pois ficarão penduradas pelo usuário - essa info também deve ir à
+ficha interna de contas logadas"*. Levantamento: `Desktop\email_gmail_091226.md`.
+Decisões: **D1** owner e admin penduram caixa em qualquer pessoa · **D2** só
+`@movisat.com.br` · **D3** escopos novos, todos reconectam **uma vez** · **D4** sem
+resposta: desfazer = 10 s (`MOVIZAP_EMAIL_DESFAZER_S`) · **D5** push instantâneo
+(E7) depois dos recursos.
+
+**E1 — abas fixas e estado.** `email_conta` ganhou `via` (`oauth` | `delegacao`),
+`escopos`, `estado` (`ok` | `reconectar` | `delegacao_recusada` | `removida`),
+`estado_motivo`, quem pendurou/tirou e quando (migração **138**). A caixa que o
+Google recusa **não some**: `/api/email/caixas` devolve `precisam_reconectar` e a
+aba oferece "Reconectar". Pendurar = `POST /api/email/contas/pendurar` (só
+owner/admin; prova a delegação ANTES de gravar); tirar =
+`/api/email/contas/{id}/despendurar` (linha fica, `estado = removida`). A caixa
+pela delegação **nunca pede recall**. O refresh token passa a ser **cifrado**
+(Fernet, `MOVIZAP_EMAIL_CIFRA`, `movizap/cifra.py`, prefixo `enc1:`); o código lê
+os dois formatos e `scripts/cifrar_tokens_email.py` cifra os antigos **depois do
+restart** (guarda cópia `email_conta_token_copia_0912`, que se apaga depois de
+conferir a leitura). 🚨 Perder a chave = toda caixa OAuth reconecta.
+
+**E2 — ficha Interno (CAD_3.4), aba "Contas Google".**
+`GET /api/atendentes/{id}/contas-google` (nunca devolve token): endereço, via,
+estado, desde, quem pendurou, último uso, permissões, o que falta reconectar e a
+agenda. Owner/admin pendura e tira dali.
+
+**E3/E4 — recursos do Gmail** (`movizap/gmail_extra.py`): busca com os operadores
+do Gmail (`/api/email/busca-gmail`; o que não está no espelho vem em "fora do
+painel"), paginação sem o teto de 60 ("Carregar mais", `deslocamento`), responder
+a todos (Cc = os outros, sem a minha caixa), criar/aplicar/tirar marcador,
+rascunhos **no Gmail** (aba Rascunhos; salvar, reabrir, descartar), imagem no
+corpo (`cid:`, parte relacionada), HTML do compositor passa pelo
+`email_html.seguro` (sem script, evento nem `javascript:`), ver imagem/PDF sem
+baixar. Com o escopo novo (D3): autocompletar destinatário pelos contatos do
+Google (sem o escopo, só o que o painel já sabe), filtros e resposta automática
+(férias) em "Configurar caixa".
+🚨 Escopo novo nunca quebra o que funciona: caixa OAuth sem ele recebe 409
+("Reconecte...") antes de chamar o Google; na **delegação** o escopo novo vai só
+no pedido do recurso — pedir no token de sempre um escopo que o Admin Console não
+autorizou derruba a delegação inteira (`unauthorized_client`).
+
+**E5 — desfazer e agendar** (`movizap/email_agendado.py`, migração **139**). Os
+dois são a mesma fila (`email_envio_agendado`): Enviar sai em 10 s com
+"Desfazer" à vista; Agendar guarda para a hora escolhida (aba Agendados: muda a
+hora, cancela). Dispara o timer do serviço (10 s) e o cron de minuto
+`scripts/enviar_agendados.py` (agendados e o desfazer que um restart
+interrompeu). 🚨 Nada sai em dobro: `_tomar` passa `pendente → enviando` num
+UPDATE só. Falha fica escrita na linha (`estado = falhou`, `motivo`).
+
+**E0 — gesto dele no Google Cloud Console (falta):** conferir a tela de
+consentimento OAuth — *User type* (Interno/Externo) e *status* (Teste/Produção);
+Externo em Teste = tokens de 7 dias, o que impede o "sem recall" das caixas
+OAuth. E, para a delegação ganhar os recursos novos, autorizar no Admin Console
+(Segurança › Controles de API › Delegação em todo o domínio) os escopos
+`contacts.readonly`, `contacts.other.readonly` e `gmail.settings.basic` para o
+cliente da conta de serviço.
+
+**Falta (E6/E7):** push instantâneo (`users.watch` + Pub/Sub, D5 depois).
+
+---
+
+## 🆕 09/12/2026 (noite) — Aparência por pessoa, atalho no nome, Sair com confirmação, divisor de dia
+
+```
+Objetivo:     dele (mockup aprovado, canvas FN2t8bYfwhS8BWMj3tEdBA, linha
+              "Minha conta — aparência personalizada"): cada pessoa escolhe o
+              fundo do menu nas cores da logo, a letra "preto ou branco", a
+              fonte (Inter funcionando, Arial, Roboto) e o tamanho; "o topo do
+              menu tbm precisa acompanhar a cor ... todo ele"; o nome no rodapé
+              abre a Minha conta; o Sair pede confirmação
+Hoje:         = o objetivo. No ar 19:48 (`index-DQNLta3z.js`)
+Por quê:      o cinza #CBD5E1 do menu "não ajuda a visibilidade" (dele) e a
+              Inter era pedida no CSS sem nunca ser carregada (Segoe UI na prática)
+Reavaliar se: a marca mandar os códigos oficiais das cores (os 6 da logo foram
+              medidos a olho na imagem)
+```
+
+- **Minha conta (`CFG_10.1`)**: o cartão "Tamanho da letra" virou **"Aparência"**:
+  fundo (8: Azul Movisat, Preto, Vermelho, Vinho, Laranja, Amarelo, Verde, Azul
+  claro), letra (Branco/Preto — a sem contraste fica **bloqueada**, com o motivo),
+  fonte (Inter, Arial, Roboto), tamanho (Normal a +3), "Voltar ao padrão" e
+  "Salvar". A escolha aparece NA HORA no menu de verdade; **só o Salvar grava**;
+  sair da tela sem salvar devolve o gravado.
+- 🚨 **Cada fundo tem UMA letra com 4,5:1** (medido e preso no
+  `tests/teste_aparencia_0912.py`): Azul Movisat, Preto, Vermelho e Vinho → branca;
+  Laranja, Amarelo, Verde e Azul claro → preta. O servidor recusa a outra (422).
+- **Onde mora:** preferência `aparencia` em `preferencia_atendente`
+  (`movizap/preferencia.py`, sem migração); `PUT /api/eu/aparencia`; a sessão
+  (`/api/sessao/eu`) devolve `aparencia`; `util/fonte.js` marca a raiz com
+  `data-menu-fundo`, `data-menu-letra`, `data-fonte-familia`; as cores e a fonte
+  saem do bloco "A APARÊNCIA DA PESSOA" de `estilo/tokens.css`.
+- **O topo do menu acompanha inteiro**: fundo do topo = fundo escolhido, logo
+  BRANCA com letra branca e PRETA com letra preta (`--menu-logo-inverte`).
+  Fora do azul de sempre, o item ativo deixa o acento azul e vira véu da letra +
+  a barra; os selos seguem a letra.
+- ⚠️ **Padrão mudou para todo mundo:** letra BRANCA (o "Cinza claro" saiu das
+  opções) e a fonte **Inter de verdade** (`@fontsource-variable/inter`, servida
+  pelo painel; Roboto por `@fontsource/roboto` 400/500/700). Quem não escolher
+  nada vê o menu azul com letra branca e a tela em Inter.
+- **Menu**: o nome no rodapé é link para `/config/minha-conta` ("Minha conta"
+  embaixo do nome); **Sair** abre "Sair do MoviZap?" com **Cancelar** como botão
+  principal e com foco (Enter sem pensar não sai), Esc e fundo fecham.
+- **Divisor de dia** (Caixa e Chat interno), dele: *"ainda vejo a faixa das
+  conversas disputando campo com elas"* — saiu o fio de ponta a ponta e a margem
+  alta; fica a pílula no centro (`divisor_sem_faixa_0912.teste.js`).
+- **Download de anexo de formulário com acento no nome** (ex.: "ã") quebrava o
+  cabeçalho: agora `filename` ASCII + `filename*=UTF-8''` (achado pela suíte).
+
+## 🆕 09/12/2026 (20:00–20:20) — a varredura das pendências (entregues)
+
+- **Lista da Caixa: o rótulo "HOJE"** (dele: *"permanece disputando o card da
+  conversa"*). Desde 13/11 o rótulo de período morava DENTRO do
+  `.conversas__item`, que é linha flex: ocupava largura ao lado do card e
+  espremia o nome. Agora é `<li>` próprio acima do card
+  (`periodo_fora_do_item_0912.teste.js`; âncora do `card_direita_0311` atualizada).
+- **Sair do grupo conclui a conversa** (dele: *"sai do grupo EC33/J16 mas ele
+  permanece aparecendo"*). A saída marcava e registrava, mas deixava a conversa
+  em `nova`. `conversas.sair_do_grupo` agora chama `encerrar` (não envia nada);
+  a 158097 (EC33/J16/DK19) foi concluída às 20:16
+  (`tests/teste_grupo_saida_conclui_0912.py`).
+- **E-mail (E3 que faltava): categorias do Gmail** como abas da Entrada
+  (Principal, Promoções, Social, Atualizações, Fóruns — os `CATEGORY_*` já
+  vinham no espelho) e, na barra de seleção, **marcar/tirar importante** e
+  **marcar como spam** (sai da Entrada, com **Desfazer**). Pela rota de
+  marcadores que já existia. ⚠️ "Silenciar fio" não existe na API do Gmail
+  (`email_categorias_0912.teste.js`).
+- **Agendamentos: "Tentar de novo"** (§3.8): `POST
+  /api/agendamentos/{id}/harmonit/tentar-de-novo` → `agendamento.
+  tentar_de_novo_no_harmonit`. 🚨 Repete **só as OS sem compromisso** no
+  Harmonit (a que já foi nunca ganha um segundo — o defeito dos compromissos em
+  dobro); cancelado não volta; desligado não vai
+  (`tests/teste_agendamento_tentar_de_novo_0912.py`, 3 rodadas).
+- **Contas a Receber › Gerar:** bloco "Conferir antes de fechar" com o que a
+  planilha cobra e o contrato não sustenta — ver FPSL `docs/fpsl/32`, 09/12 noite.
+- **Conversas `@lid` da importação:** reparo aplicado (`reparar_lid_0912.py
+  --todos`, validado 1 antes): 4 mensagens movidas para a conversa certa e 4
+  telefones corrigidos; ficam 9 sem número achado, que só se resolvem quando o
+  cliente escrever de novo.

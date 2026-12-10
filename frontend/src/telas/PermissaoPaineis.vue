@@ -12,9 +12,14 @@
    colunas do Pós-venda se chamam "Pós-venda", e o nome que as distingue mora no
    banco (`painel_aba.titulo`).
 
-   🚨 GRAVA POR LINHA, COM BOTÃO, e não no clique da caixa. Marcar é dar acesso
-   a dado de cliente; salvar no clique transforma um toque errado em concessão
-   silenciosa. A linha alterada mostra o botão e o que vai mudar.
+   🚨 GRAVA COM BOTÃO, e não no clique da caixa. Marcar é dar acesso a dado de
+   cliente; salvar no clique transforma um toque errado em concessão
+   silenciosa. A linha alterada fica marcada como pendente.
+
+   🆕 09/12 (Fase 1), dele: *"botão de salvar por PÁGINA e não por linha"*. Uma
+   página por grupo concedível (Painéis, Financeiro, Contratual, Cadastro --
+   só aparecem as que têm tela) e UM botão Salvar que manda a página inteira
+   num envio só; o servidor grava tudo ou nada.
 
    ⚠️ A TELA REDESENHA DO QUE O SERVIDOR DEVOLVEU, nunca do que ela mandou: a
    rota responde com a grade relida. Confiar no próprio palpite é como `M12`
@@ -27,12 +32,30 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
-const telas = ref([])
+const todasAsTelas = ref([])
+const paginas = ref([])
+const pagina = ref('Painéis')
 const pessoas = ref([])
 const carregando = ref(true)
 const erro = ref('')
-const salvando = ref(0)
+const salvando = ref(false)
+
+/* As colunas da página aberta. ⚠️ Resposta antiga (sem `grupos`): tudo é
+   "Painéis", como sempre foi. */
+const telas = computed(() =>
+  todasAsTelas.value.filter((t) => (t.grupo || 'Painéis') === pagina.value))
+
+function aplicar(r) {
+  todasAsTelas.value = r.telas || []
+  paginas.value = r.grupos?.length
+    ? r.grupos.map((g) => g.nome)
+    : [r.grupo || 'Painéis']
+  if (!paginas.value.includes(pagina.value)) pagina.value = paginas.value[0]
+  pessoas.value = r.pessoas || []
+  semearRascunho()
+}
 
 /* O rascunho por pessoa: `Set` de códigos. 🚨 Separado do que veio do
    servidor, para a linha saber dizer se está pendente -- e para "desfazer"
@@ -49,10 +72,7 @@ async function carregar() {
   carregando.value = true
   erro.value = ''
   try {
-    const r = await api.get('/api/config/permissao-paineis')
-    telas.value = r.telas || []
-    pessoas.value = r.pessoas || []
-    semearRascunho()
+    aplicar(await api.get('/api/config/permissao-paineis'))
   } catch (e) {
     erro.value = e?.message || 'Não deu para ler a permissão dos painéis.'
   } finally {
@@ -74,40 +94,54 @@ function alternar(pessoa, codigo) {
   rascunho.value = new Map(rascunho.value)
 }
 
-/* A linha está pendente? Compara CONJUNTOS, não a ordem. */
+/* Os códigos da PÁGINA aberta, nesta pessoa (rascunho ou gravado). */
+function daPagina(conjunto) {
+  const cods = new Set(telas.value.map((t) => t.codigo))
+  return [...conjunto].filter((c) => cods.has(c)).sort()
+}
+
+/* A linha está pendente NESTA página? Compara conjuntos, não a ordem. */
 function pendente(pessoa) {
   if (!pessoa.editavel) return false
-  const r = rascunho.value.get(pessoa.atendente_id) || new Set()
-  const gravado = new Set(pessoa.concedidas)
-  if (r.size !== gravado.size) return true
-  for (const c of r) if (!gravado.has(c)) return true
-  return false
+  const r = daPagina(rascunho.value.get(pessoa.atendente_id) || new Set())
+  const g = daPagina(new Set(pessoa.concedidas))
+  return r.join('|') !== g.join('|')
 }
 
 const pendentes = computed(() => pessoas.value.filter((p) => pendente(p)).length)
 
-async function gravar(pessoa) {
-  const codigos = [...(rascunho.value.get(pessoa.atendente_id) || [])]
-  salvando.value = pessoa.atendente_id
+/* 🆕 09/12: UM envio com as linhas alteradas da página. 🚨 Manda o estado
+   COMPLETO de cada linha na página (é o que faz desmarcar revogar); o owner
+   nunca entra (não é editável, nunca fica pendente). */
+async function salvarPagina() {
+  const linhas = pessoas.value.filter((p) => pendente(p)).map((p) => ({
+    atendente_id: p.atendente_id,
+    codigos: daPagina(rascunho.value.get(p.atendente_id) || new Set()),
+  }))
+  if (!linhas.length) return
+  salvando.value = true
   erro.value = ''
   try {
-    const r = await api.put('/api/config/permissao-paineis', {
-      atendente_id: pessoa.atendente_id,
-      codigos,
-    })
-    telas.value = r.telas || []
-    pessoas.value = r.pessoas || []
-    semearRascunho()
+    aplicar(await api.put('/api/config/permissao-paineis/pagina', {
+      grupo: pagina.value,
+      linhas,
+    }))
   } catch (e) {
     erro.value = e?.message || 'Não deu para gravar.'
   } finally {
-    salvando.value = 0
+    salvando.value = false
   }
 }
 
-function desfazer(pessoa) {
-  rascunho.value.set(pessoa.atendente_id, new Set(pessoa.concedidas))
-  rascunho.value = new Map(rascunho.value)
+/* Desfazer volta a PÁGINA ao gravado, sem chamar a rota. */
+function desfazer() {
+  semearRascunho()
+}
+
+function abrirPagina(nome) {
+  // ⚠️ Trocar de página com alteração pendente descartaria em silêncio: o
+  // rascunho fica, e a troca só muda as colunas (a pendência é por página).
+  pagina.value = nome
 }
 
 /* O rótulo da coluna: o título da ABA quando existe, senão o do registro.
@@ -132,7 +166,26 @@ onMounted(carregar)
 
 <template>
   <section class="perm">
-    <h2 class="perm__titulo">Permissão dos painéis</h2>
+    <header class="tela__cabecalho">
+      <div>
+        <h1>Permissão dos painéis</h1>
+        <AjudaDaTela>
+          Quem vê cada página e cada aba, pessoa por pessoa. Marcar a caixa não grava: o botão Salvar manda a página inteira de uma vez, e o servidor grava tudo ou nada.
+        </AjudaDaTela>
+      </div>
+    </header>
+
+    <nav v-if="paginas.length > 1" class="perm__paginas" aria-label="Páginas">
+      <button
+        v-for="nome in paginas"
+        :key="nome"
+        type="button"
+        class="perm__pagina"
+        :class="{ 'perm__pagina--ativa': nome === pagina }"
+        :aria-pressed="nome === pagina"
+        @click="abrirPagina(nome)"
+      >{{ nome }}</button>
+    </nav>
 
     <p v-if="carregando" class="perm__nota">Lendo…</p>
     <p v-else-if="!telas.length" class="perm__nota">
@@ -154,7 +207,6 @@ onMounted(carregar)
               <span class="perm__col-nome">{{ rotulo(t) }}</span>
               <span class="perm__col-codigo">{{ t.codigo }}</span>
             </th>
-            <th class="perm__acao" scope="col"><span class="perm__oculto">Gravar</span></th>
           </tr>
         </thead>
         <tbody>
@@ -172,7 +224,7 @@ onMounted(carregar)
                 <input
                   type="checkbox"
                   :checked="marcada(p, t.codigo)"
-                  :disabled="!p.editavel || salvando === p.atendente_id"
+                  :disabled="!p.editavel || salvando"
                   :aria-label="`${p.nome} — ${rotulo(t)}`"
                   @change="alternar(p, t.codigo)"
                 />
@@ -181,24 +233,23 @@ onMounted(carregar)
                 </span>
               </label>
             </td>
-            <td class="perm__acao">
-              <template v-if="pendente(p)">
-                <button
-                  class="botao"
-                  type="button"
-                  :disabled="salvando === p.atendente_id"
-                  @click="gravar(p)"
-                >
-                  {{ salvando === p.atendente_id ? 'Gravando…' : 'Gravar' }}
-                </button>
-                <button class="perm__desfazer" type="button" @click="desfazer(p)">
-                  desfazer
-                </button>
-              </template>
-            </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div v-if="telas.length" class="perm__rodape">
+      <button
+        class="botao perm__salvar"
+        type="button"
+        :disabled="!pendentes || salvando"
+        @click="salvarPagina"
+      >
+        {{ salvando ? 'Salvando…' : `Salvar ${pagina}` }}
+      </button>
+      <button v-if="pendentes" class="perm__desfazer" type="button" @click="desfazer">
+        desfazer
+      </button>
     </div>
 
     <p v-if="erro" class="aviso aviso--erro">{{ erro }}</p>
@@ -246,7 +297,20 @@ onMounted(carregar)
    nome de token é o defeito que a 5ª conferência do CSS publicado caça. */
 .perm__linha--pendente { background: var(--aviso-suave); }
 .perm__linha--pendente .perm__pessoa { background: var(--aviso-suave); }
-.perm__acao { white-space: nowrap; }
+.perm__paginas { display: flex; gap: var(--e-2); flex-wrap: wrap; }
+.perm__pagina {
+  border: 1px solid var(--borda);
+  background: var(--superficie);
+  color: var(--texto);
+  border-radius: var(--r-sm);
+  padding: var(--e-1) var(--e-3);
+  font-size: var(--txt-sm);
+  cursor: pointer;
+}
+.perm__pagina--ativa { border-color: var(--acento-borda); background: var(--acento-suave); color: var(--acento-texto); font-weight: var(--peso-forte); }
+.perm__rodape { display: flex; align-items: center; gap: var(--e-3); }
+/* O Salvar da página não encolhe quando o rótulo vira "Salvando…". */
+.perm__salvar { min-width: 140px; }
 .perm__desfazer {
   background: none;
   border: 0;

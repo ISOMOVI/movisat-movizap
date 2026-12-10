@@ -24,6 +24,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const dados = ref(null)
 const carregando = ref(true)
@@ -55,8 +56,13 @@ onMounted(carregar)
 
 <template>
   <section class="vtc">
-    <header class="vtc__topo">
-      <h2 class="vtc__titulo">Vínculo dos técnicos com o cadastro do Harmonit</h2>
+    <header class="tela__cabecalho vtc__topo">
+      <div>
+        <h1>Vínculo dos técnicos</h1>
+        <AjudaDaTela>
+          Os técnicos que ainda não estão ligados ao cadastro do Harmonit, uma lista por tipo de falta. A varredura roda 1×/dia e casa pelo telefone. Esta tela não vincula: o vínculo à mão se faz na ficha do contato, na conversa.
+        </AjudaDaTela>
+      </div>
       <button class="botao botao--fantasma" type="button" :disabled="carregando"
               @click="carregar">
         {{ carregando ? 'Consultando…' : 'Reconsultar' }}

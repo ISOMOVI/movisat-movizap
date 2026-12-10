@@ -172,6 +172,32 @@ export async function pedirBlob(caminho) {
   return await resposta.blob()
 }
 
+/* 🆕 09/12: envio com ARQUIVO (multipart). O navegador põe o `Content-Type`
+   com o boundary sozinho -- por isso este caminho não passa pelo `pedir`, que
+   força JSON. Usado pela Movimentação de contratos (migrada do FPSL). */
+export async function enviarFormulario(caminho, formulario, metodo = 'POST') {
+  const cabecalhos = { Accept: 'application/json' }
+  if (token) cabecalhos.Authorization = `Bearer ${token}`
+  rede.emVoo += 1
+  let resposta
+  try {
+    resposta = await fetch(caminho, { method: metodo, headers: cabecalhos, body: formulario })
+  } catch {
+    rede.emVoo -= 1
+    throw new ErroDeApi('Sem resposta do servidor. Verifique a conexão.', 0, '')
+  }
+  rede.emVoo -= 1
+  const reqId = resposta.headers.get('X-Request-Id') || ''
+  const texto = await resposta.text()
+  let dados = null
+  try { dados = texto ? JSON.parse(texto) : null } catch { dados = null }
+  if (resposta.ok) return dados
+  if (resposta.status === 401) { definirToken(''); aoPerderSessao() }
+  const detalhe = dados && dados.detail ? dados.detail : `Erro ${resposta.status}.`
+  throw new ErroDeApi(typeof detalhe === 'string' ? detalhe : (detalhe.motivo || `Erro ${resposta.status}.`),
+                      resposta.status, reqId, typeof detalhe === 'string' ? null : detalhe)
+}
+
 export const api = {
   get: (caminho) => pedir('GET', caminho),
   post: (caminho, corpo) => pedir('POST', caminho, corpo ?? {}),

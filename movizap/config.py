@@ -67,6 +67,14 @@ class Settings:
     # desligada, e a tela diz isso em vez de mostrar lista vazia.
     ponte_fpsl_segredo: str = _ler("PONTE_FPSL_SEGREDO", "")
 
+    # 🆕 09/12 (e-mail E1): chave Fernet que cifra o refresh token das caixas
+    # (`movizap/cifra.py`). 🚨 Perder a chave = toda caixa OAuth reconecta.
+    # Vazia: grava sem cifra e AVISA no log (máquina nova não quebra).
+    email_cifra: str = _ler("MOVIZAP_EMAIL_CIFRA", "")
+    # 🆕 09/12 (e-mail E5): a janela do "Desfazer envio", em segundos. A
+    # decisão D4 ficou sem resposta; 10 s até ele dizer (0 a 120).
+    email_desfazer_s: int = int(_ler("MOVIZAP_EMAIL_DESFAZER_S", "10") or "10")
+
     # ---- banco (migração 001, 2026-08-05) ----
     db_host: str = _ler("MOVIZAP_DB_HOST", "127.0.0.1")
     db_porta: str = _ler("MOVIZAP_DB_PORTA", "5432")

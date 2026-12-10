@@ -5,10 +5,12 @@
    🔵 Pedido dele (26/10): *"Painel de orçamento salvo para consulta apenas;
    Consultar em grid os orçamentos aba nova 'Orçamentos' (como das ligações)"*.
 
-   🚨 SÓ CONSULTA, E A TELA DIZ ISSO EM TEXTO. Orçamento emitido não muda de
-   conteúdo: o `reenviar` do backend remonta o MESMO papel a partir do que está
-   gravado. Então não há editar, cancelar nem emitir aqui — e ausência de botão
-   não explica nada a ninguém. Quem emite é o modal de agendar, na conversa do
+   🚨 NÃO SE EDITA NEM SE EMITE AQUI, E A TELA DIZ ISSO EM TEXTO. Orçamento
+   emitido não muda de conteúdo: o `reenviar` do backend remonta o MESMO papel
+   a partir do que está gravado.
+   🆕 09/12 (M9), dele: "3 sim" — CANCELAR entrou: marca com motivo, não apaga
+   (o número continua gasto e o PDF que foi ao cliente continua lá). Só para
+   quem pode EMITIR (`ATD_1.2`), a mesma regra da rota. Quem emite é o modal de agendar, na conversa do
    técnico. O precedente é o card do `PNL_1.1`, que escreve por que não se
    arrasta.
 
@@ -29,6 +31,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
+import { codigosPermitidos } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const dados = ref({ itens: [], total: 0, paginas: 1, soma: '0,00' })
@@ -139,6 +142,36 @@ function limpar() {
   buscar()
 }
 
+/* 🆕 09/12 (M9): cancelar com motivo. Quem pode: quem pode emitir. */
+const podeCancelar = computed(() => !!codigosPermitidos.value?.has?.('ATD_1.2'))
+const cancelando = ref(null)
+const motivo = ref('')
+const erroCancelar = ref('')
+const salvandoCancelar = ref(false)
+
+function abrirCancelar(o) {
+  cancelando.value = o
+  motivo.value = ''
+  erroCancelar.value = ''
+}
+function fecharCancelar() {
+  cancelando.value = null
+}
+async function confirmarCancelar() {
+  if (!cancelando.value || !motivo.value.trim()) return
+  salvandoCancelar.value = true
+  erroCancelar.value = ''
+  try {
+    await api.post(`/api/orcamentos/${cancelando.value.id}/cancelar`, { motivo: motivo.value.trim() })
+    cancelando.value = null
+    await carregar()
+  } catch (e) {
+    erroCancelar.value = e instanceof ErroDeApi ? e.message : 'Não deu para cancelar.'
+  } finally {
+    salvandoCancelar.value = false
+  }
+}
+
 function data(iso) {
   if (!iso) return '—'
   return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
@@ -158,6 +191,7 @@ function data(iso) {
       </div>
       <div class="linha">
         <span class="chip">{{ dados.total }} orçamentos</span>
+        <span v-if="dados.cancelados" class="chip">{{ dados.cancelados }} cancelado(s)</span>
         <span class="chip chip--acento">R$ {{ dados.soma }}</span>
       </div>
     </header>
@@ -168,10 +202,10 @@ function data(iso) {
     <p class="aviso aviso--info orc__regra">
       <i class="bi bi-info-circle aviso__icone" aria-hidden="true"></i>
       <span>
-        Esta aba é <strong>só de consulta</strong>: orçamento emitido não muda
-        de conteúdo, então aqui não se edita, não se cancela e não se emite.
-        Para emitir, abra a conversa do técnico e use <em>Agendar</em>. A
-        numeração fica em Configuração › Orçamento.
+        Orçamento emitido não muda de conteúdo: aqui não se edita nem se emite.
+        O que saiu errado se <strong>cancela</strong>, com motivo, e continua no
+        histórico. Para emitir, abra a conversa do técnico e use <em>Agendar</em>.
+        A numeração fica em Configuração › Orçamento.
       </span>
     </p>
 
@@ -277,7 +311,7 @@ function data(iso) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="o in dados.itens" :key="o.id">
+            <tr v-for="o in dados.itens" :key="o.id" :class="{ 'orc__cancelado': o.cancelado_em }">
               <td><span class="chip chip--codigo">{{ o.numero }}</span></td>
               <td class="pequeno fraco">{{ data(o.criado_em) }}</td>
               <td>
@@ -291,7 +325,16 @@ function data(iso) {
                   <span class="mono">R$ {{ i.valor }}</span>
                 </p>
               </td>
-              <td class="mono">R$ {{ o.total }}</td>
+              <td class="mono">
+                <span :class="{ 'orc__riscado': o.cancelado_em }">R$ {{ o.total }}</span>
+                <template v-if="o.cancelado_em">
+                  <span class="chip chip--pequeno chip--erro">Cancelado</span>
+                  <p class="apagado pequeno">
+                    {{ o.cancelado_motivo }}
+                    <br />{{ o.cancelado_por_nome || '—' }} · {{ data(o.cancelado_em) }}
+                  </p>
+                </template>
+              </td>
               <td>
                 <!-- ⚠️ `ordens_os` é array de números, SEM chave estrangeira:
                      a OS vive no Harmonit. Então aqui é o número, e nada mais
@@ -340,6 +383,14 @@ function data(iso) {
                   </button>
                 </div>
                 <span v-else class="apagado pequeno">sem PDF</span>
+                <button
+                  v-if="podeCancelar && !o.cancelado_em"
+                  class="botao botao--pequeno botao--fantasma orc__cancelar"
+                  type="button"
+                  @click="abrirCancelar(o)"
+                >
+                  cancelar
+                </button>
               </td>
             </tr>
           </tbody>
@@ -377,6 +428,31 @@ function data(iso) {
         </button>
       </nav>
     </section>
+
+    <!-- 🆕 09/12 (M9): o motivo é obrigatório; o botão só liga com texto. -->
+    <div v-if="cancelando" class="orc__fundo" @click.self="fecharCancelar">
+      <div class="orc__dialogo" role="dialog" aria-modal="true" aria-label="Cancelar orçamento">
+        <strong>Cancelar o orçamento nº {{ cancelando.numero }}</strong>
+        <p class="pequeno apagado">
+          O número continua gasto e o documento continua no histórico.
+          <template v-if="cancelando.midia_id">O PDF já enviado na conversa continua lá.</template>
+        </p>
+        <label class="pequeno" for="orc_motivo">Motivo</label>
+        <textarea id="orc_motivo" v-model="motivo" class="campo__entrada" rows="3" maxlength="500"></textarea>
+        <p v-if="erroCancelar" class="aviso aviso--erro">{{ erroCancelar }}</p>
+        <div class="linha orc__dialogo-acoes">
+          <button class="botao botao--contorno" type="button" @click="fecharCancelar">voltar</button>
+          <button
+            class="botao botao--perigo"
+            type="button"
+            :disabled="!motivo.trim() || salvandoCancelar"
+            @click="confirmarCancelar"
+          >
+            Cancelar orçamento
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -410,6 +486,21 @@ function data(iso) {
 }
 
 .orc__pdf { display: flex; gap: var(--e-2); align-items: center; flex-wrap: wrap; }
+/* 🆕 09/12 (M9): o cancelado fica visível, apagado e riscado. */
+.orc__cancelado td { opacity: .72; }
+.orc__riscado { text-decoration: line-through; }
+.orc__cancelar { margin-top: var(--e-2); }
+.orc__fundo {
+  position: fixed; inset: 0; z-index: var(--z-flutuante);
+  background: rgba(15, 23, 42, .35);
+  display: flex; align-items: center; justify-content: center;
+}
+.orc__dialogo {
+  background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--r-md);
+  box-shadow: var(--sombra-2); padding: var(--e-4); width: min(440px, 92vw);
+  display: flex; flex-direction: column; gap: var(--e-2);
+}
+.orc__dialogo-acoes { justify-content: flex-end; gap: var(--e-2); }
 
 .orc__visor { padding: var(--e-3); border-top: 1px solid var(--borda); }
 .orc__visor iframe {

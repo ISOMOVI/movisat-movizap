@@ -177,6 +177,38 @@ def participantes_do_grupo(instancia: str, grupo_jid: str) -> list[dict]:
     return pessoas
 
 
+def sair_do_grupo(instancia: str, grupo_jid: str) -> dict:
+    """🆕 09/12, dele: "Sair do grupo" (só owner e admin, confirmação dupla).
+
+    📏 Medido no código da Evolution 2.3.8 desta VPS: a rota é
+    `DELETE /group/leaveGroup/{instância}`, com o grupo em `groupJid` na QUERY.
+    🚨 Não se desfaz pelo painel: voltar ao grupo pede alguém de dentro.
+    """
+    if not grupo_jid:
+        raise ErroEvolution("Sem grupo para sair.", 0)
+    return _pedir("DELETE", f"/group/leaveGroup/{instancia}", params={"groupJid": grupo_jid})
+
+
+def enviar_figurinha(instancia: str, numero_e164: str, base64_webp: str) -> dict:
+    """🆕 09/12: manda uma figurinha (WebP) e devolve a chave da mensagem.
+
+    📏 Medido na Evolution 2.3.8: `POST /message/sendSticker/{instância}`, corpo
+    `{number, sticker}` com `sticker` em texto (base64 ou URL). Mesma regra do
+    texto e da mídia: o `key.id` evita o balão duplicado quando o eco chega.
+    """
+    numero = destino_para_evolution(numero_e164)
+    if not numero:
+        raise ErroEvolution("Sem número para enviar.", 0)
+    if not base64_webp:
+        raise ErroEvolution("Figurinha vazia.", 0)
+    resposta = _pedir("POST", f"/message/sendSticker/{instancia}",
+                      {"number": numero, "sticker": base64_webp})
+    chave = (resposta or {}).get("key") or {}
+    log.info("figurinha enviada por %s (id=%s)", instancia, chave.get("id"))
+    return {"id_externo": chave.get("id"), "status": (resposta or {}).get("status"),
+            "bruto": resposta}
+
+
 def url_da_foto(instancia: str, numero_e164: str) -> str | None:
     """A URL da foto de perfil de um número -- 🟢 pedido da Erika (15/09).
 

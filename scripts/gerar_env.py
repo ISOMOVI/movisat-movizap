@@ -5,6 +5,7 @@ apaga o temporário. Nada de segredo é impresso -- só a confirmação.
 
 Uso:  ./venv/bin/python gerar_env.py /tmp/pw
 """
+import base64
 import os
 import secrets
 import sys
@@ -61,6 +62,13 @@ FPSL_BASE_URL=http://127.0.0.1:8005
 # ---- formularios publicos (Etapa 1, 2026-10-22) ----
 # Assina a abertura do formulario e o desafio. NAO e credencial.
 MOVIZAP_FORMULARIOS_SEGREDO={FORMULARIOS_SEGREDO}
+
+# 09/12: cifra do refresh token das caixas de e-mail (Fernet). Guardar junto
+# das credenciais: perder esta chave obriga toda caixa OAuth a reconectar.
+MOVIZAP_EMAIL_CIFRA={base64.urlsafe_b64encode(os.urandom(32)).decode()}
+
+# 09/12: janela do "Desfazer envio" do e-mail, em segundos (0 a 120).
+MOVIZAP_EMAIL_DESFAZER_S=10
 
 # Calculadora de KM do tecnico (26/10). Vazia = o calculo fica desligado e a
 # tela pede o km a mao, dizendo por que. Preencher exige criar a chave da

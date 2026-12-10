@@ -77,10 +77,8 @@ TELAS = [
         # que o menu o desenha. Grupo é apresentação, não permissão -- é o que
         # o cabeçalho deste arquivo diz desde 21/10.
         #
-        # ⚠️ O grupo "E-mail" continua declarado em GRUPOS e fica VAZIO. O
-        # MenuLateral não desenha grupo sem tela visível, então ele some da
-        # tela sozinho. 🚨 Hoje ele é o ÚNICO assim: "Painéis" era o outro
-        # exemplo e ganhou tela em 22/10 (a `PNL_1.1`).
+        # ⚠️ 09/12: o grupo "E-mail", que ficava declarado e VAZIO, saiu de
+        # GRUPOS (a Fase 0 do menu passou a usar aquela lista como ordem).
         "codigo": "EML_1.1",
         "titulo": "E-mail",
         "rota": "/email",
@@ -373,7 +371,178 @@ TELAS = [
         "permissao": "owner",
         "fase": 1,
     },
+    # ---- 🆕 09/12: GRUPOS MIGRADOS DO FPSL (Financeiro, Contratual, Cadastro) ----
+    # 🔵 Dele: *"devem seguir o estilo do painel movizap"* e *"abrir
+    # inicialmente somente para o owner e depois irem para a tela de
+    # permissões de visualização"* (CFG_15.1, uma página por grupo).
+    # O FPSL continua DONO do dado e da regra: a tela fala com as mesmas rotas
+    # do painel dele pela passagem `/api/fpsl/...` (`ponte_painel_fpsl.py`).
+    # 🚨 `FIN_2.1` (Fechamento Técnicos) NÃO veio: extinta por ele em 09/12,
+    # substituída pelo painel do MoviZap. Os códigos `REC/CAR/COB/FIN/CTR` são
+    # os do FPSL; os do Cadastro viraram `CAD_3.x` (CAD_2.x já é Atendentes/Times).
+    {
+        "codigo": "REC_1.1",
+        "titulo": "Resumo",
+        "rota": "/financeiro/resumo",
+        "icone": "bi-graph-up",
+        "descricao": "Receita por competência: o que entrou e de onde.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CAR_1.1",
+        "titulo": "Contas a Receber",
+        "rota": "/financeiro/contas-a-receber",
+        "icone": "bi-receipt",
+        "descricao": "Pré-fatura por cliente: fixo do contrato e variável das OS.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CAR_1.2",
+        "titulo": "Gerar Contas a Receber",
+        "rota": "/financeiro/contas-a-receber/gerar",
+        "icone": "bi-file-earmark-plus",
+        "descricao": "Fechar a competência, gerar o CSV e marcar o recebido.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "COB_1.1",
+        "titulo": "Cobrança",
+        "rota": "/financeiro/cobranca",
+        "icone": "bi-cash-stack",
+        "descricao": "O que foi cobrado, o que entrou e quem deve.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "FIN_1.1",
+        "titulo": "Conferência de Fechamento",
+        "rota": "/financeiro/conferencia",
+        "icone": "bi-clipboard-check",
+        "descricao": "OS finalizadas conferidas antes do fechamento.",
+        "grupo": "Financeiro",
+        "subgrupo": "Técnicos",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        # 🆕 09/12, dele (E6): *"Hoje, com padrão meu"*. Canais, prazos e
+        # modelos de mensagem da cobrança. 🚨 NASCEM DESLIGADAS e esta tela NÃO
+        # envia nada: guardar a regra não é disparar -- ligar o envio é outra
+        # decisão dele (o canal já foi restrito por disparo em 08/12).
+        "codigo": "COB_2.1",
+        "titulo": "Regras de Cobrança",
+        "rota": "/financeiro/regras-de-cobranca",
+        "icone": "bi-bell",
+        "descricao": "Canais, prazos e modelos de mensagem da cobrança.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        # 🆕 09/12, dele (E7): lançamento livre de gasto, com categoria e
+        # centro de custo. `FIN_3.1` porque é a tela de DESPESA (o FPSL reservou
+        # o raciocínio: FIN é despesa, REC é o que entra). Dinheiro em
+        # CENTAVOS inteiros no FPSL (a lição do `SUM` em TEXT).
+        "codigo": "FIN_3.1",
+        "titulo": "Gastos",
+        "rota": "/financeiro/gastos",
+        "icone": "bi-wallet2",
+        "descricao": "Lançamento de gastos por categoria e centro de custo.",
+        "grupo": "Financeiro",
+        "subgrupo": "Despesas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CTR_2.1",
+        "titulo": "Resumo",
+        "rota": "/contratual/resumo",
+        "icone": "bi-graph-up",
+        "descricao": "Carteira, termos e movimentos dos contratos.",
+        "grupo": "Contratual",
+        "subgrupo": "Contratos",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CTR_1.1",
+        "titulo": "Gestão de Contratos",
+        "rota": "/contratual/gestao",
+        "icone": "bi-file-earmark-text",
+        "descricao": "Contratos por cliente: ficha, termos e placas.",
+        "grupo": "Contratual",
+        "subgrupo": "Contratos",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CTR_2.2",
+        "titulo": "Movimentação",
+        "rota": "/contratual/movimentacao",
+        "icone": "bi-arrow-left-right",
+        "descricao": "Conferir um termo e gravar no contrato do cliente.",
+        "grupo": "Contratual",
+        "subgrupo": "Contratos",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CTR_2.3",
+        "titulo": "Auditoria de Contratos",
+        "rota": "/contratual/auditoria",
+        "icone": "bi-search",
+        "descricao": "O que o contrato diz contra o que a carteira tem.",
+        "grupo": "Contratual",
+        "subgrupo": "Contratos",
+        "permissao": "owner",
+        "fase": 1,
+    },
     # ---- CAD: cadastro ----
+    {
+        "codigo": "CAD_3.1",
+        "titulo": "Resumo",
+        "rota": "/cadastro/resumo",
+        "icone": "bi-graph-up",
+        "descricao": "O cadastro unificado em números.",
+        "grupo": "Cadastro",
+        "subgrupo": "Entidades",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CAD_3.2",
+        "titulo": "Empresas e Pessoas",
+        "rota": "/cadastro/empresas",
+        "icone": "bi-buildings",
+        "descricao": "A base unificada de clientes (FPSL + Harmonit).",
+        "grupo": "Cadastro",
+        "subgrupo": "Entidades",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "CAD_3.3",
+        "titulo": "Parceiros",
+        "rota": "/cadastro/parceiros",
+        "icone": "bi-person-badge",
+        "descricao": "Técnicos, oficinas e fornecedores.",
+        "grupo": "Cadastro",
+        "subgrupo": "Entidades",
+        "permissao": "owner",
+        "fase": 1,
+    },
     {
         "codigo": "CAD_1.1",
         "titulo": "Clientes",
@@ -381,6 +550,7 @@ TELAS = [
         "icone": "bi-building",
         "descricao": "Clientes, sincronizados do Harmonit ou criados aqui.",
         "grupo": "Cadastro",
+        "subgrupo": "Entidades",
         "permissao": "cadastro",
         "fase": 1,
     },
@@ -391,6 +561,7 @@ TELAS = [
         "icone": "bi-person-lines-fill",
         "descricao": "Pessoas, seus telefones e papéis.",
         "grupo": "Cadastro",
+        "subgrupo": "Entidades",
         "permissao": "cadastro",
         "fase": 1,
     },
@@ -404,6 +575,7 @@ TELAS = [
         # (ver PERFIS). O que protege o owner DENTRO da tela está em `main.py`,
         # `_so_owner_mexe_no_owner` -- a permissão da tela não basta.
         "grupo": "Cadastro",
+        "subgrupo": "Equipe",
         "permissao": "equipe",
         "fase": 1,
     },
@@ -414,7 +586,73 @@ TELAS = [
         "icone": "bi-diagram-2",
         "descricao": "Times que recebem transferência, e quem está em cada um.",
         "grupo": "Cadastro",
+        "subgrupo": "Equipe",
         "permissao": "equipe",
+        "fase": 1,
+    },
+    {
+        "codigo": "CAD_3.4",
+        "titulo": "Interno",
+        "rota": "/cadastro/interno",
+        "icone": "bi-house-gear",
+        "descricao": "Cadastros internos da Movisat.",
+        "grupo": "Cadastro",
+        "subgrupo": "Equipe",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    # ---- 🆕 09/12: ESTOQUE (EST_1.x) -- dados no FPSL (`/painel/api/estoque`),
+    # pela passagem `/api/fpsl/estoque`. 🔵 Dele: "seguindo a mesma lógica das
+    # demais"; nascem `owner` e entram na página "Estoque" da CFG_15.1.
+    # Saldo nasce zerado; o envio de compras ao Harmonit nasce desligado.
+    {
+        "codigo": "EST_1.1",
+        "titulo": "Resumo",
+        "rota": "/estoque/resumo",
+        "icone": "bi-box-seam",
+        "descricao": "O estoque lido do Harmonit: grupos de produto, rastreadores e chips.",
+        "grupo": "Estoque",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "EST_1.2",
+        "titulo": "Compras",
+        "rota": "/estoque/compras",
+        "icone": "bi-cart-plus",
+        "descricao": "Compras de aparelhos, chips e acessórios; recebidas entram no saldo.",
+        "grupo": "Estoque",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "EST_1.3",
+        "titulo": "Inventário",
+        "rota": "/estoque/inventario",
+        "icone": "bi-clipboard-data",
+        "descricao": "Contagem física por estado do aparelho; grava o saldo com motivo.",
+        "grupo": "Estoque",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "EST_1.4",
+        "titulo": "Base tecnológica",
+        "rota": "/estoque/base",
+        "icone": "bi-cpu",
+        "descricao": "Rastreadores e chips como estão no Harmonit.",
+        "grupo": "Estoque",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "EST_1.5",
+        "titulo": "Relatórios",
+        "rota": "/estoque/relatorios",
+        "icone": "bi-bar-chart",
+        "descricao": "Fora de veículo e instalados por modelo, saldo por estado, chips.",
+        "grupo": "Estoque",
+        "permissao": "owner",
         "fase": 1,
     },
     # ---- CFG: configuração ----
@@ -692,7 +930,10 @@ TELAS = [
         "rota": "/ligacoes",
         "icone": "bi-telephone",
         "descricao": "Ligações do MicroSIP: por cliente, atendente, data ou número.",
-        "grupo": "Atendimento",
+        # 🔵 09/12, dele: Orçamentos, Técnicos e Ligações foram para o
+        # "Cadastro" (subgrupo "Operação"). Só o lugar no menu muda.
+        "grupo": "Cadastro",
+        "subgrupo": "Operação",
         "permissao": "atendimento",
         "fase": 1,
     },
@@ -745,7 +986,10 @@ TELAS = [
         "icone": "bi-receipt-cutoff",
         "descricao": "Os orçamentos emitidos: número, técnico, valor, OS e o PDF.",
         "permissao": "atendimento",
-        "grupo": "Atendimento",
+        # 🔵 09/12, dele: Orçamentos, Técnicos e Ligações foram para o
+        # "Cadastro" (subgrupo "Operação"). Só o lugar no menu muda.
+        "grupo": "Cadastro",
+        "subgrupo": "Operação",
         "fase": 1,
     },
     # ---- TEC_1.1 e TEC_1.2: os técnicos (04/11) ----
@@ -778,7 +1022,10 @@ TELAS = [
         "icone": "bi-person-badge",
         "descricao": "A ficha de cada técnico: endereço fixo, tabela de preço e o credenciamento.",
         "permissao": "atendimento",
-        "grupo": "Atendimento",
+        # 🔵 09/12, dele: Orçamentos, Técnicos e Ligações foram para o
+        # "Cadastro" (subgrupo "Operação"). Só o lugar no menu muda.
+        "grupo": "Cadastro",
+        "subgrupo": "Operação",
         "fase": 1,
     },
     {
@@ -826,7 +1073,10 @@ TELAS = [
         "icone": "bi-patch-check",
         "descricao": "Quem pode cadastrar técnico, mexer no valor dos serviços e credenciar.",
         "permissao": "atendimento",
-        "grupo": "Atendimento",
+        # 🔵 09/12, dele: Orçamentos, Técnicos e Ligações foram para o
+        # "Cadastro" (subgrupo "Operação"). Só o lugar no menu muda.
+        "grupo": "Cadastro",
+        "subgrupo": "Operação",
         "fase": 1,
         "aba_de": "TEC_1.1",
     },
@@ -1062,15 +1312,21 @@ GRUPO_PELO_PREFIXO = {
 # ficou vazio e declarado é o **"E-mail"**, desde que o item do e-mail passou
 # a morar dentro de "Atendimento" -- por decisão dele, no mesmo dia.
 #
-# ⚠️ A ORDEM NA TELA NÃO SAI DAQUI, e sim da ordem de `TELAS` -- o menu
-# preserva a ordem em que o backend manda, e `INI_1.1` é a primeira da lista
-# de propósito (a rota `/` redireciona para `sessao.telas[0].rota`). Esta
-# lista é a declaração do que existe; quem ordena é o registro acima.
+# 🆕 09/12 (Fase 0 do menu): A ORDEM NA TELA PASSOU A SAIR DAQUI. Até hoje
+# ela saía da ordem de `TELAS` e esta lista era letra morta (📏 medido: ninguém
+# a lia; "E-mail" estava declarado e nunca aparecia). `do_usuario` ordena
+# pelos grupos NESTA ordem e, dentro do grupo, pela ordem do registro.
+# ⚠️ "Início" continua o primeiro: a rota `/` redireciona para
+# `sessao.telas[0].rota`. Financeiro e Contratual entram já declarados para a
+# migração dos grupos do FPSL (ficam vazios -- e invisíveis -- até ter tela).
 GRUPOS = {
     "Início": [],
-    "E-mail": [],
     "Atendimento": [],
+    "Painéis": [],
+    "Financeiro": [],
+    "Contratual": [],
     "Cadastro": [],
+    "Estoque": [],
     "Configuração": [],
     "Relatórios": [],
     # 🔵 22/10: o subgrupo "Operacional" SAIU, e isto fecha a pendencia 6 do
@@ -1078,7 +1334,6 @@ GRUPOS = {
     # 19/10 e nunca teve tela; o painel dele chama-se "Operação", e manter os
     # dois nomes faria o menu desenhar "Paineis › Operacional › Operação".
     # Os quatro paineis sao ITENS do grupo, sem subgrupo.
-    "Painéis": [],
 }
 
 
@@ -1153,6 +1408,10 @@ def do_usuario(usuario: dict) -> list[dict]:
     tirá-las daqui barraria `/config/canais`. Quem não desenha item de menu
     para elas é o `MenuLateral`, e a decisão é de APRESENTAÇÃO, não permissão.
     """
+    ordem = {g: i for i, g in enumerate(GRUPOS)}
+    visiveis = [t for t in ativas() if pode_acessar(usuario, t["codigo"])]
+    # 🆕 09/12: ordenado pelos GRUPOS (estável: dentro do grupo, o registro).
+    visiveis.sort(key=lambda t: ordem.get(grupo_da(t), len(ordem)))
     return [
         {
             "codigo": t["codigo"],
@@ -1166,8 +1425,7 @@ def do_usuario(usuario: dict) -> list[dict]:
             "grupo": grupo_da(t),
             "subgrupo": t.get("subgrupo"),
         }
-        for t in ativas()
-        if pode_acessar(usuario, t["codigo"])
+        for t in visiveis
     ]
 
 

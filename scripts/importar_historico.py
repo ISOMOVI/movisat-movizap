@@ -110,10 +110,54 @@ def montar_evento(linha: dict, canal_id: int) -> tuple[dict, dict]:
     """
     chave = linha.get("key") or {}
     jid = webhook._jid_do_cliente(chave)
+    # 🆕 09/12, URGENTE: MENSAGEM DE HISTÓRICO NÃO TRAZ `remoteJidAlt`. O
+    # `_jid_do_cliente` devolvia o próprio `@lid`, e o `normalizar` aceitou os
+    # 15 dígitos como E.164: 24 conversas nasceram com "telefone" falso e o
+    # atendente via um número que não existe. Agora o `@lid` sem par é
+    # resolvido pelo que o painel já viu (recibos e eventos ao vivo); sem par,
+    # NÃO há telefone -- a mensagem conta como descartada e aparece na lista.
+    if jid and jid.endswith("@lid"):
+        jid = _numero_do_lid(jid)
+    # 🆕 09/12: nome de perfil que é só número (o histórico manda o jid antigo,
+    # sem o nono dígito) não vira nome: a tela mostraria um número ERRADO.
+    if str(linha.get("pushName") or "").replace("+", "").strip().isdigit():
+        linha = {**linha, "pushName": None}
     evento = {"id": None, "canal_id": canal_id, "instancia": INSTANCIA,
               "id_externo": chave.get("id"),
               "telefone": telefone.normalizar(jid) if jid else None}
     return evento, {"data": linha}
+
+
+def _numero_do_lid(lid: str) -> str | None:
+    """O telefone de um `@lid`, pelo que o painel já viu; None se não há par.
+
+    1. evento ao vivo com o par `remoteJid`/`remoteJidAlt` (qualquer ordem);
+    2. recibo (`messages.update`) do `@lid` apontando para mensagem NOSSA, que
+       está numa conversa com o telefone verdadeiro.
+    """
+    par = banco.um(
+        """SELECT CASE WHEN payload::jsonb->'data'->'key'->>'remoteJid' = %(l)s
+                       THEN payload::jsonb->'data'->'key'->>'remoteJidAlt'
+                       ELSE payload::jsonb->'data'->'key'->>'remoteJid' END AS jid
+             FROM webhook_evento
+            WHERE evento = 'messages.upsert'
+              AND (payload::jsonb->'data'->'key'->>'remoteJid' = %(l)s
+                   OR payload::jsonb->'data'->'key'->>'remoteJidAlt' = %(l)s)
+              AND coalesce(payload::jsonb->'data'->'key'->>'remoteJidAlt', '') <> ''
+            ORDER BY id DESC LIMIT 1""", {"l": lid})
+    if par and par["jid"] and not par["jid"].endswith("@lid"):
+        return par["jid"]
+    fones = banco.varios(
+        """SELECT DISTINCT c.telefone_e164 AS t
+             FROM webhook_evento w
+             JOIN mensagem m ON m.id_externo = w.payload::jsonb->'data'->>'keyId'
+             JOIN conversa c ON c.id = m.conversa_id
+            WHERE w.evento = 'messages.update'
+              AND w.payload::jsonb->'data'->>'remoteJid' = %s
+              AND c.telefone_e164 ~ '^\\+55'""", (lid,))
+    if len(fones) == 1:
+        return fones[0]["t"].lstrip("+") + "@s.whatsapp.net"
+    return None
 
 
 def gravar(linhas: list[dict], canal_id: int) -> dict:
@@ -174,6 +218,12 @@ def main(argv: list[str] | None = None) -> int:
         print("(só listei; nada foi gravado. Use --gravar.)")
         return 0
     print("gravado:", gravar(faltam, canal["id"]))
+    # 🆕 09/12: o histórico vem SEM os arquivos das mídias (o `base64` só vem
+    # no webhook ao vivo). O passo 5b do `docs/17` era manual; agora a própria
+    # importação busca o arquivo de cada mídia DO CLIENTE que acabou de gravar.
+    from movizap import rebaixar_midia
+    ids = [(x.get("key") or {}).get("id") for x in faltam]
+    print("arquivos das mídias:", rebaixar_midia.rebaixar(rebaixar_midia.sem_arquivo(ids)))
     return 0
 
 

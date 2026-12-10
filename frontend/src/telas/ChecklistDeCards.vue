@@ -25,6 +25,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { api, ErroDeApi } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const etapas = ref([])
 const carregando = ref(true)
@@ -151,8 +152,15 @@ onMounted(carregar)
 
 <template>
   <section class="checklist">
+    <header class="tela__cabecalho">
+      <div>
+        <h1>Checklist de Cards</h1>
+        <AjudaDaTela>
+          Os itens fixos do checklist de cada etapa dos cards. Item novo entra no card na próxima abertura da etapa; mudar ou desativar não reescreve o que já está num card aberto.
+        </AjudaDaTela>
+      </div>
+    </header>
     <header class="checklist__topo">
-      <h2>Checklist de Cards</h2>
       <!-- 🚨 ESTADO, NÃO PARÁGRAFO. Ele já tirou texto explicativo de tela
            três vezes (*"atrapalha o profissionalismo"*), e a régua da casa é
            que a tela diga o ESTADO. O que o item desativado faz nos cards

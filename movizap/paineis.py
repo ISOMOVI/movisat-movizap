@@ -91,7 +91,7 @@ log = logging.getLogger("movizap.paineis")
 # fora desta lista não tem coluna -- e por isso o quadro conta essas em
 # `fora_do_quadro`, para a tela dizer em vez de esconder.
 SITUACOES = (
-    (38,    "Novo Solicitação 1ª"),
+    # 09/12: a 38 "Novo Solicitação 1ª" SAIU (decisão dele; 0 OS abertas nela).
     (16487, "Pendente de ação da Movisat"),
     (251,   "Configurar equipamentos e Sistemas"),
     (16488, "Entrega de materiais prontos"),

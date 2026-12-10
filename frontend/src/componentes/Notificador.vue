@@ -25,6 +25,7 @@ import {
   adiarConvite, conviteAdiado, foraDeFoco, mostrarBalao, mostrarBalaoNota,
   pedirPermissao, permissao,
 } from '../util/balao.js'
+import { repetirVisivel } from '../util/visivel.js'
 
 const INTERVALO_MS = 8000
 const router = useRouter()
@@ -104,6 +105,8 @@ async function ler() {
   notificacoes.notasPorConversa = Object.fromEntries(
     (r.notas || []).map((x) => [x.conversa_id, x.quantas]))
   notificacoes.notasNovas = (r.notas || []).reduce((s, x) => s + (x.quantas || 0), 0)
+  /* 09/12: a pausa NÃO tem limite (dele: dura até o play) -- não há toque de
+     "pausa excedida". Quem está em pausa só volta pelo Início. */
 
   // 🔵 25/09: a conversa aberta com a tela à vista não toca.
   const aVista = document.hidden ? null : notificacoes.conversaAberta
@@ -147,12 +150,17 @@ function aoMudarVisibilidade() {
 
 onMounted(() => {
   ler()
-  relogio = setInterval(ler, INTERVALO_MS)
+  /* 🆕 09/12: O NOTIFICADOR NÃO PARA com a aba oculta -- é ele que avisa (balão
+     e som) quando a pessoa está noutra aba, e é a requisição dele que mantém o
+     `painel_visto_em` carimbado (presença para a distribuição, carimbo a cada
+     55 s). Oculta, ele segue no MESMO ritmo: espaçar atrasaria o balão de quem
+     está noutra aba, que é exatamente a função dele (trava em `notificacoes_2509`). */
+  relogio = repetirVisivel(ler, INTERVALO_MS, { comAbaOculta: INTERVALO_MS, lerAoVoltar: false })
   document.addEventListener('visibilitychange', aoMudarVisibilidade)
 })
 
 onUnmounted(() => {
-  clearInterval(relogio)
+  if (relogio) relogio()
   pararDePiscar()
   document.removeEventListener('visibilitychange', aoMudarVisibilidade)
 })

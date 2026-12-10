@@ -148,8 +148,13 @@ class TestIntegridadeDoRegistro:
             # credenciamento, tabela de preço e um endereço fixo que a
             # calculadora de KM consome. Pendurá-lo em CAD misturaria "quem
             # compra" e "quem executa".
+            # 09/12: REC, CAR, COB, FIN e CTR vieram do FPSL com o código de lá
+            # (telas migradas do Financeiro e do Contratual; docs/03).
             assert modulo in {"INI", "EML", "ATD", "CAD", "CFG", "LIG", "REL",
-                              "FRM", "PNL", "ORC", "TEC"}, t["codigo"]
+                              "FRM", "PNL", "ORC", "TEC",
+                              "REC", "CAR", "COB", "FIN", "CTR",
+                              # 09/12 (tarde): EST, o grupo Estoque.
+                              "EST"}, t["codigo"]
             assert numero, t["codigo"]
             for parte in numero.split("."):
                 assert parte.isdigit(), f"{t['codigo']}: parte não numérica"
@@ -238,7 +243,12 @@ class TestPermissao:
     def test_do_usuario_preserva_a_ordem_do_registro(self):
         owner = {"owner": True, "permissoes": []}
         vistas = [t["codigo"] for t in telas.do_usuario(owner)]
-        esperada = [t["codigo"] for t in telas.ativas()]
+        # 🆕 09/12 (Fase 0 do menu): a sequência é a do registro ORDENADA
+        # pelos `GRUPOS` (sort estável). Continua determinística, que é o que
+        # esta trava sempre quis dizer.
+        ordem = {g: i for i, g in enumerate(telas.GRUPOS)}
+        esperada = [t["codigo"] for t in sorted(
+            telas.ativas(), key=lambda t: ordem.get(telas.grupo_da(t), len(ordem)))]
         assert vistas == esperada, "o menu tem que sair sempre na mesma sequência"
 
 

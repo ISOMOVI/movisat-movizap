@@ -2653,6 +2653,277 @@ def reagir(conversa_id: int, mensagem_id: int, emoji: str) -> dict:
 TETO_AUDIO = 16 * 1024 * 1024
 
 
+def confirma_saida(nome_grupo: str | None, digitado: str | None) -> bool:
+    """🆕 09/12: a SEGUNDA confirmação de "Sair do grupo" -- o nome do grupo ou
+    SAIR, sem diferença de maiúscula e espaço nas pontas."""
+    d = (digitado or "").strip().casefold()
+    return bool(d) and (d == "sair" or d == (nome_grupo or "").strip().casefold())
+
+
+def saimos_do_grupo(conversa_id: int) -> bool:
+    """🆕 09/12: o número da empresa saiu deste grupo pelo painel?
+
+    ⚠️ Antes da migração 141 a coluna não existe: responde False em vez de
+    derrubar todo envio (a trava de envio chama isto)."""
+    try:
+        linha = banco.um("SELECT saimos_do_grupo_em FROM conversa WHERE id = %s", (conversa_id,))
+    except Exception:  # noqa: BLE001 -- coluna ainda não criada
+        return False
+    return bool(linha and linha["saimos_do_grupo_em"])
+
+
+def sair_do_grupo(conversa_id: int, atendente_id: int | None, confirmacao: str) -> dict:
+    """🆕 09/12, dele: *"Sair do grupo" ENTRA: só owner e admin; confirmação
+    dupla*. Quem pode é conferido na ROTA; aqui: grupo, ainda dentro,
+    confirmação certa, Evolution, marca e evento. Devolve `status` HTTP no erro.
+    """
+    from . import evolution
+    try:
+        c = banco.um(
+            """SELECT c.tipo, c.grupo_jid, c.grupo_nome, c.saimos_do_grupo_em, ca.instancia
+                 FROM conversa c JOIN canal ca ON ca.id = c.canal_id WHERE c.id = %s""",
+            (conversa_id,))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "status": 503, "motivo": "A migração 141 ainda não foi aplicada."}
+    if not c or c["tipo"] != "grupo" or not c["grupo_jid"]:
+        return {"ok": False, "status": 409, "motivo": "Esta conversa não é um grupo."}
+    if c["saimos_do_grupo_em"]:
+        return {"ok": False, "status": 409, "motivo": "Já saímos deste grupo."}
+    if not confirma_saida(c["grupo_nome"], confirmacao):
+        return {"ok": False, "status": 422,
+                "motivo": "Para confirmar, digite o nome do grupo ou SAIR."}
+    try:
+        evolution.sair_do_grupo(c["instancia"], c["grupo_jid"])
+    except evolution.ErroEvolution as e:
+        return {"ok": False, "status": 502, "motivo": f"O WhatsApp recusou: {e}"}
+    banco.executar(
+        """UPDATE conversa SET saimos_do_grupo_em = now(), saimos_do_grupo_por = %s,
+                               atualizada_em = now() WHERE id = %s""",
+        (atendente_id, conversa_id))
+    # ⚠️ Tipo `saiu` (o banco só aceita os tipos já cadastrados); o texto diz
+    # que foi o NÚMERO que saiu do grupo, e o autor fica gravado.
+    registrar_evento(conversa_id, "saiu", "saiu do grupo do WhatsApp (o número da empresa "
+                     "não está mais no grupo)", atendente_id)
+    log.info("conversa %s: saímos do grupo %s (por %s)", conversa_id, c["grupo_jid"], atendente_id)
+    # 🆕 09/12 (noite), dele: *"eu sai do grupo ... mas ele permanece
+    # aparecendo"*. A saída marcava e registrava, mas a conversa ficava ABERTA
+    # (estado `nova`) e seguia na lista. Agora conclui junto -- o número da
+    # empresa não está mais no grupo, não há o que atender ali. `encerrar` não
+    # envia nada ao cliente.
+    fim = encerrar(conversa_id, atendente_id=atendente_id,
+                   texto_evento="concluída: o número da empresa saiu do grupo")
+    if not fim.get("ok") and "já foi concluído" not in (fim.get("motivo") or ""):
+        log.warning("conversa %s: saímos do grupo, mas não concluiu: %s",
+                    conversa_id, fim.get("motivo"))
+    return {"ok": True}
+
+
+def figurinhas_de(atendente_id: int | None) -> list[dict]:
+    """🆕 09/12: a coleção da pessoa e o pacote da casa (quando houver)."""
+    return banco.varios(
+        """SELECT f.id, f.midia_id, f.pacote, (f.atendente_id IS NULL) AS da_casa, f.criada_em
+             FROM figurinha f
+            WHERE f.atendente_id = %s OR f.atendente_id IS NULL
+            ORDER BY (f.atendente_id IS NULL), f.criada_em DESC""", (atendente_id,))
+
+
+def salvar_figurinha(mensagem_id: int, atendente_id: int) -> dict:
+    """🆕 09/12: "salvar figurinha recebida na minha coleção". Só figurinha
+    com mídia; a mesma figurinha não entra duas vezes (chave = hash da mídia)."""
+    m = banco.um(
+        """SELECT m.tipo, m.midia_id, md.hash FROM mensagem m
+             LEFT JOIN midia md ON md.id = m.midia_id WHERE m.id = %s""", (mensagem_id,))
+    if not m or m["tipo"] != "figurinha" or not m["midia_id"]:
+        return {"ok": False, "status": 422, "motivo": "Só dá para salvar figurinha."}
+    chave = m["hash"] or f"midia-{m['midia_id']}"
+    banco.executar(
+        """INSERT INTO figurinha (atendente_id, midia_id, chave, origem_mensagem_id)
+           VALUES (%s, %s, %s, %s)
+           ON CONFLICT (atendente_id, chave) WHERE atendente_id IS NOT NULL DO NOTHING""",
+        (atendente_id, m["midia_id"], chave, mensagem_id))
+    linha = banco.um("SELECT id FROM figurinha WHERE atendente_id = %s AND chave = %s",
+                     (atendente_id, chave))
+    return {"ok": True, "id": linha["id"]}
+
+
+def remover_figurinha(figurinha_id: int, atendente_id: int) -> bool:
+    """Só da própria coleção; o pacote da casa não sai por aqui."""
+    with banco.cursor() as cur:
+        cur.execute("DELETE FROM figurinha WHERE id = %s AND atendente_id = %s",
+                    (figurinha_id, atendente_id))
+        return cur.rowcount > 0
+
+
+def responder_com_figurinha(conversa_id: int, figurinha_id: int,
+                            atendente_id: int | None) -> dict:
+    """🆕 09/12: manda uma figurinha da coleção. Espelha `responder_com_arquivo`:
+    destino sai da CONVERSA, passa pela TRAVA DE RITMO como qualquer envio
+    (dele: "o envio CONTA na trava"), envia primeiro e grava depois com o
+    `key.id`. A mídia é a mesma do disco (não se copia)."""
+    from . import evolution, trava_disparo
+    f = banco.um(
+        """SELECT f.midia_id, md.caminho FROM figurinha f JOIN midia md ON md.id = f.midia_id
+            WHERE f.id = %s AND (f.atendente_id = %s OR f.atendente_id IS NULL)""",
+        (figurinha_id, atendente_id))
+    if not f:
+        return {"ok": False, "motivo": "Figurinha não encontrada na sua coleção."}
+    c = banco.um(
+        """SELECT c.estado, c.atendente_id, ca.instancia,
+                  COALESCE(c.grupo_jid, c.telefone_e164) AS destino
+             FROM conversa c JOIN canal ca ON ca.id = c.canal_id WHERE c.id = %s""",
+        (conversa_id,))
+    if not c:
+        return {"ok": False, "motivo": "Conversa não encontrada."}
+    if c["estado"] == "resolvida":
+        return {"ok": False, "motivo": "Conversa encerrada. Reabra ou espere o cliente escrever."}
+    if not c["instancia"]:
+        return {"ok": False, "motivo": "O canal desta conversa não tem instância."}
+    if saimos_do_grupo(conversa_id):
+        return {"ok": False, "motivo": "Saímos deste grupo: não dá mais para enviar."}
+    barrado = trava_disparo.conferir(conversa_id, atendente_id, "")
+    if barrado:
+        return {"ok": False, "motivo": barrado, "trava_disparo": True}
+    try:
+        dados = Path(f["caminho"]).read_bytes()
+    except OSError:
+        return {"ok": False, "motivo": "O arquivo da figurinha não está mais no servidor."}
+    if c["atendente_id"] is None and atendente_id:
+        banco.executar(
+            """UPDATE conversa SET atendente_id = %s, estado = 'humano', atualizada_em = now()
+                WHERE id = %s AND atendente_id IS NULL""", (atendente_id, conversa_id))
+    try:
+        enviado = evolution.enviar_figurinha(c["instancia"], c["destino"],
+                                             base64.b64encode(dados).decode("ascii"))
+    except evolution.ErroEvolution as e:
+        log.warning("conversa %s: figurinha recusada pelo Evolution: %s", conversa_id, e)
+        return {"ok": False, "motivo": f"O WhatsApp recusou: {e}"}
+    with banco.cursor() as cur:
+        cur.execute(
+            """INSERT INTO mensagem (conversa_id, id_externo, direcao, autor, tipo,
+                                     atendente_id, entrega, midia_id, criada_em)
+               VALUES (%s, %s, 'saida', 'atendente', 'figurinha', %s, 'enviada', %s, now())
+               ON CONFLICT (id_externo) WHERE id_externo IS NOT NULL DO NOTHING
+               RETURNING id""",
+            (conversa_id, enviado["id_externo"], atendente_id, f["midia_id"]))
+        nova = cur.fetchone()
+        cur.execute(
+            """UPDATE conversa SET ultima_atividade_em = now(), atualizada_em = now(),
+                      primeira_resposta_em = COALESCE(primeira_resposta_em, now())
+                WHERE id = %s""", (conversa_id,))
+    return {"ok": True, "mensagem_id": nova["id"] if nova else None,
+            "id_externo": enviado["id_externo"]}
+
+
+def _telefone_do_participante(p: dict) -> str | None:
+    """O telefone REAL de um participante de grupo, ou None.
+
+    🚨 09/12, MEDIDO: `telefone.normalizar("138712345678901@lid")` devolve
+    `+138712345678901` -- um telefone INVENTADO a partir do `@lid`. Era assim
+    que a lista do `@` mostrava número falso para quem só tinha lid (e podia
+    casar com o contato errado). Aqui, `@lid` não vira telefone nunca.
+    """
+    jid = (p.get("jid") or "").strip()
+    if not jid or "@lid" in jid:
+        return None
+    return tel.normalizar(jid)
+
+
+def participantes_com_contato(conversa_id: int) -> list[dict]:
+    """🆕 09/12, dele: *"ter acesso ao contato dos grupos"*. Quem está no grupo,
+    com o contato cadastrado (se houver) e a conversa direta (se houver).
+
+    Cada item: `nome`, `telefone` (E.164 ou None), `sem_numero`, `contato_id`,
+    `conversa_id` (a direta mais recente com aquele telefone, no mesmo canal),
+    `admin`. Consulta AO VIVO ao Evolution (a única fonte que liga lid a
+    telefone), por isso só quando alguém abre o painel do grupo.
+    """
+    from . import evolution
+
+    linha = banco.um(
+        """SELECT c.tipo, c.grupo_jid, c.canal_id, ca.instancia
+             FROM conversa c JOIN canal ca ON ca.id = c.canal_id
+            WHERE c.id = %s""", (conversa_id,))
+    if not linha or linha["tipo"] != "grupo" or not linha["grupo_jid"]:
+        return []
+    participantes = evolution.participantes_do_grupo(linha["instancia"], linha["grupo_jid"])
+    if not participantes:
+        return []
+    por_lid = {m["remetente_jid"]: m["remetente_nome"] for m in banco.varios(
+        """SELECT DISTINCT ON (remetente_jid) remetente_jid, remetente_nome
+             FROM mensagem
+            WHERE conversa_id = %s AND remetente_jid IS NOT NULL
+              AND remetente_nome IS NOT NULL
+            ORDER BY remetente_jid, criada_em DESC""", (conversa_id,))}
+    fones = [f for f in (_telefone_do_participante(p) for p in participantes) if f]
+    contato, direta = {}, {}
+    if fones:
+        for c in banco.varios(
+                """SELECT DISTINCT ON (t.e164) t.e164, ct.id, ct.nome
+                     FROM contato_telefone t JOIN contato ct ON ct.id = t.contato_id
+                    WHERE t.e164 = ANY(%s) AND ct.ativo
+                    ORDER BY t.e164, t.principal DESC, ct.id""", (fones,)):
+            contato[c["e164"]] = c
+        for c in banco.varios(
+                """SELECT DISTINCT ON (telefone_e164) telefone_e164, id
+                     FROM conversa
+                    WHERE telefone_e164 = ANY(%s) AND canal_id = %s
+                      AND COALESCE(tipo, 'direta') <> 'grupo'
+                    ORDER BY telefone_e164, (estado <> 'resolvida') DESC,
+                             atualizada_em DESC NULLS LAST""",
+                (fones, linha["canal_id"])):
+            direta[c["telefone_e164"]] = c["id"]
+    saida = []
+    for p in participantes:
+        e164 = _telefone_do_participante(p)
+        ct = contato.get(e164) if e164 else None
+        nome = ((ct or {}).get("nome") or por_lid.get(p.get("lid")) or p.get("nome")
+                or e164 or "Participante sem número")
+        saida.append({
+            "nome": nome,
+            "telefone": e164,
+            "sem_numero": e164 is None,
+            "contato_id": (ct or {}).get("id"),
+            "conversa_id": direta.get(e164) if e164 else None,
+            "admin": bool(p.get("admin")),
+        })
+    saida.sort(key=lambda x: (not x["admin"], x["sem_numero"], x["nome"].lower()))
+    return saida
+
+
+# 🆕 09/12: a família da mídia, a mesma régua da tela (`tipoDaMidia`).
+_FAMILIA_MIME = {"image": "imagem", "video": "video", "audio": "audio"}
+
+
+def anexos_da_conversa(conversa_id: int) -> list[dict]:
+    """🆕 09/12, dele: *"fichas de anexos ... o hub de anexos; a partir dele,
+    andar nas mídias, por tipo, para esquerda e direita"*.
+
+    Toda mídia da conversa, na ordem em que aconteceu (data do WhatsApp), sem
+    as mensagens apagadas. `tipo` segue a régua da tela: `documento` e `nota`
+    viram a família do mime (um print mandado como documento é imagem).
+    """
+    linhas = banco.varios(
+        """SELECT m.id AS mensagem_id, m.midia_id, m.tipo, m.direcao, m.autor,
+                  m.conteudo, COALESCE(m.recebida_em, m.criada_em) AS quando,
+                  md.mime, md.tamanho, md.nome_original
+             FROM mensagem m JOIN midia md ON md.id = m.midia_id
+            WHERE m.conversa_id = %s AND m.apagada_em IS NULL
+            ORDER BY COALESCE(m.recebida_em, m.criada_em), m.id""", (conversa_id,))
+    saida = []
+    for x in linhas:
+        tipo = x["tipo"]
+        if tipo in ("nota", "documento"):
+            tipo = _FAMILIA_MIME.get((x["mime"] or "").split("/")[0], "documento")
+        saida.append({
+            "mensagem_id": x["mensagem_id"], "midia_id": x["midia_id"], "tipo": tipo,
+            "mime": x["mime"], "tamanho": x["tamanho"], "nome": x["nome_original"],
+            "legenda": x["conteudo"] or None, "quando": x["quando"],
+            "de": "nós" if x["direcao"] != "entrada" else "cliente",
+            "interna": x["direcao"] == "interna",
+        })
+    return saida
+
+
 def quem_da_para_chamar(conversa_id: int) -> list[dict]:
     """Os participantes do grupo, com o melhor nome que temos para cada um.
 
@@ -2698,7 +2969,7 @@ def quem_da_para_chamar(conversa_id: int) -> list[dict]:
         por_lid[m["remetente_jid"]] = m["remetente_nome"]
 
     # Como o cadastro conhece cada um (fonte 1).
-    fones = [tel.normalizar(p["jid"]) for p in participantes]
+    fones = [_telefone_do_participante(p) for p in participantes]
     fones = [f for f in fones if f]
     por_fone = {}
     if fones:
@@ -2710,9 +2981,11 @@ def quem_da_para_chamar(conversa_id: int) -> list[dict]:
 
     saida = []
     for p in participantes:
-        e164 = tel.normalizar(p["jid"])
+        e164 = _telefone_do_participante(p)
+        # 🚨 09/12: sem telefone de verdade, "sem número" -- nunca o lid e
+        # nunca o `+<lid>` que o normalizador inventava (ver acima).
         nome = (por_fone.get(e164) or por_lid.get(p["lid"]) or p["nome"]
-                or (e164 or p["jid"]))
+                or e164 or "Participante sem número")
         saida.append({"jid": p["jid"], "nome": nome, "admin": p["admin"]})
     saida.sort(key=lambda x: x["nome"].lower())
     return saida
@@ -3907,7 +4180,8 @@ def devolver_para_fila(conversa_id: int, de_atendente_id: int | None,
 
 def encerrar(conversa_id: int, classificacao_id: int | None = None,
              comentario: str | None = None,
-             atendente_id: int | None = None) -> dict:
+             atendente_id: int | None = None,
+             texto_evento: str | None = None) -> dict:
     """Conclui o atendimento. Classificar é OPCIONAL desde 11/08.
 
     ⚠️ A TELA CHAMA ISTO DE "CONCLUIR ATENDIMENTO" desde 25/08. O nome interno
@@ -3991,10 +4265,12 @@ def encerrar(conversa_id: int, classificacao_id: int | None = None,
     log.info("conversa %s concluída por %s%s%s", conversa_id, autor,
              f" como {classificacao['nome']}" if classificacao else "",
              f", {sairam} participante(s) saíram" if sairam else "")
+    # 🆕 09/12: `texto_evento` -- o "encerrou para todos (time X)" da aba
+    # Time usa o mesmo verbo com texto próprio (ver `encerrar_para_todos`).
     registrar_evento(
         conversa_id, "encerrou",
-        "encerrou o atendimento"
-        + (f" como {classificacao['nome']}" if classificacao else ""),
+        texto_evento or ("encerrou o atendimento"
+                         + (f" como {classificacao['nome']}" if classificacao else "")),
         autor)
     return {"ok": True, "conversa_id": conversa_id,
             "resolvida_por": autor, "participantes_saidos": sairam}
@@ -4563,3 +4839,124 @@ def desbloquear(conversa_id: int, atendente_id: int | None) -> dict:
     registrar_evento(conversa_id, "desbloqueou",
                      "desbloqueou este número", atendente_id)
     return {"ok": True, "conversa_id": conversa_id}
+
+
+# ============================================================================
+# 🆕 09/12 — ENCERRAR PARA TODOS (aba Time) e SILENCIAR GRUPO (por pessoa)
+# ============================================================================
+# 🔵 Dele: *"nas conversas de 'Time' botão de 'Encerrar para todos' somente
+# ali, e ficará registrado quem encerrou para todos a conversa na aba 'Time'"*.
+# 🔵 Dele: *"possibilidade de silenciar grupos para que não apareçam
+# notificações deles, também nas informações do grupo mesmo, como no WhatsApp"*.
+
+PREFIXO_PARA_TODOS = "encerrou para todos"
+
+
+def _time_da_conversa_se_meu(conversa_id: int, atendente_id: int) -> dict | None:
+    """O time da conversa, SE eu sou membro dele. None = não é de um time meu."""
+    return banco.um(
+        """SELECT t.id, t.nome FROM conversa c JOIN time t ON t.id = c.time_id
+            WHERE c.id = %s
+              AND c.time_id IN (SELECT at.time_id FROM atendente_time at
+                                 WHERE at.atendente_id = %s)""",
+        (conversa_id, atendente_id))
+
+
+def encerrar_para_todos(conversa_id: int, atendente_id: int,
+                        classificacao_id: int | None = None,
+                        comentario: str | None = None) -> dict:
+    """Conclui a conversa de um time MEU, para todos, e registra quem foi.
+
+    🚨 A permissão é ser do TIME da conversa, não estar dentro dela: na aba
+    Time a conversa está sem dono -- exigir "estar na conversa" tornaria o
+    botão inútil exatamente onde ele mora.
+    ⚠️ O evento é o mesmo verbo `encerrou` (o CHECK `ck_evento_conhecido` só
+    aceita verbo conhecido), com texto próprio que começa por
+    `PREFIXO_PARA_TODOS` -- é por ele que o recorte "Encerradas" acha a linha.
+    """
+    t = _time_da_conversa_se_meu(conversa_id, atendente_id)
+    if not t:
+        return {"ok": False, "motivo": "Esta conversa não é de um time seu."}
+    r = encerrar(conversa_id, classificacao_id, comentario,
+                 atendente_id=atendente_id,
+                 texto_evento=f"{PREFIXO_PARA_TODOS} (time {t['nome']})")
+    if not r.get("ok"):
+        return r
+    return {**r, "para_todos": True, "time": t["nome"]}
+
+
+def encerradas_para_todos(atendente_id: int, dias: int = 7) -> list[dict]:
+    """O recorte "Encerradas" da aba Time: as dos MEUS times encerradas para
+    todos nos últimos `dias`, com quem encerrou e quando (a mais recente de
+    cada conversa)."""
+    linhas = banco.varios(
+        """SELECT DISTINCT ON (c.id)
+                  c.id, c.tipo, c.grupo_nome, c.telefone_e164, c.nome_whatsapp,
+                  ct.nome AS contato_nome, t.nome AS time_nome,
+                  m.criada_em AS encerrada_em, a.nome AS encerrada_por
+             FROM mensagem m
+             JOIN conversa c ON c.id = m.conversa_id
+             JOIN time t ON t.id = c.time_id
+             LEFT JOIN contato ct ON ct.id = c.contato_id
+             LEFT JOIN atendente a ON a.id = m.atendente_id
+            WHERE m.evento = 'encerrou'
+              AND m.conteudo LIKE %s
+              AND m.criada_em > now() - make_interval(days => %s)
+              AND c.time_id IN (SELECT at.time_id FROM atendente_time at
+                                 WHERE at.atendente_id = %s)
+         ORDER BY c.id, m.criada_em DESC""",
+        (PREFIXO_PARA_TODOS + "%", int(dias), atendente_id))
+    for r in linhas:
+        r["nome"] = (r.get("grupo_nome") if r.get("tipo") == "grupo" else None) \
+            or r.get("contato_nome") or r.get("nome_whatsapp") or r.get("telefone_e164")
+    return sorted(linhas, key=lambda r: r["encerrada_em"], reverse=True)
+
+
+PRAZOS_DE_SILENCIO = {"8h": "8 hours", "1sem": "7 days", "sempre": None}
+
+
+def silenciar(conversa_id: int, atendente_id: int, prazo: str) -> dict:
+    """Silencia um GRUPO para esta pessoa: 8 horas, 1 semana ou sempre."""
+    if prazo not in PRAZOS_DE_SILENCIO:
+        return {"ok": False, "motivo": "Prazo inválido: 8h, 1sem ou sempre."}
+    c = banco.um("SELECT tipo FROM conversa WHERE id = %s", (conversa_id,))
+    if not c:
+        return {"ok": False, "motivo": "Conversa não encontrada."}
+    if c["tipo"] != "grupo":
+        return {"ok": False, "motivo": "Só dá para silenciar grupo."}
+    intervalo = PRAZOS_DE_SILENCIO[prazo]
+    linha = banco.um(
+        """INSERT INTO conversa_silenciada (atendente_id, conversa_id, ate)
+                VALUES (%s, %s, CASE WHEN %s::text IS NULL THEN NULL
+                                     ELSE now() + %s::interval END)
+           ON CONFLICT (atendente_id, conversa_id)
+           DO UPDATE SET ate = EXCLUDED.ate, criada_em = now()
+           RETURNING ate""",
+        (atendente_id, conversa_id, intervalo, intervalo))
+    return {"ok": True, "ate": linha["ate"] if linha else None}
+
+
+def reativar(conversa_id: int, atendente_id: int) -> dict:
+    banco.executar("DELETE FROM conversa_silenciada WHERE atendente_id = %s "
+                   "AND conversa_id = %s", (atendente_id, conversa_id))
+    return {"ok": True}
+
+
+def silenciadas_de(atendente_id: int | None) -> dict:
+    """{conversa_id: ate} das conversas que ESTA pessoa silenciou e ainda valem.
+
+    ⚠️ Tolera a tabela ainda não criada (migração 135 aplicada à parte): sem
+    ela, nada está silenciado -- a Caixa e o Notificador não podem cair por
+    uma leitura acessória.
+    """
+    if not atendente_id:
+        return {}
+    try:
+        return {r["conversa_id"]: r["ate"] for r in banco.varios(
+            """SELECT conversa_id, ate FROM conversa_silenciada
+                WHERE atendente_id = %s AND (ate IS NULL OR ate > now())""",
+            (atendente_id,))}
+    except Exception as e:  # noqa: BLE001 -- tabela ausente antes da 135
+        if "conversa_silenciada" in str(e):
+            return {}
+        raise

@@ -111,65 +111,62 @@ def _lista(valor: str | None) -> str:
     return ", ".join(p for p in partes if p)
 
 
-def enviar(conta_id: int, para: str, assunto: str, corpo: str,
-           atendente_id: int | None = None,
-           responder_a: int | None = None,
-           cc: str | None = None, cco: str | None = None,
-           html: str | None = None, anexos: list[str] | None = None) -> dict:
-    """Manda UMA mensagem. Devolve o id do Gmail, para casar depois.
+def thread_de(responder_a: int | None) -> str | None:
+    """A conversa do Gmail em que a resposta entra (ou None)."""
+    if not responder_a:
+        return None
+    alvo = banco.um("SELECT thread_externa FROM email_mensagem WHERE id = %s", (responder_a,))
+    return alvo["thread_externa"] if alvo else None
 
-    `responder_a` é o id de uma mensagem nossa: quando vem, a resposta entra
-    na MESMA conversa do Gmail (thread), em vez de abrir uma nova -- que é o
-    que faz o cliente ver "Re:" no lugar certo.
+
+def montar(conta: dict, para: str, assunto: str, corpo: str,
+           atendente_id: int | None = None, responder_a: int | None = None,
+           cc: str | None = None, cco: str | None = None, html: str | None = None,
+           anexos: list[str] | None = None, inline: list[dict] | None = None,
+           exigir_destino: bool = True) -> EmailMessage:
+    """Monta a mensagem MIME -- a mesma para enviar e para o rascunho do Gmail.
+
+    🆕 09/12 (E4): separada do envio para o rascunho sincronizado usar a
+    MESMA montagem (assinatura, resposta no fio, anexos). E duas coisas novas:
+    - o HTML do compositor passa pelo `email_html.seguro` (a barra de
+      formatação produz HTML; script, evento e link `javascript:` não saem);
+    - `inline`: imagens no corpo, `[{"id": <anexo>, "cid": "img1"}]`, que o
+      HTML referencia como `<img src="cid:img1">` e vão como parte relacionada.
+    ⚠️ O rascunho pode ainda não ter destinatário nem assunto
+    (`exigir_destino=False`); o envio exige os dois.
     """
+    from . import email_html
     para = (para or "").strip()
-    if "@" not in para:
-        raise EnvioRecusado("Destinatário inválido.")
-    if not (assunto or "").strip():
-        raise EnvioRecusado("Escreva um assunto.")
-    if len(corpo or "") > TETO_CORPO:
+    if exigir_destino:
+        if "@" not in para:
+            raise EnvioRecusado("Destinatário inválido.")
+        if not (assunto or "").strip():
+            raise EnvioRecusado("Escreva um assunto.")
+    if len(corpo or "") > TETO_CORPO or len(html or "") > TETO_CORPO * 3:
         raise EnvioRecusado("Mensagem longa demais.")
 
-    conta = banco.um(
-        "SELECT id, endereco, refresh_token FROM email_conta "
-        " WHERE id = %s AND ativa", (conta_id,))
-    if not conta:
-        raise EnvioRecusado("Caixa não conectada.")
-
     html_assinatura, imagem = _assinatura(atendente_id)
-
     msg = EmailMessage()
-    msg["To"] = para
+    if para:
+        msg["To"] = para
     msg["From"] = conta["endereco"]          # sempre o dono do token
-
     if _lista(cc):
         msg["Cc"] = _lista(cc)
-
-    # 🚨 `Bcc` NÃO VIAJA no e-mail entregue. O servidor lê o cabeçalho para
-    # decidir para quem mandar e o REMOVE antes da entrega -- é isso que faz a
-    # cópia ser oculta. Tratá-lo como Cc mostraria a lista a todo mundo, que é
-    # o oposto do que quem usa Cco quer.
     if _lista(cco):
         msg["Bcc"] = _lista(cco)
-    msg["Subject"] = assunto.strip()
+    msg["Subject"] = (assunto or "").strip()
 
-    thread = None
     if responder_a:
         alvo = banco.um(
             "SELECT id_externo, thread_externa, assunto FROM email_mensagem "
             " WHERE id = %s", (responder_a,))
         if alvo:
-            thread = alvo["thread_externa"]
-            # 🚨 `In-Reply-To` é o que faz o cliente ver a resposta ENCAIXADA
-            # na conversa. Sem ele o Gmail abre fio novo e a pessoa perde o
-            # contexto do que ela mesma escreveu.
+            # O id do Gmail não é o Message-ID RFC; o Gmail aceita a resposta
+            # pelo threadId -- os cabeçalhos ficam por compatibilidade.
             msg["In-Reply-To"] = f"<{alvo['id_externo']}>"
             msg["References"] = f"<{alvo['id_externo']}>"
 
-    # 🚨 O EDITOR MANDA HTML. Quando vier, ele É o corpo; `corpo` continua
-    # sendo a versão em texto, para quem lê e-mail sem HTML -- e são as duas
-    # partes da MESMA mensagem, não duas mensagens.
-    corpo_html = html or (corpo or "").replace("\n", "<br>")
+    corpo_html = email_html.seguro(html) if html else (corpo or "").replace("\n", "<br>")
     cid = None
     if imagem:
         cid = make_msgid()
@@ -178,27 +175,58 @@ def enviar(conta_id: int, para: str, assunto: str, corpo: str,
     msg.set_content(corpo or "")             # versão texto, para quem não lê HTML
     msg.add_alternative(
         f"<div>{corpo_html}</div><br>{html_assinatura}", subtype="html")
-
+    parte_html = msg.get_payload()[1]
     if imagem and cid:
         tipo, _ = mimetypes.guess_type(imagem.name)
         principal, _, sub = (tipo or "image/png").partition("/")
-        # A imagem vai DENTRO do e-mail: link externo o destinatário pode não
-        # carregar, e `data:` URI o Gmail remove.
-        msg.get_payload()[1].add_related(
-            imagem.read_bytes(), maintype=principal, subtype=sub, cid=cid)
+        parte_html.add_related(imagem.read_bytes(), maintype=principal, subtype=sub, cid=cid)
+    for item in inline or []:
+        ref = "".join(ch for ch in str(item.get("cid") or "") if ch.isalnum() or ch in "._-")
+        if not ref:
+            raise EnvioRecusado("Imagem do corpo sem identificador.")
+        arquivo = _resolver_anexos([item.get("id")])[0]
+        tipo, _ = mimetypes.guess_type(arquivo.name)
+        principal, _, sub = (tipo or "image/png").partition("/")
+        if principal != "image":
+            raise EnvioRecusado("Só imagem vai no corpo do e-mail.")
+        parte_html.add_related(arquivo.read_bytes(), maintype=principal, subtype=sub,
+                               cid=f"<{ref}>", filename=arquivo.name)
 
-    # ⚠️ Os anexos entram DEPOIS da assinatura embutida: `add_attachment`
-    # transforma a mensagem em `multipart/mixed`, e fazer isso antes deixaria
-    # a imagem da assinatura fora do bloco `related` -- ela sumiria.
     for arquivo in _resolver_anexos(anexos):
         tipo, _ = mimetypes.guess_type(arquivo.name)
         principal, _, sub = (tipo or "application/octet-stream").partition("/")
         msg.add_attachment(arquivo.read_bytes(), maintype=principal,
                            subtype=sub or "octet-stream",
                            filename=arquivo.name)
+    return msg
 
+
+def enviar(conta_id: int, para: str, assunto: str, corpo: str,
+           atendente_id: int | None = None,
+           responder_a: int | None = None,
+           cc: str | None = None, cco: str | None = None,
+           html: str | None = None, anexos: list[str] | None = None,
+           inline: list[dict] | None = None) -> dict:
+    """Manda UMA mensagem. Devolve o id do Gmail, para casar depois.
+
+    `responder_a` é o id de uma mensagem nossa: quando vem, a resposta entra
+    na MESMA conversa do Gmail (thread), em vez de abrir uma nova -- que é o
+    que faz o cliente ver "Re:" no lugar certo.
+    """
+    # 🆕 09/12: `via` entrou na leitura -- a caixa pendurada pela delegação não
+    # tem refresh token e o `_token_de_acesso` escolhe o caminho por ele.
+    conta = banco.um(
+        "SELECT id, endereco, refresh_token, via FROM email_conta "
+        " WHERE id = %s AND ativa", (conta_id,))
+    if not conta:
+        raise EnvioRecusado("Caixa não conectada.")
+
+    msg = montar(conta, para, assunto, corpo, atendente_id=atendente_id,
+                 responder_a=responder_a, cc=cc, cco=cco, html=html,
+                 anexos=anexos, inline=inline)
     bruto = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     corpo_envio = {"raw": bruto}
+    thread = thread_de(responder_a)
     if thread:
         corpo_envio["threadId"] = thread
 
@@ -209,8 +237,7 @@ def enviar(conta_id: int, para: str, assunto: str, corpo: str,
     if r.status_code != 200:
         log.warning("envio recusado: HTTP %s", r.status_code)
         raise EnvioRecusado(f"O Gmail recusou o envio ({r.status_code}).")
-
     enviado = r.json()
-    log.info("e-mail enviado para %s (id %s)", para, enviado.get("id"))
+    log.info("e-mail enviado para %s (id %s)", (para or "").strip(), enviado.get("id"))
     return {"ok": True, "id_externo": enviado.get("id"),
             "thread": enviado.get("threadId")}

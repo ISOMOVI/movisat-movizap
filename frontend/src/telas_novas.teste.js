@@ -12,6 +12,7 @@ import { mount } from '@vue/test-utils'
 
 let respostas
 let puts
+let blobs = []
 
 vi.mock('./api/cliente.js', () => ({
   api: {
@@ -25,7 +26,7 @@ vi.mock('./api/cliente.js', () => ({
     post: () => Promise.resolve({ ok: true }),
     del: () => Promise.resolve({ ok: true }),
   },
-  pedirBlob: () => Promise.resolve(new Blob()),
+  pedirBlob: (rota) => { blobs.push(rota); return Promise.resolve(new Blob()) },
   definirToken: () => {},
   temToken: () => true,
   quandoPerderSessao: () => {},
@@ -202,9 +203,23 @@ describe('CFG_10.1 — Minha conta', () => {
     respostas['/api/eu/perfil'] = { ...estadoPadrao()['/api/eu/perfil'], tem_foto: true }
     const w = mount(MinhaConta)
     await assentar(w)
-    const img = w.find('img')
-    expect(img.exists()).toBe(true)
-    expect(img.attributes('src')).toContain('/api/atendentes/7/foto')
+    /* 🆕 09/12: a trava prendia o DEFEITO -- `<img src="/api/atendentes/7/foto">`
+       volta 401 no navegador (a rota exige `Bearer` e `src` não manda
+       cabeçalho; latente porque 0 de 9 atendentes tinha foto). Agora a foto
+       é pedida COM o token (`pedirBlob`) e a imagem recebe o endereço local. */
+    const antes = URL.createObjectURL
+    URL.createObjectURL = () => 'blob:foto-7'
+    blobs = []
+    try {
+      const w2 = mount(MinhaConta)
+      await assentar(w2)
+      expect(blobs).toContain('/api/atendentes/7/foto')
+      const img = w2.find('img')
+      expect(img.exists()).toBe(true)
+      expect(img.attributes('src')).toBe('blob:foto-7')
+    } finally {
+      URL.createObjectURL = antes
+    }
   })
 
   it('o tipo de envio usa a MESMA rota da CFG_6.1', async () => {

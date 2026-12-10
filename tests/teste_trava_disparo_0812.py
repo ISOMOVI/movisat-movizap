@@ -51,7 +51,8 @@ TEXTO_UNICO = "Texto que ninguém mandou antes, só para o teste 0812."
 # Parada às 11:01 de 08/12 e só tocada pela Claudia às 11:05:02 (medido).
 CONVERSA_PARADA = 147139
 FRASE = "Envio pausado para proteger o número: teste."
-LIMITES = {"mesmo_texto": 5, "reativacao": 10, "janela_min": 10}
+# 09/12: a regra "mesma mensagem" (por caracteres) saiu, por decisão dele.
+LIMITES = {"reativacao": 10, "janela_min": 10}
 
 
 def _as(h: int, m: int, s: int = 0, dia: int = 8, mes: int = 12) -> datetime:
@@ -90,10 +91,55 @@ def test_regra_barra_so_alvo_novo_no_limite():
     assert trava_disparo.barra(False, 50, 5) is False  # mesma conversa de novo
 
 
-def test_texto_curto_nao_conta_como_mesma_mensagem():
-    assert trava_disparo._texto_conta("Bom dia!") is False
-    assert trava_disparo._texto_conta(BOM_DIA) is True
-    assert trava_disparo._texto_conta("") is False
+# ------------------------------------------------ T1, o ritmo (09/12) -------
+# 🔵 Dele: *"o problema não é o agente ter conversas, é disparar mensagens mais
+# do 4 no mesmo instante"*. 📏 Pico normal em 30 dias: 4 em 5 s por atendente,
+# 6 em 10 s na conta. O 5º ESPERA -- nunca recusa.
+
+@pytest.fixture
+def ritmo_limpo(monkeypatch):
+    import collections
+    monkeypatch.setattr(trava_disparo, "_ritmo_atendente",
+                        collections.defaultdict(collections.deque))
+    monkeypatch.setattr(trava_disparo, "_ritmo_conta", collections.deque())
+
+
+def test_ritmo_o_quarto_passa_o_quinto_espera(ritmo_limpo):
+    fila = trava_disparo._ritmo_atendente[CLAUDIA]
+    for s in (0.0, 0.5, 1.0, 1.5):
+        assert trava_disparo.espera_do_ritmo(CLAUDIA, s) == 0
+        fila.append(s)
+        trava_disparo._ritmo_conta.append(s)
+    espera = trava_disparo.espera_do_ritmo(CLAUDIA, 2.0)
+    assert 2.9 <= espera <= 3.1, espera          # vaga abre aos 5,0 s
+
+
+def test_ritmo_depois_da_janela_libera(ritmo_limpo):
+    fila = trava_disparo._ritmo_atendente[CLAUDIA]
+    fila.extend([0.0, 0.1, 0.2, 0.3])
+    assert trava_disparo.espera_do_ritmo(CLAUDIA, 5.2) == 0
+
+
+def test_ritmo_da_conta_inteira(ritmo_limpo):
+    # 6 envios de pessoas diferentes em 10 s: o 7º do número espera.
+    trava_disparo._ritmo_conta.extend([0, 1, 2, 3, 4, 5])
+    assert trava_disparo.espera_do_ritmo(ALINE, 6.0) > 0
+
+
+def test_ritmo_nunca_recusa_passado_o_teto(ritmo_limpo, monkeypatch):
+    monkeypatch.setattr(trava_disparo, "ESPERA_MAXIMA_S", 0.2)
+    import time as _t
+    agora = _t.monotonic()
+    trava_disparo._ritmo_atendente[CLAUDIA].extend([agora] * 4)
+    esperou = trava_disparo.esperar_vez(CLAUDIA)
+    assert 0.15 <= esperou < 1.5, esperou
+    assert len(trava_disparo._ritmo_atendente[CLAUDIA]) == 5, "o envio saiu e foi contado"
+
+
+def test_a_regra_por_caracteres_saiu():
+    assert not hasattr(trava_disparo, "mesmo_texto")
+    assert not hasattr(trava_disparo, "_texto_conta")
+    assert "mesmo_texto" not in trava_disparo.parametros()
 
 
 def test_atendente_nulo_nunca_e_conferido():
@@ -104,9 +150,7 @@ def test_atendente_nulo_nunca_e_conferido():
 # --------------------------------------------------------- replay de 08/12
 
 def test_replay_as_contagens_batem_com_a_medicao():
-    assert len(trava_disparo.mesmo_texto(CLAUDIA, BOM_DIA, 10, _as(10, 58))) == 2
     assert len(trava_disparo.retomadas(CLAUDIA, 10, _as(10, 58))) == 5
-    assert len(trava_disparo.mesmo_texto(CLAUDIA, BOM_DIA, 10, _as(10, 58, 57))) == 5
     assert len(trava_disparo.retomadas(CLAUDIA, 10, _as(11, 1))) == 22
 
 
@@ -115,10 +159,15 @@ def test_replay_antes_do_limite_passava(limites):
                                   agora=_as(10, 58), avisar=False) is None
 
 
-def test_replay_a_mesma_mensagem_seria_barrada_as_10_58_58(limites):
+def test_replay_09_12_as_frias_barram_as_10_59_22(limites):
+    """📏 Medido em 09/12 com a regra nova: sem a "mesma mensagem", a regra das
+    conversas paradas pega 08/12 às 10:59:22 (11 mensagens de 58), e não às
+    10:58:58 -- aquele horário era da regra que saiu."""
+    assert trava_disparo.conferir(CONVERSA_PARADA, CLAUDIA, BOM_DIA,
+                                  agora=_as(10, 59, 21), avisar=False) is None
     frase = trava_disparo.conferir(CONVERSA_PARADA, CLAUDIA, BOM_DIA,
-                                   agora=_as(10, 58, 57), avisar=False)
-    assert frase and "esta mesma mensagem já foi para 5 conversas" in frase
+                                   agora=_as(10, 59, 22), avisar=False)
+    assert frase and "você retomou 10 conversas que estavam paradas" in frase
     assert "tente de novo em" in frase and " 0 min" not in frase
 
 
@@ -170,11 +219,11 @@ def test_pico_normal_de_retomada_passa():
     assert trava_disparo.barra(True, n, trava_disparo.LIMITE_REATIVACAO) is False
 
 
-def test_recado_de_fim_de_expediente_para_ativos_passa():
+def test_recado_de_fim_de_expediente_para_ativos_passa(limites):
     # Ludmila, 16/11 17:59:57: o mesmo texto para clientes que tinham escrito.
-    n = len(trava_disparo.mesmo_texto(LUDMILA, FIM_DE_EXPEDIENTE, 10,
-                                      _as(17, 59, 57, dia=16, mes=11)))
-    assert n < trava_disparo.LIMITE_MESMO_TEXTO
+    # 09/12: sem a regra por caracteres, o que conta é ela NÃO retomar paradas.
+    assert len(trava_disparo.retomadas(LUDMILA, 10, _as(17, 59, 57, dia=16, mes=11))) \
+        < trava_disparo.LIMITE_REATIVACAO
 
 
 # ------------------------------------------------------- falhas da trava
@@ -184,14 +233,13 @@ def test_falha_ao_consultar_libera_o_envio(monkeypatch):
         raise RuntimeError("banco engasgou")
 
     monkeypatch.setattr(trava_disparo, "retomadas", quebra)
-    monkeypatch.setattr(trava_disparo, "mesmo_texto", quebra)
+    monkeypatch.setattr(trava_disparo, "esta_parada", quebra)
     assert trava_disparo.conferir(CONVERSA_PARADA, CLAUDIA, BOM_DIA,
                                   agora=_as(11, 1), avisar=False) is None
 
 
 def test_config_invalido_cai_no_padrao(monkeypatch):
-    padrao = {"mesmo_texto": trava_disparo.LIMITE_MESMO_TEXTO,
-              "reativacao": trava_disparo.LIMITE_REATIVACAO,
+    padrao = {"reativacao": trava_disparo.LIMITE_REATIVACAO,
               "janela_min": trava_disparo.JANELA_PADRAO_MIN}
     for valor in ("dez", "0", "-3"):
         monkeypatch.setattr(trava_disparo.banco, "um",
@@ -212,7 +260,7 @@ def test_aviso_que_falha_nao_derruba_a_recusa(monkeypatch, whatsapp_explode):
         return real_um(sql, params)
 
     monkeypatch.setattr(trava_disparo.banco, "um", um_sem_aviso_anterior)
-    trava_disparo._avisar_dono("mesmo_texto", CLAUDIA, 5, 10, _as(10, 58, 58))
+    trava_disparo._avisar_dono("reativacao", CLAUDIA, 10, 10, _as(10, 59, 22))
     assert len(whatsapp_explode) == 1, "tentou avisar uma vez"
     assert gravou == [], "aviso que nao saiu nao marca o silencio de 60 min"
 
@@ -247,7 +295,7 @@ def test_responder_barrado_nao_envia_nem_assume(trava_fechada, whatsapp_explode)
     r = conversas.responder(cid, "teste da trava", CLAUDIA)
     assert r == {"ok": False, "motivo": FRASE, "trava_disparo": True}
     assert trava_fechada == [(cid, CLAUDIA, "teste da trava")], \
-        "o texto tem de chegar na trava: e ele que a regra da mesma mensagem compara"
+        "o texto tem de chegar na trava (a assinatura de `conferir` segue com ele)"
     assert whatsapp_explode == []
     dono = banco.um("SELECT atendente_id FROM conversa WHERE id = %s", (cid,))
     assert dono["atendente_id"] is None, "envio barrado tornou a atendente dona"

@@ -191,6 +191,26 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `CAD_1.2` | Contatos | `/cadastro/contatos` | `cadastro` | 1 |
 | `CAD_2.1` | Atendentes | `/cadastro/atendentes` | `equipe` | 1 |
 | `CAD_2.2` | Times | `/cadastro/times` | `equipe` | 1 |
+| `REC_1.1` | Resumo (Financeiro) | `/financeiro/resumo` | `owner` | 1 |
+| `CAR_1.1` | Contas a Receber | `/financeiro/contas-a-receber` | `owner` | 1 |
+| `CAR_1.2` | Gerar Contas a Receber | `/financeiro/contas-a-receber/gerar` | `owner` | 1 |
+| `COB_1.1` | Cobrança | `/financeiro/cobranca` | `owner` | 1 |
+| `FIN_1.1` | Conferência de Fechamento | `/financeiro/conferencia` | `owner` | 1 |
+| `COB_2.1` | Regras de Cobrança | `/financeiro/regras-de-cobranca` | `owner` | 1 |
+| `FIN_3.1` | Gastos | `/financeiro/gastos` | `owner` | 1 |
+| `CTR_2.1` | Resumo (Contratual) | `/contratual/resumo` | `owner` | 1 |
+| `CTR_1.1` | Gestão de Contratos | `/contratual/gestao` | `owner` | 1 |
+| `CTR_2.2` | Movimentação | `/contratual/movimentacao` | `owner` | 1 |
+| `CTR_2.3` | Auditoria de Contratos | `/contratual/auditoria` | `owner` | 1 |
+| `CAD_3.1` | Resumo (Cadastro) | `/cadastro/resumo` | `owner` | 1 |
+| `CAD_3.2` | Empresas e Pessoas | `/cadastro/empresas` | `owner` | 1 |
+| `CAD_3.3` | Parceiros | `/cadastro/parceiros` | `owner` | 1 |
+| `CAD_3.4` | Interno | `/cadastro/interno` | `owner` | 1 |
+| `EST_1.1` | Resumo (Estoque) | `/estoque/resumo` | `owner` | 1 |
+| `EST_1.2` | Compras (Estoque) | `/estoque/compras` | `owner` | 1 |
+| `EST_1.3` | Inventário (Estoque) | `/estoque/inventario` | `owner` | 1 |
+| `EST_1.4` | Base tecnológica (Estoque) | `/estoque/base` | `owner` | 1 |
+| `EST_1.5` | Relatórios (Estoque) | `/estoque/relatorios` | `owner` | 1 |
 | `CFG_0.1` | Configurações | `/config` | `atendimento` | 1 |
 | `CFG_1.1` | Canais | `/config/canais` | `owner` | 1 |
 | `CFG_2.1` | IA — prompt | `/config/ia/prompt` | `owner` | 1 |
@@ -296,6 +316,26 @@ O campo **`icone`** deste registro é o que o menu desenha, e ele é **a fonte
 | `CAD_1.2` Contatos | `bi-person-lines-fill` | menu |
 | `CAD_2.1` Atendentes | `bi-people` | menu |
 | `CAD_2.2` Times | `bi-diagram-2` | menu |
+| `REC_1.1` Resumo (Financeiro) | `bi-graph-up` | menu (migrada do FPSL, 09/12) |
+| `CAR_1.1` Contas a Receber | `bi-receipt` | menu (migrada do FPSL, 09/12) |
+| `CAR_1.2` Gerar Contas a Receber | `bi-file-earmark-plus` | menu (migrada do FPSL, 09/12) |
+| `COB_1.1` Cobrança | `bi-cash-stack` | menu (migrada do FPSL, 09/12) |
+| `FIN_1.1` Conferência de Fechamento | `bi-clipboard-check` | menu (migrada do FPSL, 09/12) |
+| `COB_2.1` Regras de Cobrança | `bi-bell` | menu (09/12, nova) |
+| `FIN_3.1` Gastos | `bi-wallet2` | menu (09/12, nova) |
+| `CTR_2.1` Resumo (Contratual) | `bi-graph-up` | menu (migrada do FPSL, 09/12) |
+| `CTR_1.1` Gestão de Contratos | `bi-file-earmark-text` | menu (migrada do FPSL, 09/12) |
+| `CTR_2.2` Movimentação | `bi-arrow-left-right` | menu (migrada do FPSL, 09/12) |
+| `CTR_2.3` Auditoria de Contratos | `bi-search` | menu (migrada do FPSL, 09/12) |
+| `CAD_3.1` Resumo (Cadastro) | `bi-graph-up` | menu (migrada do FPSL, 09/12) |
+| `CAD_3.2` Empresas e Pessoas | `bi-buildings` | menu (migrada do FPSL, 09/12) |
+| `CAD_3.3` Parceiros | `bi-person-badge` | menu (migrada do FPSL, 09/12) |
+| `CAD_3.4` Interno | `bi-house-gear` | menu (migrada do FPSL, 09/12) |
+| `EST_1.1` Resumo (Estoque) | `bi-box-seam` | menu (09/12, nova) |
+| `EST_1.2` Compras (Estoque) | `bi-cart-plus` | menu (09/12, nova) |
+| `EST_1.3` Inventário (Estoque) | `bi-clipboard-data` | menu (09/12, nova) |
+| `EST_1.4` Base tecnológica (Estoque) | `bi-cpu` | menu (09/12, nova) |
+| `EST_1.5` Relatórios (Estoque) | `bi-bar-chart` | menu (09/12, nova) |
 | `CFG_0.1` Configurações | `bi-sliders` | menu |
 | `CFG_1.1` Canais | `bi-whatsapp` | aba |
 | `CFG_2.1` IA — prompt | `bi-robot` | aba |
@@ -589,7 +629,7 @@ passará por essa tela."*
 
 | o quê | onde |
 |---|---|
-| a tela | `TEC_1.1`, `/tecnicos`, permissão `atendimento`, grupo **Atendimento**, logo depois da `ORC_1.1` |
+| a tela | `TEC_1.1`, `/tecnicos`, permissão `atendimento`, grupo **Cadastro › Operação** desde 09/12 (era Atendimento), logo depois da `ORC_1.1` |
 | a chave da escrita | `TEC_1.2`, `aba_de: TEC_1.1`, permissão **`equipe`** — que é exatamente owner + admin |
 | módulo novo | `TEC`, registrado em `GRUPO_PELO_PREFIXO` e em `tests/teste_telas.py` |
 
@@ -856,3 +896,40 @@ dinheiro e gera o arquivo que vai ao Procfy.
 ⚠️ **26/11: a `ATD_7.1` entrou**, com o cabeçalho no padrão (`G2`) — `tela__cabecalho`, `<h1>`, `AjudaDaTela` e o chip do código. São **28 das 41** telas com ajuda.
 
 🚨 **E a faixa de cobertura dela virou o texto do balão.** Era um `aviso--info` de linha inteira, todo dia, dizendo uma coisa que se aprende uma vez: *"aparece aqui o que foi agendado por este painel; serviço combinado por fora, ou marcado direto no Harmonit, não entra nesta lista"*. A frase é a MESMA, e há teste que prende que ela continua no DOM — texto que se recolhe não é texto que se perde.
+
+
+## 🆕 09/12/2026 — os grupos migrados do FPSL (Financeiro, Contratual, Cadastro)
+
+🔵 Dele: *"devem seguir o estilo do painel movizap"*; *"abrir inicialmente
+somente para o owner e depois irem para a tela de permissões de visualização,
+que deve ter botão de salvar por página e não por linha"*; *"escrita já"*.
+
+- As 13 telas nascem `owner` e entram SOZINHAS na `CFG_15.1` (uma página por
+  grupo: `permissao_paineis.GRUPOS_CONCEDIVEIS`).
+- O FPSL continua dono do dado e da regra. A tela chama `/api/fpsl/<caminho>`
+  (`frontend/src/api/fpsl.js`) e o backend repassa a `<FPSL>/painel/api/<caminho>`
+  com `X-Ponte-Key` e `X-Ponte-Usuario` (`movizap/ponte_painel_fpsl.py`, lista
+  FECHADA de prefixos por tela). No FPSL, quem chega pela ponte grava como
+  `movizap:<nome>` (`fpsl_weso/painel/auth.py::_usuario_da_ponte`) e não alcança
+  a gestão de usuários de lá.
+- `FIN_2.1` (Fechamento Técnicos do FPSL) NÃO migrou: extinta por ele em 09/12,
+  substituída pelo painel do MoviZap.
+- Códigos do Cadastro viraram `CAD_3.x` (os `CAD_2.x` do FPSL colidem com
+  Atendentes e Times).
+
+## 🆕 09/12 — Orçamentos, Técnicos e Ligações no "Cadastro"
+
+🔵 Dele: *"itens 'Orçamentos', 'Técnicos', 'Ligações' devem ir para o
+'Cadastro'"*. `ORC_1.1`, `TEC_1.1` (com a aba `TEC_1.2`) e `LIG_1.1` passaram
+para o grupo "Cadastro", subgrupo "Operação". A permissão continua
+`atendimento`: quem via continua vendo; elas NÃO entram na página "Cadastro"
+da `CFG_15.1`, que concede só tela que nasce owner.
+
+## 🆕 09/12 — o grupo Estoque (EST_1.1 a EST_1.5)
+
+🔵 Dele: *"seguindo a mesma lógica das demais, para FPSL criar: Estoque ›
+Resumo, Compras, Inventário, Base tecnológica, Relatórios, e já migrar acesso
+para o MoviZap"*. Dados no FPSL (`/painel/api/estoque`, doc dono
+`docs/fpsl/36_Estoque.md`), pela passagem `/api/fpsl/estoque`. Nascem `owner`,
+página "Estoque" na `CFG_15.1`. Padrão dele para as cinco: cabeçalho + grade +
+ficha na gaveta, **sem cartões no topo**.

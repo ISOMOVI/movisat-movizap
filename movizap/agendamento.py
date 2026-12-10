@@ -299,6 +299,69 @@ def levar_ao_harmonit(agendamento_id: int, *, cfg: dict | None = None) -> dict:
             "quantas_foram": len(bons), "erro": erros or None}
 
 
+def tentar_de_novo_no_harmonit(agendamento_id: int, *, cfg: dict | None = None) -> dict:
+    """🆕 09/12 (noite): o "Tentar de novo" da faixa "Precisa de você".
+
+    🚨 SÓ AS OS QUE AINDA NÃO TÊM COMPROMISSO NO HARMONIT. Repetir o
+    `levar_ao_harmonit` inteiro criaria um SEGUNDO compromisso nas OS que já
+    foram -- é o defeito dos compromissos em dobro (#2248/#2186). A OS que já
+    tem `harmonit_agendamento_id` no rastro (migração 112) não é tocada.
+
+    ⚠️ Cancelado não volta ao Harmonit; com o interruptor desligado, nada vai.
+    Devolve o mesmo formato de `levar_ao_harmonit`, com `pendentes`.
+    """
+    if not escreve_no_harmonit(cfg):
+        return {"ligado": False, "resultados": [], "pendentes": 0}
+    linha = por_id(agendamento_id)
+    if not linha:
+        raise ValueError("agendamento não encontrado")
+    if linha.get("estado") == "cancelado" or linha.get("cancelado_em"):
+        raise ValueError("agendamento cancelado não volta ao Harmonit")
+    pendentes = [r["numero_os"] for r in banco.varios(
+        "SELECT numero_os FROM agendamento_os "
+        " WHERE agendamento_id = %s AND harmonit_agendamento_id IS NULL "
+        " ORDER BY numero_os", (agendamento_id,))]
+    if not pendentes:
+        banco.executar("UPDATE agendamento SET harmonit_erro = NULL WHERE id = %s",
+                       (agendamento_id,))
+        return {"ligado": True, "resultados": [], "pendentes": 0,
+                "quantas_foram": 0, "erro": None}
+    contato = banco.um(
+        """SELECT ct.harmonit_tecnico_id,
+                  (SELECT e164 FROM contato_telefone
+                    WHERE contato_id = ct.id
+                    ORDER BY principal DESC, id LIMIT 1) AS e164
+             FROM contato ct WHERE ct.id = %s""",
+        (linha["tecnico_contato_id"],)) or {}
+    resultados = [fpsl_ponte.agendar_tecnico(
+        numero_os=n, inicio=linha["inicio"], fim=linha["fim"],
+        tecnico_telefone=contato.get("e164"),
+        tecnico_id=contato.get("harmonit_tecnico_id"),
+        tecnico_nome=linha.get("tecnico_nome")) for n in pendentes]
+    for r in resultados:
+        if r.get("ok"):
+            banco.executar(
+                "UPDATE agendamento_os "
+                "   SET harmonit_agendamento_id = %s, harmonit_vinculo_id = %s, "
+                "       vinculo_criado = %s, harmonit_em = now() "
+                " WHERE agendamento_id = %s AND numero_os = %s",
+                (r.get("agendamento_id"), r.get("vinculo_id"),
+                 bool(r.get("vinculo_criado")), agendamento_id, r.get("numero_os")))
+    bons = [r for r in resultados if r.get("ok")]
+    erros = "; ".join(f"OS {r.get('numero_os')}: {r.get('motivo')}"
+                      for r in resultados if not r.get("ok"))
+    # O primeiro id que já existia continua; só preenche se estava vazio.
+    banco.executar(
+        "UPDATE agendamento SET "
+        "  harmonit_agendamento_id = COALESCE(harmonit_agendamento_id, %s), "
+        "  harmonit_em = CASE WHEN %s THEN now() ELSE harmonit_em END, "
+        "  harmonit_erro = %s WHERE id = %s",
+        (bons[0]["agendamento_id"] if bons else None, bool(bons),
+         erros or None, agendamento_id))
+    return {"ligado": True, "resultados": resultados, "pendentes": len(pendentes),
+            "quantas_foram": len(bons), "erro": erros or None}
+
+
 def levar_endereco_ao_harmonit(agendamento_id: int, *,
                                cfg: dict | None = None) -> dict:
     """Grava o endereço do compromisso nas OS dele, no Harmonit.

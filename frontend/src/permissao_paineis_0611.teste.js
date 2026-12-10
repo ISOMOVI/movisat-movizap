@@ -168,7 +168,12 @@ describe('a grade da aba CFG_15.1', () => {
   })
 })
 
-describe('gravar', () => {
+/* 🆕 09/12 (Fase 1): SALVAR POR PÁGINA, NÃO POR LINHA. 🔵 Dele: *"tela de
+   permissões de visualização, que deve ter botão de salvar por página e não
+   por linha"*. As travas de 06/11 continuam valendo no que não mudou (marcar
+   não grava, estado completo, lista vazia, redesenhar da resposta, desfazer
+   sem rota) -- só a unidade de gravação passou da linha para a página. */
+describe('gravar (por página, 09/12)', () => {
   it('🚨 marcar a caixa NÃO grava — a linha fica pendente', async () => {
     const tela = await montarTela()
     const linha = linhaDa(tela, 'Erika')
@@ -178,52 +183,45 @@ describe('gravar', () => {
     expect(tela.find('.aviso--atencao').text()).toContain('1 linha alterada')
   })
 
-  it('o botão manda o ESTADO COMPLETO da linha, e não o clique', async () => {
-    // 🚨 É isso que faz desmarcar revogar de verdade.
+  it('o botão da PÁGINA manda o estado completo das linhas, num envio só', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    const linha = linhaDa(tela, 'Erika')
-    const caixas = linha.findAll('input[type="checkbox"]')
+    const caixas = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
     await caixas[0].setValue(false)   // tira PNL_1.1
     await caixas[2].setValue(true)    // põe PNL_1.3
     estado.respostas.put = grade(['PNL_1.3'])
-    await linha.find('button.botao').trigger('click')
+    await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
     expect(estado.enviados).toHaveLength(1)
-    expect(estado.enviados[0].corpo.atendente_id).toBe(123)
-    expect(estado.enviados[0].corpo.codigos).toEqual(['PNL_1.3'])
+    expect(estado.enviados[0].url).toBe('/api/config/permissao-paineis/pagina')
+    expect(estado.enviados[0].corpo.grupo).toBe('Painéis')
+    expect(estado.enviados[0].corpo.linhas).toEqual([{ atendente_id: 123, codigos: ['PNL_1.3'] }])
   })
 
   it('lista vazia é gravada — "nenhum painel" não é campo faltando', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    const linha = linhaDa(tela, 'Erika')
-    await linha.findAll('input[type="checkbox"]')[0].setValue(false)
+    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(false)
     estado.respostas.put = grade([])
-    await linha.find('button.botao').trigger('click')
+    await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
-    expect(estado.enviados[0].corpo.codigos).toEqual([])
+    expect(estado.enviados[0].corpo.linhas[0].codigos).toEqual([])
   })
 
   it('redesenha do que o SERVIDOR devolveu, e não do que mandou', async () => {
-    // ⚠️ O servidor devolve algo diferente de propósito: a tela tem de mostrar
-    // a resposta. Confiar no próprio palpite é como `M12` começa.
     const tela = await montarTela()
-    const linha = linhaDa(tela, 'Erika')
-    await linha.findAll('input[type="checkbox"]')[0].setValue(true)
+    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
     estado.respostas.put = grade(['PNL_1.2'])
-    await linha.find('button.botao').trigger('click')
+    await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
     const depois = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
     expect(depois[0].element.checked).toBe(false)
     expect(depois[1].element.checked).toBe(true)
-    // E a linha deixa de estar pendente: o rascunho foi semeado da resposta.
     expect(linhaDa(tela, 'Erika').classes()).not.toContain('perm__linha--pendente')
   })
 
-  it('desfazer volta ao que está gravado, sem chamar a rota', async () => {
+  it('desfazer volta a página ao que está gravado, sem chamar a rota', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    const linha = linhaDa(tela, 'Erika')
-    await linha.findAll('input[type="checkbox"]')[2].setValue(true)
-    await linhaDa(tela, 'Erika').find('.perm__desfazer').trigger('click')
+    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[2].setValue(true)
+    await tela.find('.perm__desfazer').trigger('click')
     await flushPromises()
     const caixas = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
     expect(caixas[0].element.checked).toBe(true)
@@ -231,9 +229,35 @@ describe('gravar', () => {
     expect(estado.enviados).toHaveLength(0)
   })
 
-  it('a linha do owner não tem botão de gravar', async () => {
+  it('🚨 não existe mais botão por linha; o owner não entra no envio', async () => {
     const tela = await montarTela()
-    expect(linhaDa(tela, 'Iago').find('button.botao').exists()).toBe(false)
+    expect(linhaDa(tela, 'Iago').find('button').exists()).toBe(false)
+    expect(linhaDa(tela, 'Erika').find('button').exists()).toBe(false)
+    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
+    await tela.find('button.perm__salvar').trigger('click')
+    await flushPromises()
+    expect(estado.enviados[0].corpo.linhas.map((l) => l.atendente_id)).toEqual([123])
+  })
+
+  it('o Salvar fica desligado sem nada pendente', async () => {
+    const tela = await montarTela()
+    expect(tela.find('button.perm__salvar').attributes('disabled')).toBeDefined()
+  })
+
+  it('uma PÁGINA por grupo: a aba troca as colunas e o salvar manda só o grupo dela', async () => {
+    const g = grade()
+    g.telas = [...TELAS, { codigo: 'CAR_1.1', titulo: 'Contas a Receber', aba_titulo: null, rota: '/financeiro/car', descricao: '', aba_de: null, permissao: 'owner', grupo: 'Financeiro' }]
+    g.grupos = [{ nome: 'Painéis', codigos: TELAS.map((t) => t.codigo) }, { nome: 'Financeiro', codigos: ['CAR_1.1'] }]
+    g.pessoas[0].concedidas = g.telas.map((t) => t.codigo)
+    const tela = await montarTela(g)
+    const abas = tela.findAll('.perm__pagina')
+    expect(abas.map((a) => a.text())).toEqual(['Painéis', 'Financeiro'])
+    await abas[1].trigger('click')
+    expect(linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')).toHaveLength(1)
+    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
+    await tela.find('button.perm__salvar').trigger('click')
+    await flushPromises()
+    expect(estado.enviados[0].corpo).toEqual({ grupo: 'Financeiro', linhas: [{ atendente_id: 123, codigos: ['CAR_1.1'] }] })
   })
 })
 

@@ -46,6 +46,26 @@ def _canais() -> list[dict]:
         """)
 
 
+def _canal_atendimento() -> dict:
+    """O canal de tipo `atendimento`: estado gravado e desde quando."""
+    c = next((x for x in _canais() if x.get("tipo") == "atendimento"), None)
+    if not c:
+        return {"nome": None, "estado": None, "desde": None, "conectado": False}
+    return {"nome": c["nome"], "estado": c.get("estado"), "desde": c.get("desde"),
+            "conectado": c.get("estado") == "conectado"}
+
+
+def _eu(atendente_id: int | None) -> dict | None:
+    """O estado de presença e o recado de quem está logado."""
+    if not atendente_id:
+        return None
+    from . import recado
+    linha = banco.um("SELECT estado, estado_automatico FROM atendente WHERE id = %s",
+                     (atendente_id,)) or {}
+    return {"estado": linha.get("estado"), "estado_automatico": linha.get("estado_automatico"),
+            "recado": recado.do_atendente(atendente_id)}
+
+
 def _desfecho(atendente_id: int | None) -> dict:
     """Atendimentos concluídos, por período, meus e da equipe.
 
@@ -93,15 +113,13 @@ def _desfecho(atendente_id: int | None) -> dict:
               AND resolvida_em >= now() - interval '30 days'""",
         (atendente_id,))
 
+    # 🔵 09/12, dele: *"os resumos de conversa devem ser do atendente apenas"*.
+    # Os números da equipe (`equipe_*`, `sem_autor_hoje`, `media_equipe`)
+    # continuam calculados acima, mas não saem mais na resposta do Início.
     return {
         "periodos": list(PERIODOS),
         "minhas": {p: linha[f"minhas_{p}"] for p in PERIODOS},
-        "equipe": {p: linha[f"equipe_{p}"] for p in PERIODOS},
-        "sem_autor_hoje": linha["sem_autor_hoje"],
-        "segundos_ate_resposta": {
-            "minha": tempo["media_minha"],
-            "equipe": tempo["media_equipe"],
-        },
+        "segundos_ate_resposta": {"minha": tempo["media_minha"]},
     }
 
 
@@ -168,7 +186,116 @@ def _configuracao(atendente_id: int | None) -> dict | None:
     }
 
 
-def resumo(atendente_id: int | None = None, owner: bool = False) -> dict:
+# 🆕 09/12 (variante aprovada do Início): a lista única "Para fazer". Teto por
+# grupo: é a lista do que espera a pessoa AGORA, não um relatório -- quem tem
+# 60 conversas esperando resolve na Caixa, que tem filtro e busca.
+TETO_PARA_FAZER = 30
+
+
+def _para_fazer(atendente_id: int | None, ver_chat: bool = True,
+                ver_agendamentos: bool = False) -> dict:
+    """🆕 09/12, variante aprovada (dele: *"mockup 'Início — variante: uma
+    lista única de pendências' aprovado"*): o que espera VOCÊ, item a item.
+
+    - `conversas`: as minhas em aberto cuja ÚLTIMA mensagem é do cliente (é o
+      "esperando sua resposta" do `meu_dia`, agora com nome e trecho). A
+      adiada que ainda não venceu não entra: foi adiada de propósito.
+    - `mencoes`: a menção mais recente de cada sala do chat interno em que me
+      chamaram e eu ainda não li (o mesmo `lido_ate` de `chat.mencoes_nao_lidas`).
+    - `agendamentos`: os compromissos de HOJE (fuso de São Paulo) que não
+      foram cancelados -- só para quem abre a tela de Agendamentos.
+
+    🚨 A PERMISSÃO DECIDE O QUE SE CONSULTA, como no bloco do owner: sem a
+    tela, a lista nem roda (e a chave vem vazia, não ausente).
+    """
+    vazio = {"conversas": [], "mencoes": [], "agendamentos": []}
+    if not atendente_id:
+        return vazio
+    conversas = banco.varios(
+        """
+        SELECT c.id, c.tipo,
+               COALESCE(ct.nome, c.nome_whatsapp, c.telefone_e164) AS titulo,
+               u.conteudo AS detalhe, u.tipo AS detalhe_tipo,
+               u.criada_em AS desde
+          FROM conversa c
+          LEFT JOIN contato ct ON ct.id = c.contato_id
+          JOIN LATERAL (
+                SELECT m.direcao, m.conteudo, m.tipo, m.criada_em
+                  FROM mensagem m
+                 WHERE m.conversa_id = c.id
+                 ORDER BY m.criada_em DESC, m.id DESC
+                 LIMIT 1) u ON true
+         WHERE c.atendente_id = %s
+           AND c.estado <> 'resolvida'
+           AND NOT (c.estado = 'adiada' AND c.adiada_ate > now())
+           AND u.direcao = 'entrada'
+         ORDER BY u.criada_em
+         LIMIT %s
+        """, (atendente_id, TETO_PARA_FAZER))
+    mencoes = []
+    if ver_chat:
+        mencoes = banco.varios(
+            """
+            SELECT DISTINCT ON (cm.sala_id)
+                   cm.sala_id, s.tipo AS sala_tipo, s.nome AS sala_nome,
+                   a.nome AS autor, cm.texto AS detalhe, cm.criada_em AS desde
+              FROM chat_mencao mc
+              JOIN chat_mensagem cm ON cm.id = mc.mensagem_id
+              JOIN chat_membro mb ON mb.sala_id = cm.sala_id
+                                 AND mb.atendente_id = mc.atendente_id
+              JOIN chat_sala s ON s.id = cm.sala_id
+              JOIN atendente a ON a.id = cm.atendente_id
+             WHERE mc.atendente_id = %s
+               AND cm.id > COALESCE(mb.lido_ate, 0)
+               AND cm.apagada_em IS NULL
+             ORDER BY cm.sala_id, cm.id DESC
+            """, (atendente_id,))
+        mencoes.sort(key=lambda m: m["desde"], reverse=True)
+        mencoes = mencoes[:TETO_PARA_FAZER]
+    agendamentos = []
+    if ver_agendamentos:
+        agendamentos = banco.varios(
+            """
+            SELECT a.id, a.inicio, a.fim, a.cliente_nome, a.estado,
+                   c.nome AS tecnico_nome,
+                   (SELECT count(*) FROM agendamento_os o
+                     WHERE o.agendamento_id = a.id) AS veiculos
+              FROM agendamento a
+              LEFT JOIN contato c ON c.id = a.tecnico_contato_id
+             WHERE (a.inicio AT TIME ZONE 'America/Sao_Paulo')::date
+                   = (now() AT TIME ZONE 'America/Sao_Paulo')::date
+               AND a.estado <> 'cancelado'
+               AND a.cancelado_em IS NULL
+             ORDER BY a.inicio
+             LIMIT %s
+            """, (TETO_PARA_FAZER,))
+    return {"conversas": conversas, "mencoes": mencoes,
+            "agendamentos": agendamentos}
+
+
+def _pode_abrir(atendente_id: int | None, owner: bool, codigo: str) -> bool:
+    """A mesma regra das rotas (`telas.pode_acessar`), a partir do atendente.
+
+    ⚠️ Resolvida AQUI, e não na rota: o usuário vem de `auth.buscar_usuario`
+    pelo login do atendente -- a mesma função que monta o usuário de cada
+    requisição, então concessão nomeada e perfil valem igual.
+    """
+    if owner:
+        return True
+    if not atendente_id:
+        return False
+    from . import auth, telas
+    linha = banco.um("SELECT login FROM atendente WHERE id = %s", (atendente_id,))
+    usuario = auth.buscar_usuario(linha["login"]) if linha and linha.get("login") else None
+    try:
+        return bool(usuario) and telas.pode_acessar(usuario, codigo)
+    except Exception:
+        return False
+
+
+def resumo(atendente_id: int | None = None, owner: bool = False,
+           ver_chat: bool | None = None,
+           ver_agendamentos: bool | None = None) -> dict:
     """O estado do dia, em uma consulta por pergunta.
 
     `atendente_id` separa "esperando VOCÊ" de "esperando alguém" -- são ações
@@ -192,9 +319,14 @@ def resumo(atendente_id: int | None = None, owner: bool = False) -> dict:
                              AND atendente_id = %s)                      AS minhas,
           count(*) FILTER (WHERE estado = 'adiada'
                              AND adiada_ate IS NOT NULL
-                             AND adiada_ate <= now())                    AS adiadas_vencidas
+                             AND adiada_ate <= now())                    AS adiadas_vencidas,
+          -- 🆕 09/12: as adiadas vencidas DA PESSOA (o Início é pessoal).
+          count(*) FILTER (WHERE estado = 'adiada'
+                             AND adiada_ate IS NOT NULL
+                             AND adiada_ate <= now()
+                             AND atendente_id = %s)                      AS adiadas_minhas
           FROM conversa
-        """, (atendente_id,))
+        """, (atendente_id, atendente_id))
 
     # Conversas que eu ACOMPANHO sem ser dono. Elas já aparecem na minha lista
     # desde a migração 021, e não apareciam em número nenhum -- quem foi
@@ -211,25 +343,37 @@ def resumo(atendente_id: int | None = None, owner: bool = False) -> dict:
     resposta = {
         # ---- Faixa A: o meu dia ----
         # Cada item traz `rota`: número que não leva a lugar nenhum é enfeite.
+        # 🔵 09/12, dele: *"os resumos de conversa devem ser do atendente
+        # apenas"* -- inclusive na tela do owner. A antiga faixa "A operação"
+        # (em aberto, sem dono e adiadas da CASA) saiu; as adiadas vencidas
+        # ficaram, só as da pessoa.
         "meu_dia": [
             {"chave": "minhas", "rotulo": "esperando sua resposta",
-             "valor": filas["minhas"], "rota": "/atendimento?minhas=1"},
+             "valor": filas["minhas"] or 0, "rota": "/atendimento?minhas=1"},
             {"chave": "acompanho", "rotulo": "acompanhando",
-             "valor": acompanho, "rota": "/atendimento?minhas=1"},
-        ],
-        # ---- Faixa B: a operação ----
-        "atencao": [
-            {"chave": "em_aberto", "rotulo": "conversas em aberto",
-             "valor": filas["em_aberto"], "rota": "/atendimento",
-             "nota": "nenhuma tem dono" if filas["em_aberto"]
-                     and filas["sem_dono"] == filas["em_aberto"] else None},
-            {"chave": "sem_dono", "rotulo": "sem dono",
-             "valor": filas["sem_dono"], "rota": "/atendimento?sem_dono=1"},
+             "valor": acompanho or 0, "rota": "/atendimento?minhas=1"},
             {"chave": "adiadas", "rotulo": "adiadas que venceram",
-             "valor": filas["adiadas_vencidas"], "rota": "/atendimento/fila"},
+             "valor": filas["adiadas_minhas"] or 0, "rota": "/atendimento?minhas=1"},
         ],
         "desfecho": _desfecho(atendente_id),
         "owner": owner,
+        # 🆕 09/12: o canal Atendimento para TODO MUNDO (dele: *"informar se o
+        # canal Atendimento está logado ou deslogado - em caso de deslogado
+        # informar 'Acione iago'"*). Lê o último estado que o vigia gravou --
+        # a mesma linha que o bloco de canais do owner já usa; não chama a
+        # Evolution.
+        "canal_atendimento": _canal_atendimento(),
+        # 🆕 09/12: o atalho do status e o recado "Como você está hoje?".
+        "eu": _eu(atendente_id),
+        # 🆕 09/12 (variante aprovada): a lista única "Para fazer".
+        # Sem valor explícito, a permissão de quem pede decide (Chat interno
+        # ATD_6.1, Agendamentos ATD_7.1).
+        "para_fazer": _para_fazer(
+            atendente_id,
+            ver_chat=(_pode_abrir(atendente_id, owner, "ATD_6.1")
+                      if ver_chat is None else ver_chat),
+            ver_agendamentos=(_pode_abrir(atendente_id, owner, "ATD_7.1")
+                              if ver_agendamentos is None else ver_agendamentos)),
     }
 
     if not owner:

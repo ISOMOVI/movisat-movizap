@@ -27,8 +27,8 @@ const fonte = readFileSync(
 // e o texto do `v-for`, entao ela mudou junto -- o que o teste exige
 // continua igual.
 const item = fonte.slice(
-  fonte.indexOf('<li v-for="(c, i) in lista"'),
-  fonte.indexOf('</ul>', fonte.indexOf('<li v-for="(c, i) in lista"')))
+  fonte.indexOf('<template v-for="(c, i) in lista"'),
+  fonte.indexOf('</ul>', fonte.indexOf('<template v-for="(c, i) in lista"')))
 
 describe('o selo e a hora saíram da linha do nome', () => {
   it('a coluna da direita existe, e o selo e a hora estão nela', () => {

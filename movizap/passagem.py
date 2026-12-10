@@ -129,7 +129,7 @@ def mover(numero_os: int, para_situacao: int, atendente_id: int | None,
         # ⚠️ A frase diz o que É: id fora das 17 não é "proibido", é
         # desconhecido para esta tela.
         raise DadoInvalido(
-            f"A situação {para_situacao} não é uma das 17 do painel da "
+            f"A situação {para_situacao} não é coluna do painel da "
             f"Operação — o card ficaria sem coluna.")
 
     resposta = fpsl_ponte.gravar_situacao_da_os(

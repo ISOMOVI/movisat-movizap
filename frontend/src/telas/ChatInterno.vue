@@ -17,6 +17,8 @@ import { corDaInicial, iniciais } from '../util/avatar.js'
 import { partesDoTexto } from '../util/mencao.js'
 import { marcar } from '../util/destaque.js'
 import { reagirOtimista, acertosForaDaTela } from '../util/reacao_chat.js'
+import { repetirVisivel } from '../util/visivel.js'
+import { mesclarPorId } from '../util/mesclar.js'
 import { corDoEstado, rotuloDoEstado, tempoNoEstado } from '../util/estado.js'
 import BotaoMensagensRapidas from '../componentes/BotaoMensagensRapidas.vue'
 // 🔵 27/11, ele: *"talvez um botao de acao no chat interno? para forms
@@ -24,10 +26,37 @@ import BotaoMensagensRapidas from '../componentes/BotaoMensagensRapidas.vue'
 // mudanca no `BotaoFormulario.vue` da Caixa: aquele depende de
 // `conversaId` e das rotas de conversa, e o chat interno tem SALA.
 import BotaoFormularioInterno from '../componentes/BotaoFormularioInterno.vue'
+import SeletorEmoji from '../componentes/SeletorEmoji.vue'
+import HubAnexos from '../componentes/HubAnexos.vue'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const salas = ref([])
+
+/* 🆕 09/12: a foto do colega vem COM o token (`pedirBlob` → object URL), uma
+   vez por pessoa. `<img src="/api/atendentes/N/foto">` direto voltava 401: o
+   navegador não manda o Authorization em `src`. */
+const fotos = ref({})
+const fotoPedida = new Set()
+function fotoDe(id) {
+  if (fotos.value[id]) return fotos.value[id]
+  if (!fotoPedida.has(id)) {
+    fotoPedida.add(id)
+    pedirBlob(`/api/atendentes/${id}/foto`)
+      .then((b) => { fotos.value = { ...fotos.value, [id]: URL.createObjectURL(b) } })
+      .catch(() => {})
+  }
+  return ''
+}
 const contatos = ref([])
 const sala = ref(null)
+/* 🆕 09/12: o recado "Como você está hoje?" do colega da conversa direta --
+   do item da lista quando a sala veio dela, senão dos membros. */
+const recadoDoOutro = computed(() => {
+  if (!sala.value || sala.value.tipo !== 'direta') return null
+  return sala.value.com_recado
+    || (membros.value || []).find((m) => !m.sou_eu)?.recado
+    || null
+})
 const route = useRoute()
 const router = useRouter()
 
@@ -204,28 +233,51 @@ function mesmoAutor(m, i) {
 }
 
 /* ---- emoji ---------------------------------------------------------------
-   🚨 GRADE PRÓPRIA, ZERO DEPENDÊNCIA. Emoji é caractere de texto: biblioteca
-   só serve para PROCURAR. `emoji-picker-element` custa ~40 KB e
-   `vue3-emoji-picker` ~90 KB -- num bundle de 300 KB, para inserir um
-   caractere. Com os que aparecem em atendimento, a grade resolve e serve os
-   dois compositores. Se um dia faltar busca por nome, troca-se por uma
-   biblioteca sem mexer no resto. */
-const EMOJIS = [
-  { grupo: 'Rosto', itens: ['😀', '😄', '😁', '😊', '🙂', '😉', '😍', '🤔',
-    '😅', '😂', '🥲', '😴', '😐', '🙄', '😕', '😞', '😢', '😭', '😤', '😡',
-    '🤯', '😱', '🤗', '🤝'] },
-  { grupo: 'Gesto', itens: ['👍', '👎', '👌', '✌️', '🙏', '👏', '💪', '🫡',
-    '👋', '🤞', '☝️', '✍️'] },
-  { grupo: 'Trabalho', itens: ['✅', '❌', '⚠️', '❗', '❓', '📌', '📎', '📅',
-    '⏰', '📞', '📱', '💻', '📧', '🧾', '💰', '📊', '🔧', '🚗', '🛠️', '🔑'] },
-  { grupo: 'Sinal', itens: ['🔴', '🟠', '🟡', '🟢', '🔵', '⚫', '⚪', '🔥',
-    '⭐', '💡', '🎯', '🚨'] },
-]
+   🆕 09/12 (dele: *"verifique de pacotes de emoji maior no chat interno"*):
+   a grade própria de 68 emojis saiu para o `SeletorEmoji` (emoji-mart 5.6.0,
+   conjunto Google/Noto servido da casa, com busca e categorias), carregado só
+   quando abre. O emoji continua sendo caractere de texto no campo. */
 const emojiAberto = ref(false)
 
 function porEmoji(e) {
   texto.value = (texto.value || '') + e
 }
+
+/* ---- 09/12: Anotações, hub de anexos, emoji sozinho ------------------------
+   🔵 Dele: *"possibilidade de ter uma conversa fixa interna chamada
+   'Anotações'"* -- atalho FIXO no topo da lista; a sala nasce no servidor no
+   primeiro clique (POST), nunca na leitura da lista. */
+const hubAberto = ref(false)
+const ehNotas = computed(() => !!sala.value && sala.value.tipo === 'anotacoes')
+const salaNotas = computed(() => salas.value.find((s) => s.tipo === 'anotacoes') || null)
+const previaNotas = computed(() => {
+  const n = salaNotas.value
+  if (n && n.ultima_mensagem) return n.ultima_mensagem
+  return 'Só você vê'
+})
+
+async function abrirAnotacoes() {
+  try {
+    const r = await api.post('/api/chat/anotacoes', {})
+    await abrir(r.sala_id)
+    sala.value = salas.value.find((s) => s.id === r.sala_id)
+      || { id: r.sala_id, tipo: 'anotacoes', nome: r.nome || 'Anotações' }
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não deu para abrir as Anotações.'
+  }
+}
+
+/* Emoji SOZINHO na mensagem sai grande (como no Teams e no WhatsApp). Só
+   texto feito apenas de emoji, até 3-4 deles; dígito e "#" sozinhos não. */
+const SO_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Emoji_Component}|\u200d|\ufe0f|\s)+$/u
+function soEmoji(m) {
+  const t = (m.texto || '').trim()
+  if (!t || m.midia_id || m.apagada_em) return false
+  if (!SO_EMOJI.test(t) || !/\p{Extended_Pictographic}/u.test(t)) return false
+  return [...t.replace(/\s/g, '')].length <= 12
+}
+
+watch(() => sala.value && sala.value.id, () => { hubAberto.value = false })
 
 function fecharEmojiSeForaDele(evento) {
   if (!emojiAberto.value) return
@@ -236,7 +288,9 @@ async function carregar({ silencioso = false } = {}) {
   if (!silencioso) carregando.value = true
   try {
     const r = await api.get('/api/chat/salas')
-    salas.value = r.salas || []
+    // 🆕 09/12: mescla por id; sem mudança, a lista nem é tocada (ver util/mesclar.js).
+    const s = mesclarPorId(salas.value, r.salas || [])
+    if (s.mudou) salas.value = s.lista
     contatos.value = r.contatos || []
     erro.value = ''
   } catch (e) {
@@ -252,7 +306,12 @@ async function abrir(salaId, { silencioso = false, recarregarLista = true } = {}
   try {
     const r = await api.get(`/api/chat/salas/${salaId}`)
     sala.value = salas.value.find((s) => s.id === salaId) || { id: salaId }
-    mensagens.value = r.mensagens || []
+    /* 🆕 09/12, "trava ao digitar": o laço de 5 s reatribuía as até 500
+       mensagens a cada volta, mesmo sem nada novo, e o Vue redesenhava a sala
+       inteira ao lado do campo de digitação. Agora mescla por id: mensagem igual
+       continua o MESMO objeto, e sem mudança nenhuma a lista nem é tocada. */
+    const m = mesclarPorId(mensagens.value, r.mensagens || [])
+    if (m.mudou) mensagens.value = m.lista
     // ⚠️ Cada anexo é buscado UMA vez: o `carregarMidia` marca "em andamento"
     // antes de ir, então o laço de 5 s não rebaixa o que já está na mão.
     for (const m of mensagens.value) carregarMidia(m)
@@ -471,8 +530,13 @@ function olharArroba(evento) {
   arrobaEscolhido.value = 0
 }
 
-function andarNaLista(passo) {
+/* 🆕 09/12: a seta só é CANCELADA com a lista do `@` aberta. Antes o campo
+   declarava `@keydown.down.prevent`/`.up.prevent`, e o `.prevent` cancelava
+   a seta SEMPRE -- as setas não andavam nas linhas (relato dele). É a mesma
+   regra que a Caixa já seguia. */
+function andarNaLista(passo, evento) {
   if (!listaArroba.value.length) return
+  evento?.preventDefault()
   const n = listaArroba.value.length
   arrobaEscolhido.value = (arrobaEscolhido.value + passo + n) % n
 }
@@ -1041,7 +1105,9 @@ onMounted(async () => {
      NOVO no fim do `abrir`. Agora a sala vem PRIMEIRO -- é ela que marca a
      leitura -- e a lista depois, uma vez, já com o não lido zerado. A ordem
      importa: lista antes da sala mostraria por 5 s um não lido que já foi lido. */
-  timer = setInterval(async () => {
+  // 🆕 09/12: com a aba oculta, não consulta; ao voltar, lê na hora
+  // (ver `util/visivel.js`).
+  timer = repetirVisivel(async () => {
     const estava = estaNoFim()
     if (sala.value) {
       await abrir(sala.value.id, { silencioso: true, recarregarLista: false })
@@ -1052,7 +1118,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  clearInterval(timer)
+  if (timer) timer()
   document.removeEventListener('click', fecharEmojiSeForaDele)
   // 🚨 A SAÍDA PELA PORTA TAMBÉM CONTA. Trocar de tela no meio de uma
   // gravação deixaria a trilha aberta e a luz vermelha do navegador acesa,
@@ -1135,6 +1201,10 @@ function quando(iso) {
     <header class="tela__cabecalho">
       <div>
         <h1>Chat interno</h1>
+        <AjudaDaTela>
+          Conversa entre a equipe: nada aqui chega ao cliente. Quem você chamar
+          com @ vê a menção no Início, em "Para fazer", até ler.
+        </AjudaDaTela>
       </div>
       <span v-if="naoLidasTotal" class="chip chip--acento">
         {{ naoLidasTotal }} não lida{{ naoLidasTotal > 1 ? 's' : '' }}
@@ -1216,6 +1286,24 @@ function quando(iso) {
         </p>
 
         <div v-else class="ci__lista">
+          <!-- 🆕 09/12: "Anotações", FIXA no topo (dele). Só a pessoa vê. -->
+          <button
+            class="ci__sala ci__sala--notas"
+            :class="{ 'ci__sala--aberta': ehNotas }"
+            type="button"
+            @click="abrirAnotacoes"
+          >
+            <span class="ci__avatar ci__avatar--notas" aria-hidden="true">
+              <i class="bi bi-journal-text"></i>
+            </span>
+            <span class="ci__corpo">
+              <span class="ci__topo1">
+                <strong class="ci__nome">Anotações</strong>
+              </span>
+              <span class="ci__previa pequeno apagado">{{ previaNotas }}</span>
+            </span>
+          </button>
+
           <template v-if="pessoas.length">
             <p class="ci__secao">Pessoas</p>
             <button
@@ -1230,8 +1318,8 @@ function quando(iso) {
                     aria-hidden="true">
                 <!-- 🔵 05/10: a foto da Minha conta do colega, quando há;
                      senão, as iniciais de sempre. -->
-                <img v-if="sl.com_tem_foto && sl.com_id" class="ci__avatar-foto"
-                     :src="`/api/atendentes/${sl.com_id}/foto`" :alt="sl.com || ''" />
+                <img v-if="sl.com_tem_foto && sl.com_id && fotoDe(sl.com_id)" class="ci__avatar-foto"
+                     :src="fotoDe(sl.com_id)" :alt="sl.com || ''" />
                 <template v-else>{{ iniciais(sl.com) }}</template>
                 <span class="ci__estado"
                       :style="{ background: corDoEstado(sl.com_estado) }"
@@ -1242,6 +1330,8 @@ function quando(iso) {
                   <strong class="ci__nome">{{ sl.com }}</strong>
                   <span class="apagado pequeno">{{ quando(sl.ultima_em) }}</span>
                 </span>
+                <!-- 🆕 09/12: o recado do colega (como no WhatsApp). -->
+                <span v-if="sl.com_recado" class="ci__recado pequeno apagado">{{ sl.com_recado }}</span>
                 <span class="ci__previa pequeno apagado">
                   <span v-if="sl.ultimo_autor" class="fraco">{{ sl.ultimo_autor }}: </span>
                   {{ sl.ultima_mensagem || (sl.ultima_apagada_em ? 'mensagem excluída' : 'sem mensagem ainda') }}
@@ -1340,6 +1430,7 @@ function quando(iso) {
               <i v-if="ehGrupo" class="bi bi-people" aria-hidden="true"></i>
               {{ sala.com || sala.nome || 'Conversa' }}
             </strong>
+            <span v-if="recadoDoOutro" class="ci__recado-cab apagado pequeno">{{ recadoDoOutro }}</span>
             <span class="chip chip--aviso">
               <i class="bi bi-lock" aria-hidden="true"></i> interno
             </span>
@@ -1352,6 +1443,25 @@ function quando(iso) {
                     :aria-expanded="buscaAberta"
                     @click="alternarBusca">
               <i class="bi bi-search" aria-hidden="true"></i>
+            </button>
+            <!-- 🆕 09/12: áudio e vídeo à vista, DESABILITADOS -- a chamada é
+                 só projeto (dele). O hub de anexos abre em MODAL. -->
+            <template v-if="!ehNotas">
+              <button class="botao botao--pequeno botao--fantasma" type="button" disabled
+                      aria-label="Chamada de áudio (em breve)"
+                      title="Chamada de áudio — em breve">
+                <i class="bi bi-telephone" aria-hidden="true"></i>
+              </button>
+              <button class="botao botao--pequeno botao--fantasma" type="button" disabled
+                      aria-label="Chamada de vídeo (em breve)"
+                      title="Chamada de vídeo — em breve">
+                <i class="bi bi-camera-video" aria-hidden="true"></i>
+              </button>
+            </template>
+            <button class="botao botao--pequeno botao--fantasma" type="button"
+                    aria-label="Anexos da conversa" @click="hubAberto = true">
+              <i class="bi bi-paperclip" aria-hidden="true"></i>
+              Anexos
             </button>
             <template v-if="ehGrupo">
               <button class="botao botao--pequeno botao--fantasma" type="button"
@@ -1367,7 +1477,7 @@ function quando(iso) {
                  Chamar de "excluir conversa" sem mais nada faria parecer que
                  apaga para os dois -- e conversa interna é prova de
                  combinado: quem disse o quê sobre um atendimento. -->
-            <button class="botao botao--pequeno botao--fantasma" type="button"
+            <button v-if="!ehNotas" class="botao botao--pequeno botao--fantasma" type="button"
                     title="Tirar esta conversa da minha lista"
                     aria-label="Tirar esta conversa da minha lista"
                     @click="esconderConversa">
@@ -1490,7 +1600,8 @@ function quando(iso) {
                            'balao--realcado': m.id === balaoRealcado,
                            'balao--casa': achadosNaSala.includes(m.id),
                            'balao--atual': m.id === idAchado,
-                           'balao--com-reacao': (m.reacoes || []).length }]"
+                           'balao--com-reacao': (m.reacoes || []).length,
+                           'balao--so-emoji': soEmoji(m) }]"
                 :data-mensagem="m.id"
               >
                 <p v-if="!m.minha && !mesmoAutor(m, i)" class="balao__autor pequeno">
@@ -1708,8 +1819,8 @@ function quando(iso) {
                 @paste="colar"
                 @keydown.ctrl.enter.prevent="enviar"
                 @keydown.enter.exact="enterNoCampo"
-                @keydown.down.prevent="andarNaLista(1)"
-                @keydown.up.prevent="andarNaLista(-1)"
+                @keydown.down="andarNaLista(1, $event)"
+                @keydown.up="andarNaLista(-1, $event)"
                 @keydown.esc="listaArroba = []"
               ></textarea>
 
@@ -1786,21 +1897,14 @@ function quando(iso) {
                 >
                   <i class="bi bi-emoji-smile" aria-hidden="true"></i>
                 </button>
-                <div v-if="emojiAberto" class="emoji__caixa">
-                  <div v-for="g in EMOJIS" :key="g.grupo" class="emoji__grupo">
-                    <p class="emoji__titulo">{{ g.grupo }}</p>
-                    <div class="emoji__grade">
-                      <button
-                        v-for="e in g.itens"
-                        :key="e"
-                        class="emoji__item"
-                        type="button"
-                        @click.prevent="porEmoji(e)"
-                      >{{ e }}</button>
-                    </div>
-                  </div>
-                </div>
+                <SeletorEmoji v-if="emojiAberto" @escolher="porEmoji" />
               </div>
+
+              <!-- 🆕 09/12: o lugar das figurinhas (o pacote é decisão futura). -->
+              <button class="botao botao--contorno botao--icone" type="button" disabled
+                      aria-label="Figurinhas (em breve)" title="Figurinhas — em breve">
+                <i class="bi bi-sticky" aria-hidden="true"></i>
+              </button>
 
               <BotaoMensagensRapidas onde="interno" @inserir="inserirNoTexto" />
 
@@ -1888,6 +1992,9 @@ function quando(iso) {
 
     <!-- TELA CHEIA (29/09) — clique em qualquer lugar fecha, mesmo padrão da
          Caixa de entrada. -->
+    <!-- 🆕 09/12: o hub de anexos, EM MODAL (dele: "a tela fica espremida"). -->
+    <HubAnexos v-if="hubAberto && sala" :sala-id="sala.id" @fechar="hubAberto = false" />
+
     <div v-if="emTelaCheia" class="cheia" @click="emTelaCheia = null">
       <img :src="emTelaCheia" class="cheia__img" alt="imagem da conversa" />
       <button class="cheia__fechar" type="button" aria-label="Fechar">
@@ -1960,13 +2067,16 @@ function quando(iso) {
   font-family: var(--fonte);
 }
 .ci__sala:hover { background: var(--superficie-2); }
-.ci__sala--aberta { background: var(--acento-suave); }
+/* 🆕 09/12 (desenho aprovado, "lembra o Teams"): a sala aberta ganha a
+   barra de acento à esquerda; a lista respira mais. */
+.ci__sala--aberta { background: var(--acento-suave); box-shadow: inset 3px 0 0 var(--acento); }
+.ci__sala--notas { border-bottom: var(--borda-fina) solid var(--borda); }
 
 .ci__avatar {
   position: relative;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-full);
   display: flex;
   align-items: center;
@@ -1976,6 +2086,10 @@ function quando(iso) {
   font-weight: var(--peso-forte);
 }
 .ci__avatar--grupo { background: var(--superficie-3); color: var(--texto-fraco); }
+.ci__avatar--notas { background: var(--acento-suave); color: var(--acento-texto); border-radius: var(--r-md); }
+/* 🆕 09/12: emoji SOZINHO sai grande, sem balão em volta. */
+.balao--so-emoji { background: none; border-color: transparent; box-shadow: none; }
+.balao--so-emoji .balao__texto { font-size: 44px; line-height: 1.1; }
 /* 🔵 05/10: a foto preenche o círculo; a bolinha de estado vem depois no DOM
    e fica por cima. */
 .ci__avatar-foto {
@@ -2001,6 +2115,16 @@ function quando(iso) {
 
 .ci__corpo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .ci__topo1 { display: flex; justify-content: space-between; gap: var(--e-2); }
+/* 🆕 09/12: o recado do colega -- uma linha, cortada com reticências. */
+.ci__recado, .ci__recado-cab {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: italic;
+}
+.ci__recado-cab { display: inline-block; max-width: 40ch; }
 .ci__nome, .ci__previa {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2020,19 +2144,30 @@ function quando(iso) {
 }
 
 /* ---- separador de dia --------------------------------------------------- */
+/* 🆕 09/12 (noite), dele: *"ainda vejo a faixa das conversas disputando campo
+   com elas"* -- o fio de ponta a ponta e a margem alta saíram. Fica só a
+   pílula, no centro, como no WhatsApp. */
 .diario {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--e-3);
-  margin: var(--e-4) 0 var(--e-2);
+  margin: var(--e-2) 0;
   color: var(--texto-apagado);
   font-size: var(--txt-sm);
 }
-.diario::before, .diario::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--borda);
+.diario__marca {
+  /* 🆕 09/12, dele: a etiqueta "Hoje" disputava com a conversa -- agora é
+     DIVISOR: fio dos dois lados e, no meio, o rótulo PREENCHIDO com o acento
+     e letra branca. Menor que o balão, sem sombra, com respiro em volta. */
+  flex: none;
+  padding: 2px var(--e-3);
+  border-radius: var(--r-full);
+  background: var(--acento);
+  color: var(--acento-texto);
+  font-size: var(--txt-xs);
+  font-weight: var(--peso-medio);
+  letter-spacing: .02em;
 }
 
 /* Balão que continua o anterior: cola no de cima e perde o canto, como em
@@ -2041,39 +2176,8 @@ function quando(iso) {
 
 /* ---- emoji -------------------------------------------------------------- */
 .emoji { position: relative; }
-.emoji__caixa {
-  position: absolute;
-  bottom: calc(100% + var(--e-1));
-  left: 0;
-  z-index: var(--z-flutuante);
-  width: 280px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: var(--e-3);
-  background: var(--superficie);
-  border: var(--borda-fina) solid var(--borda);
-  border-radius: var(--r-lg);
-  box-shadow: var(--sombra-2);
-}
-.emoji__titulo {
-  margin: 0 0 var(--e-1);
-  font-size: var(--txt-xs);
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  color: var(--texto-apagado);
-}
-.emoji__grupo + .emoji__grupo { margin-top: var(--e-3); }
-.emoji__grade { display: flex; flex-wrap: wrap; gap: 2px; }
-.emoji__item {
-  border: 0;
-  background: none;
-  cursor: pointer;
-  font-size: 20px;
-  line-height: 1;
-  padding: 4px;
-  border-radius: var(--r-sm);
-}
-.emoji__item:hover { background: var(--superficie-2); }
+/* 09/12: a grade própria saiu; o `SeletorEmoji` posiciona a si mesmo a partir
+   deste `.emoji` (por isso o `relative` fica). */
 
 .colunas { display: flex; gap: var(--e-4); align-items: flex-start; }
 .coluna { flex: 1 1 300px; min-width: 0; }

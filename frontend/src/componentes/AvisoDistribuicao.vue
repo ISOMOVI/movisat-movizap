@@ -9,6 +9,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 
 import { api } from '../api/cliente.js'
+import { repetirVisivel } from '../util/visivel.js'
 
 const situacao = ref(null)
 let relogio = null
@@ -21,8 +22,9 @@ async function ler() {
   }
 }
 
-onMounted(() => { ler(); relogio = setInterval(ler, 60000) })
-onUnmounted(() => clearInterval(relogio))
+// 🆕 09/12: aba oculta não consulta (ver `util/visivel.js`).
+onMounted(() => { ler(); relogio = repetirVisivel(ler, 60000) })
+onUnmounted(() => relogio && relogio())
 </script>
 
 <template>

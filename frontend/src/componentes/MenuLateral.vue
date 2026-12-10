@@ -11,12 +11,14 @@
    grupo dele impedia pôr "Ligações" dentro de Atendimento. Continua sendo
    apresentação, não permissão.
    ============================================================================ */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { iniciais, corDaInicial } from '../util/avatar.js'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { sessao, sair } from '../estado/sessao.js'
 import { notificacoes } from '../estado/notificacoes.js'
 import { api } from '../api/cliente.js'
+import { repetirVisivel } from '../util/visivel.js'
 
 const router = useRouter()
 const rota = useRoute()
@@ -110,10 +112,11 @@ async function atualizarNaoLidas() {
 
 onMounted(() => {
   atualizarNaoLidas()
-  timerNaoLidas = setInterval(atualizarNaoLidas, 15000)
+  // 🆕 09/12: aba oculta não consulta (ver `util/visivel.js`).
+  timerNaoLidas = repetirVisivel(atualizarNaoLidas, 15000)
 })
 
-onUnmounted(() => clearInterval(timerNaoLidas))
+onUnmounted(() => timerNaoLidas && timerNaoLidas())
 
 // 🔵 Rodrigo pediu (15/09): botão sanduíche -- aberto mostra tudo, fechado só
 // ícone. Passar o mouse no fechado abre, mas sem fixar; só o botão fixa.
@@ -298,10 +301,72 @@ const grupos = computed(() => {
   }))
 })
 
+/* 🆕 09/12 (Fase 0, M-1): O ITEM ATIVO SAI DO CÓDIGO DA ROTA.
+   📏 Provado em 09/12: com o vue-router 4 e rotas PLANAS, o `active-class` do
+   RouterLink não acende `/atendimento` em `/atendimento/5` -- com uma conversa
+   aberta (a tela mais usada) o "WhatsApp" ficava apagado; idem `/config/*`,
+   credenciamento e ficha do técnico, as abas dos painéis.
+   A regra, em ordem: (1) a própria tela, se é item do menu; (2) a mãe dela
+   (`aba_de`), se a mãe é item; (3) o item cuja rota é o PREFIXO mais longo do
+   caminho atual (é o caso da conversa `/atendimento/{id}`, que não é aba). */
+const itemAtivo = computed(() => {
+  const itens = grupos.value.flatMap((g) => g.subgrupos.flatMap((s) => s.telas))
+  const noMenu = new Set(itens.map((t) => t.codigo))
+  const codigo = rota?.meta?.codigo
+  if (codigo && noMenu.has(codigo)) return codigo
+  const tela = sessao.telas.find((t) => t.codigo === codigo)
+  if (tela && tela.aba_de && noMenu.has(tela.aba_de)) return tela.aba_de
+  const caminho = rota?.path || ''
+  let melhor = null
+  let tamanho = 0
+  for (const t of itens) {
+    if ((caminho === t.rota || caminho.startsWith(t.rota + '/')) && t.rota.length > tamanho) {
+      melhor = t.codigo
+      tamanho = t.rota.length
+    }
+  }
+  return melhor
+})
+
 function encerrar() {
+  confirmandoSair.value = false
   sair()
   router.push({ name: 'login' })
 }
+
+/* 🆕 09/12 (noite), dele: *"O botão 'Sair', precisa exigir confirmação ou
+   cancelar, para não clicar sem querer"*. O clique abre a pergunta; "Cancelar"
+   é o botão principal e recebe o foco (Enter sem pensar NÃO sai); Esc e o
+   fundo fecham sem sair. */
+const confirmandoSair = ref(false)
+const botaoCancelarSair = ref(null)
+function pedirSair() {
+  confirmandoSair.value = true
+  setTimeout(() => botaoCancelarSair.value?.focus(), 0)
+}
+function teclaDoSair(e) {
+  if (confirmandoSair.value && e.key === 'Escape') confirmandoSair.value = false
+}
+onMounted(() => document.addEventListener('keydown', teclaDoSair))
+onUnmounted(() => document.removeEventListener('keydown', teclaDoSair))
+
+/* 🆕 09/12, dele: *"anexar foto também para identificação e maior a miniatura
+   do ícone"*. O SEU avatar no rodapé do menu: a foto da Minha conta quando
+   existe, senão as iniciais. 🚨 A foto vem com o token (`pedirBlob`): `<img
+   src>` não manda o cabeçalho e voltaria 401. Import dinâmico dentro do `try`
+   de propósito: os testes do menu duplicam o cliente da API sem `pedirBlob`. */
+const minhaFoto = ref('')
+watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, tem]) => {
+  if (minhaFoto.value) URL.revokeObjectURL(minhaFoto.value)
+  minhaFoto.value = ''
+  if (!id || !tem) return
+  try {
+    const { pedirBlob } = await import('../api/cliente.js')
+    minhaFoto.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
+  } catch {
+    minhaFoto.value = ''
+  }
+}, { immediate: true })
 </script>
 
 <template>
@@ -363,8 +428,9 @@ function encerrar() {
               :key="tela.codigo"
               :to="tela.rota"
               class="menu__link"
-              :class="{ 'menu__link--sub': sub.nome }"
-              active-class="menu__link--ativo"
+              :class="{ 'menu__link--sub': sub.nome, 'menu__link--ativo': tela.codigo === itemAtivo }"
+              active-class=""
+              exact-active-class=""
               :title="tela.codigo"
             >
               <i class="bi" :class="tela.icone" aria-hidden="true"></i>
@@ -388,10 +454,36 @@ function encerrar() {
     </nav>
 
     <div class="menu__rodape">
-      <button class="botao botao--contorno menu__acao" type="button" @click="encerrar">
+      <!-- 🆕 09/12 (noite), dele: *"ao clicar no nome, no canto inferior
+           'Iago', abrir o 'Minha conta' direto, como atalho"*. -->
+      <RouterLink v-if="sessao.usuario" to="/config/minha-conta" class="menu__eu"
+                  :class="{ 'menu__eu--atual': rota.path === '/config/minha-conta' }"
+                  :title="`${sessao.usuario.nome} — Minha conta`"
+                  aria-label="Abrir Minha conta">
+        <img v-if="minhaFoto" :src="minhaFoto" class="menu__eu-foto" alt="" />
+        <span v-else class="menu__eu-foto menu__eu-foto--iniciais" aria-hidden="true"
+              :style="{ background: corDaInicial(sessao.usuario.nome) }">{{ iniciais(sessao.usuario.nome) }}</span>
+        <span class="menu__eu-texto">
+          <span class="menu__eu-nome">{{ sessao.usuario.nome }}</span>
+          <span class="menu__eu-dica">Minha conta</span>
+        </span>
+      </RouterLink>
+      <button class="botao botao--contorno menu__acao" type="button" @click="pedirSair">
         <i class="bi bi-box-arrow-left" aria-hidden="true"></i>
         <span class="menu__acao-texto">Sair</span>
       </button>
+    </div>
+
+    <div v-if="confirmandoSair" class="sair__fundo" @click.self="confirmandoSair = false">
+      <section class="sair__caixa" role="dialog" aria-modal="true" aria-labelledby="sairTitulo">
+        <h2 id="sairTitulo" class="sair__titulo">Sair do MoviZap?</h2>
+        <p class="sair__texto">Você volta para a tela de entrada e precisa entrar de novo para continuar.</p>
+        <div class="sair__botoes">
+          <button ref="botaoCancelarSair" type="button" class="botao botao--primario"
+                  @click="confirmandoSair = false">Cancelar</button>
+          <button type="button" class="botao botao--contorno sair__sim" @click="encerrar">Sair</button>
+        </div>
+      </section>
     </div>
   </aside>
 </template>
@@ -464,6 +556,10 @@ function encerrar() {
   max-width: 100%;
   /* A logo é escura; no fundo escuro do menu ela precisa inverter. */
   filter: brightness(0) invert(1);
+  /* 🆕 09/12 (noite), dele: o topo acompanha a cor -- logo branca com letra
+     branca, PRETA com letra preta (`--menu-logo-inverte` 1 ou 0). A linha de
+     cima fica de reserva para navegador sem `var()` em `filter`. */
+  filter: brightness(0) invert(var(--menu-logo-inverte));
 }
 .menu__nome {
   font-size: var(--txt-md);
@@ -548,7 +644,9 @@ function encerrar() {
    a regua desta casa -- *"a cor nunca e o unico portador"*. */
 .menu__link--ativo {
   position: relative;
-  background: var(--acento);
+  /* 🆕 09/12 (noite): token da aparência -- o acento no azul de sempre, véu
+     da própria letra nos outros fundos (`tokens.css`). */
+  background: var(--menu-ativo-fundo);
   color: var(--menu-texto-forte);
   font-weight: var(--peso-forte);
 }
@@ -570,8 +668,8 @@ function encerrar() {
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--acento);
-  color: var(--menu-texto-forte);
+  background: var(--menu-selo-fundo);
+  color: var(--menu-selo-texto);
   font-size: var(--txt-xs);
   font-weight: var(--peso-forte);
   line-height: 18px;
@@ -579,11 +677,11 @@ function encerrar() {
 }
 /* Ativo já usa o acento como fundo do link inteiro -- o selo muda de cor
    pra não desaparecer contra o próprio fundo. */
-.menu__link--ativo .menu__selo { background: rgba(255, 255, 255, .3); }
+.menu__link--ativo .menu__selo { background: var(--menu-selo-ativo); }
 
 /* Menção pesa mais que mensagem nova: o selo troca de cor em vez de ganhar
    um segundo badge ao lado (S11). */
-.menu__selo--mencao { background: var(--erro); }
+.menu__selo--mencao { background: var(--menu-selo-mencao); color: #FFFFFF; }
 .menu__link--ativo .menu__selo--mencao { background: rgba(255, 255, 255, .45); }
 
 .menu__vazio {
@@ -612,7 +710,7 @@ function encerrar() {
 }
 .menu__acao:hover:not(:disabled) {
   background: var(--menu-hover);
-  border-color: rgba(255, 255, 255, .22);
+  border-color: var(--menu-borda-forte);
   color: var(--menu-texto-forte);
 }
 
@@ -659,4 +757,46 @@ function encerrar() {
     margin-left: 0;
   }
 }
+/* 🆕 09/12: o seu avatar, maior (40px), no rodapé escuro do menu. */
+.menu__eu {
+  display: flex; align-items: center; gap: var(--e-2); min-width: 0;
+  /* 🆕 09/12 (noite): é LINK para a Minha conta (atalho, dele). */
+  padding: var(--e-1); margin: calc(-1 * var(--e-1));
+  border-radius: var(--r-md); color: var(--menu-texto); text-decoration: none;
+  transition: background var(--tempo-rapido) var(--curva);
+}
+.menu__eu:hover { background: var(--menu-hover); color: var(--menu-texto-forte); }
+.menu__eu:focus-visible { outline: 2px solid var(--menu-ativo-barra); outline-offset: 1px; }
+.menu__eu--atual { background: var(--menu-hover); }
+.menu__eu-texto { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.menu__eu-dica { font-size: var(--txt-xs); color: var(--menu-rotulo); }
+.menu--compacto .menu__eu-texto { display: none; }
+
+/* 🆕 09/12 (noite): a confirmação do Sair. Classes PRÓPRIAS (o estilo é
+   escopado: copiar `.modal__*` de outra tela daria marcação sem forma). */
+.sair__fundo {
+  position: fixed; inset: 0; z-index: var(--z-modal);
+  background: rgba(15, 23, 42, .55);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--e-4);
+}
+.sair__caixa {
+  width: min(420px, 100%);
+  background: var(--superficie); color: var(--texto);
+  border-radius: var(--r-lg); box-shadow: var(--sombra-2);
+  padding: var(--e-5);
+  display: flex; flex-direction: column; gap: var(--e-3);
+}
+.sair__titulo { margin: 0; font-size: var(--txt-lg); font-weight: var(--peso-forte); }
+.sair__texto { margin: 0; font-size: var(--txt-md); color: var(--texto-fraco); }
+.sair__botoes { display: flex; justify-content: flex-end; gap: var(--e-2); }
+.sair__sim { color: var(--erro); border-color: var(--erro); }
+.menu__eu-foto {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--menu-texto-forte); font-weight: var(--peso-forte); font-size: var(--txt-sm);
+}
+.menu__eu-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--txt-sm); }
+.menu--compacto .menu__eu-nome { display: none; }
+.menu__eu-foto--iniciais { user-select: none; letter-spacing: .02em; }
 </style>

@@ -136,7 +136,7 @@ class TestOQueARotaDaAbaDevolve:
                    "itens": por_etapa.get(sid, [])}
                   for sid, nome in paineis.SITUACOES]
 
-        assert len(etapas) == 14
+        assert len(etapas) == 13
         vazias = [e for e in etapas if not e["itens"]]
         assert vazias, "sem etapa vazia a trava não prova nada"
         assert all(e["nome"] for e in etapas)
@@ -203,7 +203,7 @@ class TestAcrescentarEDesativar:
             checklist.criar_modelo(ETAPA, "   ")
         with pytest.raises(DadoInvalido) as e:
             checklist.criar_modelo(999_999, MARCA + " fora")
-        assert "não é uma das 17" in str(e.value)
+        assert "não é coluna do painel" in str(e.value)  # 09/12: texto sem contagem
 
 
 # ===========================================================================
@@ -232,7 +232,7 @@ class TestARotaRESPONDE:
         assert r.status_code == 200, (
             f"a aba abre em branco: {r.status_code} {r.text[:200]}")
         etapas = r.json()["etapas"]
-        assert len(etapas) == len(paineis.SITUACOES) == 14
+        assert len(etapas) == len(paineis.SITUACOES) == 13
         assert all(e["nome"] for e in etapas)
         assert all(isinstance(e["itens"], list) for e in etapas)
 

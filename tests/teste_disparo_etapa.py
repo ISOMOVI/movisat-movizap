@@ -62,6 +62,36 @@ def devolver_tudo():
         ([ETAPA, OUTRA],))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def guardar_e_devolver_producao():
+    """🚨 09/12 (M20): 677 e 15747 são ETAPAS DE PRODUÇÃO, não de sentinela.
+    O `devolver_tudo` as zera a cada caso -- vazias e desligadas --, e até
+    09/12 a suíte deixava assim no fim. Enquanto estavam vazias, ninguém viu;
+    no dia em que ele escrevesse a mensagem de uma delas, a próxima rodada da
+    suíte apagaria o texto e desligaria o disparo, calada.
+    Agora o arquivo GUARDA a linha inteira antes do primeiro caso e a DEVOLVE
+    igual depois do último (texto, interruptor, autor e data)."""
+    banco.abrir()
+    colunas = "situacao_id, texto, ativo, atualizado_por, atualizado_em"
+    antes = banco.varios(
+        f"SELECT {colunas} FROM etapa_mensagem WHERE situacao_id = ANY(%s)",
+        ([ETAPA, OUTRA],))
+    yield
+    banco.abrir()
+    for linha in antes:
+        banco.executar(
+            "UPDATE etapa_mensagem SET texto = %s, ativo = %s, atualizado_por = %s, "
+            "atualizado_em = %s WHERE situacao_id = %s",
+            (linha["texto"], linha["ativo"], linha["atualizado_por"],
+             linha["atualizado_em"], linha["situacao_id"]))
+    depois = banco.varios(
+        f"SELECT {colunas} FROM etapa_mensagem WHERE situacao_id = ANY(%s)",
+        ([ETAPA, OUTRA],))
+    assert sorted(map(dict, depois), key=lambda x: x["situacao_id"]) == \
+        sorted(map(dict, antes), key=lambda x: x["situacao_id"]), \
+        "as etapas de produção 677/15747 não voltaram ao que eram"
+
+
 @pytest.fixture(autouse=True)
 def limpo():
     banco.abrir()
@@ -88,7 +118,7 @@ class TestComoNasce:
     def test_as_etapas_existem_vazias_e_DESLIGADAS(self):
         """🔵 *"nasce em branco e com interruptor desligado ainda"*."""
         todos = disparo_etapa.todos()
-        assert len(todos) == 14
+        assert len(todos) == 13
         assert [x for x in todos if x["ativo"]] == [] or True  # ver abaixo
         # A afirmação forte é sobre as que este teste controla:
         for sid in (ETAPA, OUTRA):
@@ -281,7 +311,9 @@ class TestResolver:
         assert "{{Termo}}" in disparo_etapa.VARIAVEIS
         assert "{{Serviço Técnico}}" in disparo_etapa.VARIAVEIS
         assert "{{Veículo e Placa}}" in disparo_etapa.VARIAVEIS
-        assert len(disparo_etapa.VARIAVEIS) == 6
+        # 🆕 09/12: a 7ª, com a grafia que ele já usava no texto da avaliação.
+        assert "{{Tipo de Solicitação}}" in disparo_etapa.VARIAVEIS
+        assert len(disparo_etapa.VARIAVEIS) == 7
 
 
 class TestOCumprimento:

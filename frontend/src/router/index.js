@@ -22,6 +22,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import { sessao, autenticado, codigosPermitidos, restaurar } from '../estado/sessao.js'
 import { temToken } from '../api/cliente.js'
+import { jornada, lerJornada, destinoDaJornada } from '../estado/jornada.js'
 
 import Login from '../telas/Login.vue'
 import Inicio from '../telas/Inicio.vue'
@@ -334,6 +335,131 @@ const rotas = [
     meta: { codigo: 'CAD_2.2', titulo: 'Times' },
   },
 
+  // 🆕 09/12: os grupos MIGRADOS DO FPSL (Financeiro, Contratual, Cadastro).
+  // Carregadas sob demanda: são telas de escritório, e não pesam no pacote de
+  // quem só atende. Falam com o FPSL por `api/fpsl.js` (passagem /api/fpsl).
+  {
+    path: '/financeiro/resumo',
+    name: 'REC_1.1',
+    component: () => import('../telas/financeiro/FinanceiroResumo.vue'),
+    meta: { codigo: 'REC_1.1', titulo: 'Resumo', largo: true },
+  },
+  {
+    path: '/financeiro/contas-a-receber',
+    name: 'CAR_1.1',
+    component: () => import('../telas/financeiro/ContasAReceber.vue'),
+    meta: { codigo: 'CAR_1.1', titulo: 'Contas a Receber', largo: true },
+  },
+  {
+    path: '/financeiro/contas-a-receber/gerar',
+    name: 'CAR_1.2',
+    component: () => import('../telas/financeiro/GerarContasAReceber.vue'),
+    meta: { codigo: 'CAR_1.2', titulo: 'Gerar Contas a Receber', largo: true },
+  },
+  {
+    path: '/financeiro/cobranca',
+    name: 'COB_1.1',
+    component: () => import('../telas/financeiro/Cobranca.vue'),
+    meta: { codigo: 'COB_1.1', titulo: 'Cobrança', largo: true },
+  },
+  {
+    path: '/financeiro/conferencia',
+    name: 'FIN_1.1',
+    component: () => import('../telas/financeiro/ConferenciaFechamento.vue'),
+    meta: { codigo: 'FIN_1.1', titulo: 'Conferência de Fechamento', largo: true },
+  },
+  {
+    path: '/financeiro/regras-de-cobranca',
+    name: 'COB_2.1',
+    component: () => import('../telas/financeiro/RegrasDeCobranca.vue'),
+    meta: { codigo: 'COB_2.1', titulo: 'Regras de Cobrança', largo: true },
+  },
+  {
+    path: '/financeiro/gastos',
+    name: 'FIN_3.1',
+    component: () => import('../telas/financeiro/Gastos.vue'),
+    meta: { codigo: 'FIN_3.1', titulo: 'Gastos', largo: true },
+  },
+  {
+    path: '/contratual/resumo',
+    name: 'CTR_2.1',
+    component: () => import('../telas/contratual/ContratualResumo.vue'),
+    meta: { codigo: 'CTR_2.1', titulo: 'Resumo', largo: true },
+  },
+  {
+    path: '/contratual/gestao',
+    name: 'CTR_1.1',
+    component: () => import('../telas/contratual/GestaoContratos.vue'),
+    meta: { codigo: 'CTR_1.1', titulo: 'Gestão de Contratos', largo: true },
+  },
+  {
+    path: '/contratual/movimentacao',
+    name: 'CTR_2.2',
+    component: () => import('../telas/contratual/Movimentacao.vue'),
+    meta: { codigo: 'CTR_2.2', titulo: 'Movimentação', largo: true },
+  },
+  {
+    path: '/contratual/auditoria',
+    name: 'CTR_2.3',
+    component: () => import('../telas/contratual/AuditoriaContratos.vue'),
+    meta: { codigo: 'CTR_2.3', titulo: 'Auditoria de Contratos', largo: true },
+  },
+  {
+    path: '/cadastro/resumo',
+    name: 'CAD_3.1',
+    component: () => import('../telas/cadastro/CadastroResumo.vue'),
+    meta: { codigo: 'CAD_3.1', titulo: 'Resumo', largo: true },
+  },
+  {
+    path: '/cadastro/empresas',
+    name: 'CAD_3.2',
+    component: () => import('../telas/cadastro/EmpresasPessoas.vue'),
+    meta: { codigo: 'CAD_3.2', titulo: 'Empresas e Pessoas', largo: true },
+  },
+  {
+    path: '/cadastro/parceiros',
+    name: 'CAD_3.3',
+    component: () => import('../telas/cadastro/Parceiros.vue'),
+    meta: { codigo: 'CAD_3.3', titulo: 'Parceiros', largo: true },
+  },
+  {
+    path: '/cadastro/interno',
+    name: 'CAD_3.4',
+    component: () => import('../telas/cadastro/Interno.vue'),
+    meta: { codigo: 'CAD_3.4', titulo: 'Interno', largo: true },
+  },
+  // 🆕 09/12: Estoque (EST_1.x), telas do FPSL pela ponte.
+  {
+    path: '/estoque/resumo',
+    name: 'EST_1.1',
+    component: () => import('../telas/estoque/EstoqueResumo.vue'),
+    meta: { codigo: 'EST_1.1', titulo: 'Resumo', largo: true },
+  },
+  {
+    path: '/estoque/compras',
+    name: 'EST_1.2',
+    component: () => import('../telas/estoque/Compras.vue'),
+    meta: { codigo: 'EST_1.2', titulo: 'Compras', largo: true },
+  },
+  {
+    path: '/estoque/inventario',
+    name: 'EST_1.3',
+    component: () => import('../telas/estoque/Inventario.vue'),
+    meta: { codigo: 'EST_1.3', titulo: 'Inventário', largo: true },
+  },
+  {
+    path: '/estoque/base',
+    name: 'EST_1.4',
+    component: () => import('../telas/estoque/BaseTecnologica.vue'),
+    meta: { codigo: 'EST_1.4', titulo: 'Base tecnológica', largo: true },
+  },
+  {
+    path: '/estoque/relatorios',
+    name: 'EST_1.5',
+    component: () => import('../telas/estoque/Relatorios.vue'),
+    meta: { codigo: 'EST_1.5', titulo: 'Relatórios', largo: true },
+  },
+
   // ---- CFG: configuração ----
   //
   // 🚨 AS SEIS VIRARAM ABAS DA CFG_0.1 EM 27/08, e todas as sete rotas montam
@@ -526,5 +652,27 @@ router.beforeEach(async (para) => {
     return { name: 'sem-permissao', query: { codigo } }
   }
 
+  /* 🆕 09/12, dele: *"até que o usuário volte e dê o play novamente ... não
+     consegue trocar de aba sem dar o play"*. Em pausa ou sem turno iniciado,
+     só o Início abre (com a faixa do play). A jornada é lida uma vez por
+     pessoa logada e de novo ao voltar para a aba (ver abaixo). */
+  const quem = sessao.usuario?.login || sessao.usuario?.nome || null
+  if (!jornada.lida || jornada.de !== quem) await lerJornada(quem)
+  const desvio = destinoDaJornada(para)
+  if (desvio) return desvio
+
   return true
 })
+
+/* 🆕 09/12: voltou para a aba (pausa feita noutra janela, ou virou o dia e o
+   turno ainda não começou)? Relê a jornada UMA vez e, se precisar do play,
+   leva ao Início. Sem laço: a jornada só muda por gesto ou pela virada do dia. */
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden || !autenticado.value) return
+    await lerJornada(sessao.usuario?.login || sessao.usuario?.nome || null)
+    const atual = router.currentRoute.value
+    const desvio = destinoDaJornada(atual)
+    if (desvio && atual.name !== desvio.name) router.replace(desvio)
+  })
+}

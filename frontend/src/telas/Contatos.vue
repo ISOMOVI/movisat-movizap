@@ -12,7 +12,9 @@
    acionam nada na Fase 1. Existem para o cadastro nascer completo. A tela diz
    isso, senão alguém marca "central 24h" esperando que algo aconteça.
    ============================================================================ */
+import GavetaCadastro from './cadastro/GavetaCadastro.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 
 import { api, ErroDeApi } from '../api/cliente.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
@@ -206,9 +208,14 @@ function quando(iso) {
   return iso ? new Date(iso).toLocaleString('pt-BR') : '—'
 }
 
+const rotaAtual = useRoute()
+
 onMounted(() => {
   carregar()
   document.addEventListener('click', fecharFiltroSeForaDele)
+  // 🆕 09/12: vindo do painel do grupo ("Abrir contato"), abre a ficha direto.
+  const pedido = Number(rotaAtual?.query?.contato)
+  if (pedido) abrir({ id: pedido })
 })
 onUnmounted(() => document.removeEventListener('click', fecharFiltroSeForaDele))
 </script>
@@ -428,6 +435,11 @@ onUnmounted(() => document.removeEventListener('click', fecharFiltroSeForaDele))
       </nav>
     </template>
 
+    <!-- 🆕 09/12, dele: "botão abrir não abre nada" -- 📏 o contato era lido
+         (200 no log), mas a ficha nascia ABAIXO da lista e da paginação, fora
+         da tela. Agora abre na gaveta lateral, o padrão das telas da mescla. -->
+    <GavetaCadastro :aberta="!!selecionado" :titulo="selecionado ? selecionado.nome : ''"
+                    @fechar="selecionado = null">
     <!-- ------------------------------------------------------ detalhe/abas -->
     <section v-if="selecionado" class="cartao cad__detalhe">
       <header class="cartao__cabecalho">
@@ -590,6 +602,7 @@ onUnmounted(() => document.removeEventListener('click', fecharFiltroSeForaDele))
         </template>
       </div>
     </section>
+    </GavetaCadastro>
   </div>
 </template>
 

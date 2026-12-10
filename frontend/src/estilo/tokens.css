@@ -17,20 +17,27 @@
 :root {
   /* ---- tipografia ---------------------------------------------------- */
   /* Mesma pilha do MoviChat, que é o padrão visual da casa. */
-  --fonte: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* 🆕 09/12 (noite): "Inter Variable" é a Inter SERVIDA PELO PAINEL
+     (`@fontsource-variable/inter`, importada em `main.js`). Até aqui o CSS
+     pedia "Inter" e ninguém a carregava: em todo PC sem a fonte instalada a
+     tela saía em Segoe UI. Dele: *"a inter mesmo, mas funcionando"*. */
+  --fonte: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --fonte-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Consolas", monospace;
 
-  --txt-xs:   11px;   /* etiqueta de tabela, barra de status */
-  --txt-sm:   12.5px; /* apoio, legenda */
-  --txt-md:   14px;   /* corpo — o padrão */
-  --txt-lg:   16px;
-  --txt-xl:   20px;   /* título de tela */
-  --txt-2xl:  26px;   /* marca */
+  /* 🆕 09/12: `--escala` sobe com `html[data-fonte]` (Minha conta, +1/+2/+3).
+     Todo token de texto MULTIPLICA por ela -- é isso que redimensiona de verdade. */
+  --escala: 1;
+  --txt-xs:   calc(11px * var(--escala));   /* etiqueta de tabela, barra de status */
+  --txt-sm:   calc(12.5px * var(--escala)); /* apoio, legenda */
+  --txt-md:   calc(14px * var(--escala));   /* corpo — o padrão */
+  --txt-lg:   calc(16px * var(--escala));
+  --txt-xl:   calc(20px * var(--escala));   /* título de tela */
+  --txt-2xl:  calc(26px * var(--escala));   /* marca */
 
   /* 🚨 Campo de formulário NÃO usa --txt-md. Abaixo de 16px o iOS dá zoom
      sozinho ao focar o campo, e o usuário fica com a tela torta. 44px é o
      alvo de toque mínimo. Os dois vêm do MoviChat. */
-  --txt-campo:      16px;
+  --txt-campo:      calc(16px * var(--escala));
   --altura-toque:   44px;
   --altura-campo:   48px;   /* login: maior que o padrão, a pedido */
 
@@ -194,6 +201,16 @@
      #3B82F6 a separacao sobe para 5,1:1 mas o texto branco em cima cai para
      3,7:1 e falha em 16px. */
   --menu-ativo-barra: #FFFFFF;
+  /* 🆕 09/12 (noite): o que a APARÊNCIA da pessoa troca (ver o bloco
+     "A APARÊNCIA DA PESSOA" no fim deste arquivo). Os padrões são o menu de
+     sempre: ativo no acento, logo branca, selo no acento. */
+  --menu-ativo-fundo: var(--acento);
+  --menu-logo-inverte: 1;
+  --menu-selo-fundo: var(--acento);
+  --menu-selo-texto: #FFFFFF;
+  --menu-selo-mencao: var(--erro);
+  --menu-selo-ativo: rgba(255, 255, 255, .3);
+  --menu-borda-forte: rgba(255, 255, 255, .22);
 
   --sombra-1: 0 1px 3px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .04);
   --sombra-2: 0 8px 24px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .06);
@@ -239,9 +256,79 @@
   /* 🔵 05/11, segunda medida dele na tela: *"pode reduzir a fonte da tela em
      1, card fechado e aberto"*. O +2 ficou grande demais com a coluna de
      360px; o +1 e o que ele validou. ⚠️ A base continua 11/12,5/14/16/20. */
-  --txt-xs:  12px;
-  --txt-sm:  13.5px;
-  --txt-md:  15px;
-  --txt-lg:  17px;
-  --txt-xl:  21px;
+  --txt-xs:  calc(12px * var(--escala));
+  --txt-sm:  calc(13.5px * var(--escala));
+  --txt-md:  calc(15px * var(--escala));
+  --txt-lg:  calc(17px * var(--escala));
+  --txt-xl:  calc(21px * var(--escala));
 }
+
+/* ==========================================================================
+   🆕 09/12 — A ESCALA DA FONTE DA PESSOA (Minha conta: Normal, +1, +2, +3)
+   --------------------------------------------------------------------------
+   🔵 Dele: *"aumentar o tamanho das fontes em +1, +2 e +3 e salvar e ficar,
+   deve redimensionar certamente"*. A raiz recebe `data-fonte` no login
+   (`util/fonte.js`, com a escala guardada no servidor) e os `--txt-*`, que
+   multiplicam `--escala`, crescem em TODA tela que usa token.
+   ⚠️ Pixel escrito à mão numa tela (`font-size: 12px`) NÃO cresce: é a regra
+   da casa ("nenhuma tela escreve tamanho de fonte na mão") cobrando de volta.
+   ========================================================================== */
+html[data-fonte="1"] { --escala: 1.08; }
+html[data-fonte="2"] { --escala: 1.16; }
+html[data-fonte="3"] { --escala: 1.25; }
+
+/* ==========================================================================
+   🆕 09/12 (noite) — A APARÊNCIA DA PESSOA: fundo e letra do menu, e a fonte
+   --------------------------------------------------------------------------
+   🔵 Dele (mockup aprovado): fundo nas cores da logo Movisat, letra preta ou
+   branca, fonte Inter / Arial / Roboto; *"o topo do menu tbm precisa
+   acompanhar a cor, branco para os que aparecem e preto ... todo ele"*. A raiz
+   recebe `data-menu-fundo`, `data-menu-letra` e `data-fonte-familia`
+   (`util/fonte.js`, no login e na Minha conta).
+   🚨 Cada fundo tem UMA letra com contraste de 4,5:1 -- a conta está em
+   `movizap/preferencia.py` (`FUNDOS_MENU`) e no teste dela; o servidor recusa
+   a outra.
+   ⚠️ Fora do azul de sempre, o item ATIVO deixa o acento azul (brigaria com
+   vermelho, laranja, verde) e vira véu da própria letra + a barra.
+   ========================================================================== */
+html[data-menu-fundo="preto"]    { --menu-fundo: #141414; }
+html[data-menu-fundo="vermelho"] { --menu-fundo: #D52B2B; --menu-selo-mencao: #111111; }
+html[data-menu-fundo="vinho"]    { --menu-fundo: #B8235A; --menu-selo-mencao: #111111; }
+html[data-menu-fundo="laranja"]  { --menu-fundo: #E8792B; }
+html[data-menu-fundo="amarelo"]  { --menu-fundo: #F2C318; }
+html[data-menu-fundo="verde"]    { --menu-fundo: #8CC63F; }
+html[data-menu-fundo="azul"]     { --menu-fundo: #3FA6DE; }
+
+html[data-menu-letra="branco"] {
+  --menu-texto: #FFFFFF;
+  --menu-texto-forte: #FFFFFF;
+  --menu-rotulo: #FFFFFF;
+  --menu-ativo-barra: #FFFFFF;
+  --menu-logo-inverte: 1;
+}
+html[data-menu-letra="branco"]:not([data-menu-fundo="navy"]) {
+  --menu-hover: rgba(255, 255, 255, .14);
+  --menu-borda: rgba(255, 255, 255, .28);
+  --menu-borda-forte: rgba(255, 255, 255, .45);
+  --menu-ativo-fundo: rgba(255, 255, 255, .20);
+  --menu-selo-fundo: #FFFFFF;
+  --menu-selo-texto: #111111;
+  --menu-selo-ativo: #FFFFFF;
+}
+html[data-menu-letra="preto"] {
+  --menu-texto: #111111;
+  --menu-texto-forte: #000000;
+  --menu-rotulo: #111111;
+  --menu-ativo-barra: #000000;
+  --menu-logo-inverte: 0;
+  --menu-hover: rgba(0, 0, 0, .08);
+  --menu-borda: rgba(0, 0, 0, .22);
+  --menu-borda-forte: rgba(0, 0, 0, .40);
+  --menu-ativo-fundo: rgba(0, 0, 0, .14);
+  --menu-selo-fundo: #111111;
+  --menu-selo-texto: #FFFFFF;
+  --menu-selo-ativo: #111111;
+}
+
+html[data-fonte-familia="arial"]  { --fonte: Arial, Helvetica, sans-serif; }
+html[data-fonte-familia="roboto"] { --fonte: "Roboto", "Segoe UI", system-ui, sans-serif; }

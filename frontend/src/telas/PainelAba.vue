@@ -298,7 +298,7 @@ async function soltarNaColuna(coluna) {
 
 <template>
   <section class="painel escala-operacao">
-    <header class="painel__topo">
+    <header class="tela__cabecalho painel__topo">
       <!-- 🚨 O TÍTULO VEM DA ROTA, NUNCA ESCRITO À MÃO. Este componente serve
            os quatro painéis de aba (Pós-venda, Financeiro, Contratual e os que
            vierem), porque as colunas vivem no banco -- então um título literal
@@ -538,7 +538,7 @@ async function soltarNaColuna(coluna) {
   padding: var(--e-2); border-radius: var(--r-md);
   border: var(--borda-fina) solid var(--borda-forte);
   background: var(--superficie); color: var(--texto);
-  font-size: 16px;
+  font-size: var(--txt-campo);
 }
 .controles__busca input { min-width: 220px; }
 /* 🚨 A REGRA MORA AQUI, e nao e preciosismo: o `<style>` desta tela e

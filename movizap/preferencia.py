@@ -216,7 +216,12 @@ def definir_teclas(atendente_id: int, teclas: dict) -> dict:
 
 CHAVE_NOTIF_TOM = "notificacao_tom"
 CHAVE_NOTIF_VOLUME = "notificacao_volume"
-TONS = ("classico", "suave", "sino", "alerta")
+# 🆕 09/12, dele: *"biblioteca com mais opções de som de notificação"*. Os 4
+# de 24/09 ficam (quem já escolheu um não perde a escolha); os 7 novos são
+# gerados no navegador como os antigos (`frontend/src/util/som.js`), sem
+# arquivo de áudio e sem licença. A lista daqui e a de lá andam juntas.
+TONS = ("classico", "suave", "sino", "alerta",
+        "gota", "duplo", "campainha", "marimba", "pulso", "subida", "cristal")
 TOM_PADRAO = "classico"
 VOLUME_PADRAO = 3
 
@@ -243,6 +248,98 @@ def definir_notificacao(atendente_id: int, tom: str, volume: int) -> dict:
     _gravar(atendente_id, CHAVE_NOTIF_TOM, tom)
     _gravar(atendente_id, CHAVE_NOTIF_VOLUME, str(int(volume)))
     return {"ok": True, **notificacao(atendente_id)}
+
+# ============================================================================
+# ESCALA DA FONTE — 09/12
+# ============================================================================
+# 🔵 Dele: *"opção de aumentar o tamanho das fontes em +1, +2 e +3 e salvar e
+# ficar, deve redimensionar certamente se o usuário assim quiser"*.
+# 0 = normal. Guardada aqui (por pessoa, no servidor) para valer em qualquer
+# máquina: a sessão devolve a escala e a tela a aplica no login
+# (`frontend/src/util/fonte.js`). O tamanho de verdade mora nos tokens
+# (`--escala` em `tokens.css`).
+CHAVE_ESCALA_FONTE = "escala_fonte"
+ESCALAS_FONTE = (0, 1, 2, 3)
+
+
+def escala_fonte(atendente_id: int | None) -> int:
+    if not atendente_id:
+        return 0
+    try:
+        n = int(_ler(atendente_id, CHAVE_ESCALA_FONTE) or 0)
+    except ValueError:
+        return 0
+    return n if n in ESCALAS_FONTE else 0
+
+
+def definir_escala_fonte(atendente_id: int, escala: int) -> dict:
+    try:
+        n = int(escala)
+    except (TypeError, ValueError):
+        n = -1
+    if n not in ESCALAS_FONTE:
+        return {"ok": False, "motivo": "A fonte vai de Normal a +3."}
+    _gravar(atendente_id, CHAVE_ESCALA_FONTE, str(n))
+    return {"ok": True, "escala": n}
+
+
+# ============================================================================
+# 🆕 09/12 (noite) — A APARÊNCIA DA PESSOA: fundo do menu, letra e fonte
+# ============================================================================
+# 🔵 Dele: *"propor para cada usuario customizar o seu de acordo com o fundo,
+# cor da fonte, fonte ja que ja temos o tamanho, porem com opções limitadas"* ·
+# fontes *"a inter mesmo, mas funcionando, Arial, Roboto"* · fundo nas *"cores
+# da logo da Movisat"* · *"a cor da letra que pode ser preto ou branco"* · e o
+# topo do menu acompanha a cor, inteiro. Mockup aprovado em 09/12.
+#
+# 🚨 A COMBINAÇÃO É CONFERIDA AQUI, não só na tela: fundo e letra precisam de
+# contraste de 4,5:1 (norma do texto). Com as cores da logo, cada fundo tem
+# UMA letra que passa -- a tabela abaixo é o resultado medido, e a tela
+# bloqueia a outra. Guardada como as outras preferências (por pessoa, no
+# servidor), para valer em qualquer máquina: a sessão devolve e a tela aplica.
+FUNDOS_MENU = {
+    # chave: (hex, letra que passa 4,5:1)
+    "navy": ("#04034D", "branco"),
+    "preto": ("#141414", "branco"),
+    "vermelho": ("#D52B2B", "branco"),
+    "vinho": ("#B8235A", "branco"),
+    "laranja": ("#E8792B", "preto"),
+    "amarelo": ("#F2C318", "preto"),
+    "verde": ("#8CC63F", "preto"),
+    "azul": ("#3FA6DE", "preto"),
+}
+LETRAS_MENU = ("branco", "preto")
+FONTES = ("inter", "arial", "roboto")
+APARENCIA_PADRAO = {"fundo": "navy", "letra": "branco", "fonte": "inter"}
+CHAVE_APARENCIA = "aparencia"
+
+
+def aparencia(atendente_id: int | None) -> dict:
+    """A aparência gravada, ou o padrão. Valor estranho no banco vira padrão."""
+    if not atendente_id:
+        return dict(APARENCIA_PADRAO)
+    bruto = _ler(atendente_id, CHAVE_APARENCIA) or ""
+    partes = dict(p.split("=", 1) for p in bruto.split(";") if "=" in p)
+    fundo = partes.get("fundo") if partes.get("fundo") in FUNDOS_MENU else "navy"
+    letra = partes.get("letra") if partes.get("letra") in LETRAS_MENU else None
+    if letra != FUNDOS_MENU[fundo][1]:
+        letra = FUNDOS_MENU[fundo][1]
+    fonte = partes.get("fonte") if partes.get("fonte") in FONTES else "inter"
+    return {"fundo": fundo, "letra": letra, "fonte": fonte}
+
+
+def definir_aparencia(atendente_id: int, fundo: str, letra: str, fonte: str) -> dict:
+    if fundo not in FUNDOS_MENU:
+        return {"ok": False, "motivo": "Fundo fora das cores oferecidas."}
+    if letra not in LETRAS_MENU:
+        return {"ok": False, "motivo": "A letra do menu é preta ou branca."}
+    if FUNDOS_MENU[fundo][1] != letra:
+        return {"ok": False, "motivo": "Essa letra tem pouco contraste nesse fundo."}
+    if fonte not in FONTES:
+        return {"ok": False, "motivo": "A fonte é Inter, Arial ou Roboto."}
+    _gravar(atendente_id, CHAVE_APARENCIA, f"fundo={fundo};letra={letra};fonte={fonte}")
+    return {"ok": True, "aparencia": {"fundo": fundo, "letra": letra, "fonte": fonte}}
+
 
 # ============================================================================
 # AVISO DE SOLICITAÇÃO DE FORMULÁRIO — 22/10

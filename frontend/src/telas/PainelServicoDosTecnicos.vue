@@ -1136,7 +1136,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          se faz com ela), em dois blocos que quebram juntos no celular.
          🔵 *"faltam recursos no topo da aba1 também"* — a mesma mudança chega
          ao `PainelAba.vue`, que serve os quatro painéis de aba. -->
-    <header class="painel__topo">
+    <header class="tela__cabecalho painel__topo">
       <div class="painel__identidade">
         <h1 class="painel__titulo">{{ tituloDoPainel }}</h1>
         <!-- 🚨 O TEXTO NÃO SE PERDE, ELE SE RECOLHE: o balão abre no hover
@@ -2445,7 +2445,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   border: var(--borda-fina) solid var(--borda-forte);
   background: var(--superficie); color: var(--texto);
   /* ⚠️ 16px nos campos: abaixo disso o iOS dá zoom ao focar. */
-  font-size: 16px;
+  font-size: var(--txt-campo);
 }
 .controles__busca input { min-width: 260px; }
 /* ⚠️ `flex-basis: 100%` para a linha do corte cair SOZINHA abaixo dos três
@@ -2562,7 +2562,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   display: flex; gap: var(--e-2); font-size: var(--txt-xs);
   align-items: center; flex-wrap: wrap;
 }
-.card__filtro input { font-size: 16px; }
+.card__filtro input { font-size: var(--txt-campo); }
 .card__trava {
   margin: 0; font-size: var(--txt-xs); color: var(--texto-fraco);
   display: flex; gap: var(--e-1);
@@ -2679,7 +2679,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   display: flex; flex-direction: column; gap: var(--e-1);
   font-size: var(--txt-xs); color: var(--texto-fraco);
 }
-.campo__rotulo .campo { font-size: 16px; }
+.campo__rotulo .campo { font-size: var(--txt-campo); }
 
 .conferencia {
   list-style: none; margin: 0; padding: 0;

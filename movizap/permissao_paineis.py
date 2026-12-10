@@ -36,6 +36,22 @@ from movizap import telas as registro_telas
 # tocar este arquivo.
 GRUPO = "Painéis"
 
+# 🆕 09/12 (Fase 1): OS GRUPOS que esta tela concede, um por PÁGINA. 🔵 Dele:
+# as telas que vêm do FPSL (Financeiro, Contratual, Cadastro) *"abrem
+# inicialmente somente para o owner e depois vão para a tela de permissões de
+# visualização, com botão de salvar por página e não por linha"*.
+# 🚨 SÓ TELA `owner` É CONCEDÍVEL: Clientes, Contatos, Atendentes e Times têm
+# permissão própria (perfil) e não entram aqui -- a concessão é a exceção
+# nomeada para o que nasceu fechado.
+# 🆕 09/12 (tarde): "Estoque" (EST_1.x) ganhou página própria.
+GRUPOS_CONCEDIVEIS = ("Painéis", "Financeiro", "Contratual", "Cadastro", "Estoque")
+
+
+def _concedivel(t: dict, grupo: str | None = None) -> bool:
+    g = registro_telas.grupo_da(t)
+    return (g in GRUPOS_CONCEDIVEIS and t["permissao"] == "owner"
+            and (grupo is None or g == grupo))
+
 
 def _titulos_de_aba() -> dict[str, str]:
     """O título da ABA, que mora no BANCO (`painel_aba.titulo`).
@@ -82,19 +98,20 @@ def concediveis() -> list[dict]:
             # ⚠️ A permissão do registro vai junto por honestidade: a concessão
             # é exceção, não rebaixamento -- a tela diz isso em cada coluna.
             "permissao": t["permissao"],
+            # 🆕 09/12: a página (grupo) onde a coluna aparece.
+            "grupo": registro_telas.grupo_da(t),
         }
         for t in registro_telas.ativas()
-        if registro_telas.grupo_da(t) == GRUPO
+        if _concedivel(t)
     ]
 
 
-def codigos_concediveis() -> set[str]:
+def codigos_concediveis(grupo: str | None = None) -> set[str]:
     """🚨 SAI DO REGISTRO, não do banco: a lista do que é concedível é a trava
     da rota, e trava não pode depender de uma tabela que uma falha de leitura
     esvazia -- conjunto vazio aqui recusaria tudo, mas um dia poderia recusar
     nada se alguém invertesse o sentido. O `_titulos_de_aba` é só rótulo."""
-    return {t["codigo"] for t in registro_telas.ativas()
-            if registro_telas.grupo_da(t) == GRUPO}
+    return {t["codigo"] for t in registro_telas.ativas() if _concedivel(t, grupo)}
 
 
 class TelaNaoConcedivel(Exception):
@@ -239,4 +256,50 @@ def grade() -> dict:
             "detalhe": marcas,
             "editavel": not p["owner"],
         })
-    return {"telas": telas, "pessoas": linhas, "grupo": GRUPO}
+    # 🆕 09/12: as PÁGINAS, na ordem dos grupos -- só as que têm tela.
+    paginas = [{"nome": g, "codigos": [t["codigo"] for t in telas if t["grupo"] == g]}
+               for g in GRUPOS_CONCEDIVEIS]
+    return {"telas": telas, "pessoas": linhas, "grupo": GRUPO,
+            "grupos": [p for p in paginas if p["codigos"]]}
+
+
+def definir_pagina(grupo: str, linhas: list[dict],
+                   concedida_por: int | None = None) -> None:
+    """🆕 09/12: grava a PÁGINA INTEIRA de um grupo, numa transação só.
+
+    🔵 Dele: *"botão de salvar por página e não por linha"*.
+    🚨 TUDO OU NADA: valida todas as linhas antes de escrever qualquer uma; uma
+    recusa no meio não deixa metade da página gravada.
+    🚨 SÓ O GRUPO DA PÁGINA: concessões de OUTRO grupo da mesma pessoa ficam
+    intactas -- salvar a página Painéis não pode revogar o Financeiro.
+    ⚠️ Só o DELTA é escrito, como no `definir` (quem concedeu e quando é o
+    único histórico da tabela).
+    """
+    if grupo not in GRUPOS_CONCEDIVEIS:
+        raise TelaNaoConcedivel(f"grupo {grupo!r} não é concedível nesta tela")
+    permitidos = codigos_concediveis(grupo)
+    planos = []
+    for linha in linhas:
+        aid = int(linha["atendente_id"])
+        pedidos = set(linha.get("codigos") or [])
+        fora = pedidos - permitidos
+        if fora:
+            raise TelaNaoConcedivel(f"fora da página {grupo}: {sorted(fora)}")
+        quem = banco.um("SELECT id, owner, ativo FROM atendente WHERE id = %s", (aid,))
+        if quem is None:
+            raise TelaNaoConcedivel(f"atendente {aid} não existe")
+        if quem["owner"]:
+            raise TelaNaoConcedivel("o owner já alcança tudo; não há o que conceder")
+        if not quem["ativo"]:
+            raise TelaNaoConcedivel("conta inativa não recebe tela -- religue a conta primeiro")
+        atuais = do_atendente(aid) & permitidos
+        planos.append((aid, atuais - pedidos, pedidos - atuais))
+    with banco.cursor() as cur:
+        for aid, tirar, poe in planos:
+            for codigo in sorted(tirar):
+                cur.execute("DELETE FROM tela_concedida WHERE atendente_id = %s "
+                            "AND codigo_tela = %s", (aid, codigo))
+            for codigo in sorted(poe):
+                cur.execute("INSERT INTO tela_concedida (atendente_id, codigo_tela, concedida_por) "
+                            "VALUES (%s, %s, %s) ON CONFLICT (atendente_id, codigo_tela) DO NOTHING",
+                            (aid, codigo, concedida_por))

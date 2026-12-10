@@ -363,13 +363,13 @@ class TestRotaDoPainel:
         r = cliente.get("/api/paineis/operacao",
                         headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 200
-        assert len(paineis.SITUACOES) == 14
+        assert len(paineis.SITUACOES) == 13
         # 🔵 05/11: 18 colunas -- as 17 situações mais a `Chamados`, que é
         # etapa nossa e vem na frente. ⚠️ A `SITUACOES` segue com 17, e é o
         # que impede o checklist de tratar a coluna nova como etapa do ERP.
         # 🔵 11/11: 19 — as 17, a `Chamados` e a `Serviço Realizado`.
         # 11/11: 16 = as 14 do ERP + Chamados + Servico Realizado.
-        assert len(r.json()["colunas"]) == 16
+        assert len(r.json()["colunas"]) == 15  # 09/12: a 38 saiu
         assert r.json()["colunas"][0]["chave"] == "chamados"
         # 🚨 A QUARTA TRAVA MINHA DO DIA a guardar a verdade antiga, e
         # as quatro no mesmo recurso. Mover passou a existir no Bloco D

@@ -22,10 +22,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { notificacoes } from '../estado/notificacoes.js'
 import { api, pedirBlob, ErroDeApi, relatarErroDeBotao } from '../api/cliente.js'
+import HubAnexos from '../componentes/HubAnexos.vue'
+import ParticipantesDoGrupo from '../componentes/ParticipantesDoGrupo.vue'
+import ColecaoDeFigurinhas from '../componentes/ColecaoDeFigurinhas.vue'
 import { codigosPermitidos } from '../estado/sessao.js'
 import { linkificar, marcar, partir } from '../util/destaque.js'
 import { corDaInicial, iniciais } from '../util/avatar.js'
 import { corDoEstado, rotuloDoEstado } from '../util/estado.js'
+import { repetirVisivel } from '../util/visivel.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import CampoDeResposta from '../componentes/CampoDeResposta.vue'
 import BotaoFormulario from '../componentes/BotaoFormulario.vue'
@@ -388,6 +392,58 @@ async function reagir(m, emoji) {
    exatamente o que precisa de zoom, e eram justamente o que não dava para
    ver. */
 const emTelaCheia = ref(null)
+
+/* 🆕 09/12, dele: *"o hub de anexos; a partir dele, andar nas mídias, por tipo,
+   para esquerda e direita"*, em MODAL (*"talvez os anexos possam abrir em
+   modal?"*). Clicar numa imagem abre o hub nela, e dali se anda pelas mídias
+   da conversa. `{ midiaId }` = onde abrir; `null` = fechado. */
+const hubAberto = ref(null)
+function abrirHub(midiaId = null) {
+  if (aberta.value) hubAberto.value = { midiaId }
+}
+
+/* 🆕 09/12, dele: *"ter acesso ao contato dos grupos"*. "Conversar" abre a
+   conversa direta que já existe, ou a Nova conversa com o número preenchido --
+   nada sai sem a pessoa escrever e enviar. */
+function conversarComParticipante(p) {
+  infoGrupoAberta.value = false
+  if (p.conversa_id) { abrir(p.conversa_id); return }
+  abrirNova()
+  novoNumero.value = p.telefone || ''
+}
+/* 🆕 09/12 (6): saímos do grupo -- relê a conversa, que passa a recusar envio. */
+async function aoSairDoGrupo() {
+  infoGrupoAberta.value = false
+  recado.value = 'Saímos do grupo.'
+  if (aberta.value) await Promise.all([abrir(aberta.value.id), carregar({ silencioso: true })])
+}
+
+/* 🆕 09/12 (11): figurinhas -- salvar a recebida na minha coleção e enviar uma
+   da coleção. O envio passa pela trava de ritmo no servidor, como qualquer um. */
+async function salvarFigurinha(m) {
+  try {
+    await api.post('/api/figurinhas', { mensagem_id: m.id })
+    recado.value = 'Figurinha salva na sua coleção.'
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui salvar a figurinha.'
+    relatarErroDeBotao('salvar_figurinha', e, aberta.value?.id, m.id)
+  }
+}
+async function enviarFigurinha(f) {
+  if (!aberta.value) return
+  try {
+    await api.post(`/api/conversas/${aberta.value.id}/figurinha`, { figurinha_id: f.id })
+    await Promise.all([abrir(aberta.value.id), carregar({ silencioso: true })])
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui enviar a figurinha.'
+    relatarErroDeBotao('enviar_figurinha', e, aberta.value?.id, f.id)
+  }
+}
+
+function abrirContatoDoGrupo(id) {
+  infoGrupoAberta.value = false
+  router.push({ path: '/cadastro/contatos', query: { contato: String(id) } })
+}
 
 /* ---- gravar áudio --------------------------------------------------------
    🚨 `sendWhatsAppAudio`, não anexo: pela rota de voz a mensagem chega com
@@ -1904,6 +1960,76 @@ let internosDaConversa = null
 const listaArroba = ref([])
 const arrobaEscolhido = ref(0)
 const chamaveis = ref([])
+
+/* 🆕 09/12, dele: *"possibilidade de silenciar grupos para que não apareçam
+   notificações deles, também nas informações do grupo mesmo, como no
+   WhatsApp"*. POR PESSOA: silenciar aqui não muda nada para os colegas. O
+   backend tira o grupo do selo e do toque (`/api/eu/notificacoes`). */
+const infoGrupoAberta = ref(false)
+const silencio = ref({ silenciada: false, ate: null })
+const textoSilencio = computed(() => {
+  if (!silencio.value.silenciada) return 'ativas'
+  if (!silencio.value.ate) return 'silenciadas sempre'
+  return 'silenciadas até ' + new Date(silencio.value.ate).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+})
+async function lerSilencio(id) {
+  try {
+    const r = await api.get(`/api/conversas/${id}/silencio`)
+    silencio.value = { silenciada: Boolean(r && r.silenciada), ate: (r && r.ate) || null }
+  } catch {
+    silencio.value = { silenciada: false, ate: null }
+  }
+}
+function marcarSilencioNaLista(id, valor) {
+  const c = (lista.value || []).find((x) => x.id === id)
+  if (c) c.silenciada = valor
+}
+async function silenciarGrupo(prazo) {
+  if (!aberta.value) return
+  try {
+    const r = await api.post(`/api/conversas/${aberta.value.id}/silenciar`, { prazo })
+    silencio.value = { silenciada: true, ate: (r && r.ate) || null }
+    marcarSilencioNaLista(aberta.value.id, true)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui silenciar o grupo.'
+  }
+}
+async function reativarGrupo() {
+  if (!aberta.value) return
+  try {
+    await api.del(`/api/conversas/${aberta.value.id}/silenciar`)
+    silencio.value = { silenciada: false, ate: null }
+    marcarSilencioNaLista(aberta.value.id, false)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui reativar as notificações.'
+  }
+}
+watch(() => (aberta.value && aberta.value.tipo === 'grupo' ? aberta.value.id : null), (id) => {
+  infoGrupoAberta.value = false
+  if (id) lerSilencio(id)
+  else silencio.value = { silenciada: false, ate: null }
+})
+
+/* 🆕 09/12, dele: *"nas conversas de 'Time' botão de 'Encerrar para todos'
+   somente ali, e ficará registrado quem encerrou para todos a conversa na aba
+   'Time'"*. O recorte "Encerradas" lê os últimos 7 dias dos MEUS times. */
+const verEncerradasTime = ref(false)
+const encerradasTime = ref([])
+async function abrirEncerradasTime() {
+  verEncerradasTime.value = true
+  try {
+    encerradasTime.value = (await api.get('/api/time/encerradas')) || []
+  } catch (e) {
+    encerradasTime.value = []
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui ler as encerradas do time.'
+  }
+}
+watch(filtro, (f) => { if (f !== 'time') verEncerradasTime.value = false })
+function quandoEncerrou(iso) {
+  return iso ? new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+}
 let chamaveisDaConversa = null   // de qual conversa a lista carregada é
 let inicioDaArroba = -1
 
@@ -2302,10 +2428,14 @@ async function encerrar() {
         ? Number(classificacaoEscolhida.value)
         : null,
       comentario: comentario.value || null,
+      // 🆕 09/12: na aba Time, o encerramento é PARA TODOS (e fica registrado).
+      para_todos: filtro.value === 'time',
     })
     // O recado diz o que MUDOU, não que "deu certo": a conversa saiu da sua
     // lista e voltou para "sem dono", e isso surpreende quem não esperava.
-    recado.value = r.participantes_saidos
+    recado.value = r.para_todos
+      ? `Encerrada para todos (time ${r.time}). Fica registrado em Time, Encerradas.`
+      : r.participantes_saidos
       ? `Atendimento concluído. A conversa voltou para "sem dono" e saiu da `
         + `lista de ${r.participantes_saidos} pessoa(s) que acompanhavam.`
       : 'Atendimento concluído. A conversa voltou para "sem dono" e está no Histórico.'
@@ -2373,6 +2503,7 @@ async function carregarAtalhos() {
    tem de desfazer a pergunta, não sumir com os dois. */
 function fecharComEsc(evento) {
   if (evento.key !== 'Escape') return
+  if (hubAberto.value) return   // 09/12: o hub fecha a si mesmo (Esc é dele)
   if (confirmacao.value) { confirmacao.value = null; return }
   // Modal fica ACIMA da gaveta, então Esc fecha o modal primeiro.
   if (ligacoesAbertas.value) { fecharLigacoes(); return }
@@ -2389,7 +2520,7 @@ function atalho(evento) {
     || ['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo?.tagName)
   if (!atalhosLigados.value) return
   if (digitando || evento.ctrlKey || evento.metaKey || evento.altKey) return
-  if (painelAcao.value || confirmacao.value || novaAberta.value) return
+  if (painelAcao.value || confirmacao.value || novaAberta.value || hubAberto.value) return
 
   if (evento.key === tecla('buscar')) {
     evento.preventDefault()
@@ -2467,14 +2598,17 @@ onMounted(async () => {
     }
   }
   // A fila é consumida a cada 5s no servidor; a tela reflete isso sem F5.
-  timer = setInterval(() => {
+  // 🆕 09/12: com a aba oculta, não consulta (ver `util/visivel.js`).
+  // `lerAoVoltar: false` porque `aoVoltarParaAAba`, abaixo, já relê a conversa
+  // aberta na volta -- ler aqui também seria a mesma requisição duas vezes.
+  timer = repetirVisivel(() => {
     carregar({ silencioso: true })
     atualizarMensagens()
-  }, 8000)
+  }, 8000, { lerAoVoltar: false })
 })
 
 onUnmounted(() => {
-  clearInterval(timer)
+  if (timer) timer()
   // Sair da Caixa de entrada para outra tela não é descartar o que foi
   // digitado: guarda, e solta o áudio que estiver tocando.
   guardarRascunho()
@@ -3155,6 +3289,14 @@ function carregarMidiasDaConversa(c) {
               <option v-for="t in meusTimes" :key="t.id" :value="String(t.id)">{{ t.nome }}</option>
             </select>
           </label>
+          <div v-if="filtro === 'time'" class="time__recorte" role="group" aria-label="Recorte do time">
+            <button type="button" class="botao botao--pequeno"
+                    :class="verEncerradasTime ? 'botao--fantasma' : 'botao--contorno'"
+                    :aria-pressed="!verEncerradasTime" @click="verEncerradasTime = false">Abertas</button>
+            <button type="button" class="botao botao--pequeno"
+                    :class="verEncerradasTime ? 'botao--contorno' : 'botao--fantasma'"
+                    :aria-pressed="verEncerradasTime" @click="abrirEncerradasTime">Encerradas</button>
+          </div>
 
         </header>
 
@@ -3308,7 +3450,20 @@ function carregarMidiasDaConversa(c) {
           </label>
         </div>
 
-        <p v-if="carregando" class="linha fraco cartao__corpo">
+        <ul v-if="filtro === 'time' && verEncerradasTime" class="encerradas">
+          <li v-if="!encerradasTime.length" class="encerradas__vazio pequeno fraco">
+            Nenhuma encerrada para todos nos últimos 7 dias.
+          </li>
+          <li v-for="e in encerradasTime" :key="e.id">
+            <button type="button" class="encerradas__item" @click="abrir(e.id)">
+              <strong class="encerradas__quem">{{ e.nome }}</strong>
+              <span class="encerradas__marca pequeno fraco">
+                {{ e.time_nome }} · encerrada por {{ e.encerrada_por || '—' }} · {{ quandoEncerrou(e.encerrada_em) }}
+              </span>
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="carregando" class="linha fraco cartao__corpo">
           <span class="girando"></span> Lendo…
         </p>
 
@@ -3329,12 +3484,15 @@ function carregarMidiasDaConversa(c) {
                dentro de botão é HTML inválido, e o navegador desfaz o
                aninhamento sozinho -- o clique de dentro passa a abrir a
                conversa em vez de assumir, sem erro nenhum aparecer. -->
-          <li v-for="(c, i) in lista" :key="c.id" class="conversas__item">
-            <!-- 🔵 13/11: onde a pessoa esta na rolagem. ⚠️ `aria-hidden`
-                 porque e marco visual: quem usa leitor de tela ja ouve a data
-                 de cada conversa dentro do proprio item. -->
-            <span v-if="comecaPeriodo(c, i)" class="conversas__periodo"
-                  aria-hidden="true">{{ periodoDe(c.ultima_atividade_em) }}</span>
+          <template v-for="(c, i) in lista" :key="c.id">
+          <!-- 🔵 13/11: onde a pessoa esta na rolagem (marco visual, `aria-hidden`).
+               🆕 09/12 (noite), dele: *"a faixa de 'HOJE' permanece disputando o
+               card da conversa"* -- o rotulo morava DENTRO do item, que e linha
+               flex: ocupava largura AO LADO do card e espremia o nome. Agora e
+               item proprio da lista, acima do card, na largura toda. -->
+          <li v-if="comecaPeriodo(c, i)" class="conversas__periodo"
+              aria-hidden="true">{{ periodoDe(c.ultima_atividade_em) }}</li>
+          <li class="conversas__item">
             <button
               class="conversa"
               :class="{
@@ -3362,6 +3520,8 @@ function carregarMidiasDaConversa(c) {
               <span class="conversa__corpo">
               <div class="conversa__topo">
                 <strong class="conversa__quem">{{ quem(c) }}</strong>
+                <i v-if="c.silenciada" class="bi bi-bell-slash conversa__mudo"
+                   title="Silenciada para você" aria-label="Silenciada"></i>
               </div>
               <!-- ⚠️ Fui CHAMADO para esta, não sou o dono. Sem a marca, ela
                    fica igual às minhas na lista — e só o dono responde por ela. -->
@@ -3456,6 +3616,7 @@ function carregarMidiasDaConversa(c) {
                      ⚠️ Na borda direita desde 03/11, que é onde o WhatsApp a
                      põe -- não foi invenção nova, foi voltar à convenção. -->
                 <span v-if="c.nao_lidas > 0" class="conversa__selo"
+                      :class="{ 'conversa__selo--mudo': c.silenciada }"
                       :title="`${c.nao_lidas} mensagem(ns) que você ainda não viu`">
                   {{ c.nao_lidas > 99 ? '99+' : c.nao_lidas }}
                 </span>
@@ -3527,6 +3688,7 @@ function carregarMidiasDaConversa(c) {
             </button>
             </div>
           </li>
+          </template>
         </ul>
       </section>
 
@@ -3568,6 +3730,43 @@ function carregarMidiasDaConversa(c) {
                 <i v-if="ehGrupo" class="bi bi-people" aria-hidden="true"></i>
                 {{ quem(aberta) }}
               </strong>
+              <!-- 🆕 09/12: o hub de anexos da conversa, em modal. -->
+              <button class="botao botao--pequeno botao--fantasma" type="button"
+                      aria-label="Anexos da conversa" title="Anexos da conversa"
+                      @click="abrirHub(null)">
+                <i class="bi bi-paperclip" aria-hidden="true"></i> Anexos
+              </button>
+              <span v-if="ehGrupo" class="grupo-info__ancora">
+                <button class="botao botao--pequeno botao--fantasma" type="button"
+                        aria-label="Silenciar notificações do grupo"
+                        :title="silencio.silenciada ? 'Notificações ' + textoSilencio : 'Silenciar notificações'"
+                        @click="infoGrupoAberta = !infoGrupoAberta">
+                  <i class="bi" :class="silencio.silenciada ? 'bi-bell-slash' : 'bi-bell'" aria-hidden="true"></i>
+                </button>
+                <button class="botao botao--pequeno botao--fantasma" type="button"
+                        :aria-expanded="infoGrupoAberta" @click="infoGrupoAberta = !infoGrupoAberta">
+                  <i class="bi bi-info-circle" aria-hidden="true"></i> Informações do grupo
+                </button>
+                <div v-if="infoGrupoAberta" class="grupo-info" role="dialog" aria-label="Informações do grupo">
+                  <p class="grupo-info__nome"><strong>{{ quem(aberta) }}</strong></p>
+                  <!-- 🆕 09/12: participantes com acesso ao contato. -->
+                  <ParticipantesDoGrupo :conversa-id="aberta.id"
+                                        :nome-grupo="aberta.grupo_nome || quem(aberta)"
+                                        @saiu="aoSairDoGrupo"
+                                        :pode-abrir-contato="codigosPermitidos.has('CAD_1.2')"
+                                        @conversar="conversarComParticipante"
+                                        @abrir-contato="abrirContatoDoGrupo" />
+                  <p class="pequeno">Notificações: {{ textoSilencio }}</p>
+                  <div class="grupo-info__acoes">
+                    <span class="pequeno fraco">Silenciar por</span>
+                    <button class="botao botao--pequeno botao--contorno" type="button" @click="silenciarGrupo('8h')">8 horas</button>
+                    <button class="botao botao--pequeno botao--contorno" type="button" @click="silenciarGrupo('1sem')">1 semana</button>
+                    <button class="botao botao--pequeno botao--contorno" type="button" @click="silenciarGrupo('sempre')">Sempre</button>
+                  </div>
+                  <button v-if="silencio.silenciada" class="botao botao--pequeno botao--fantasma" type="button"
+                          @click="reativarGrupo">Reativar notificações</button>
+                </div>
+              </span>
               <!-- 🚨 GRUPO NÃO TEM FICHA. A gaveta mostra UM cliente, e num
                    grupo há vários ou nenhum -- abri-la ali mostraria a ficha
                    de quem, exatamente? -->
@@ -3704,6 +3903,18 @@ function carregarMidiasDaConversa(c) {
               >
                 <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Entrar
               </button>
+              <!-- 🆕 09/12: na aba Time a conversa está SEM DONO e quem olha
+                   está de fora dela -- o "Encerrar para todos" mora aqui
+                   também (o backend autoriza por ser do time). -->
+              <button
+                v-if="filtro === 'time'"
+                class="botao botao--pequeno botao--contorno"
+                type="button"
+                @click="abrirPainel('encerrar')"
+              >
+                <i class="bi bi-check2-all" aria-hidden="true"></i>
+                Encerrar para todos
+              </button>
             </div>
 
             <div v-else class="linha linha--quebra">
@@ -3796,7 +4007,7 @@ function carregarMidiasDaConversa(c) {
                 @click="abrirPainel('encerrar')"
               >
                 <i class="bi bi-check2-square" aria-hidden="true"></i>
-                Concluir atendimento
+                {{ filtro === 'time' ? 'Encerrar para todos' : 'Concluir atendimento' }}
               </button>
             </div>
           </div>
@@ -4399,7 +4610,7 @@ function carregarMidiasDaConversa(c) {
                 :src="midias[m.midia_id]"
                 class="balao__imagem balao__imagem--clicavel"
                 :alt="m.conteudo || 'imagem da conversa'"
-                @click="emTelaCheia = midias[m.midia_id]"
+                @click="abrirHub(m.midia_id)"
               />
               <audio
                 v-else-if="m.midia_id && tipoDaMidia(m) === 'audio' && midias[m.midia_id]"
@@ -4428,6 +4639,12 @@ function carregarMidiasDaConversa(c) {
                   <i class="bi bi-download" aria-hidden="true"></i> Baixar
                 </button>
                 <span v-else class="fraco">— sem arquivo guardado</span>
+                <!-- 🆕 09/12: guardar a figurinha recebida na minha coleção. -->
+                <button v-if="m.midia_id && tipoDaMidia(m) === 'figurinha' && m.direcao === 'entrada'"
+                        class="botao botao--pequeno botao--fantasma" type="button"
+                        @click="salvarFigurinha(m)">
+                  <i class="bi bi-bookmark-plus" aria-hidden="true"></i> Salvar figurinha
+                </button>
               </p>
               <!-- 🚨 NOTA SEM AUTOR NÃO SERVE PARA CONSULTAR DEPOIS. O nome já
                    vinha da API (`mensagens()` faz o JOIN em atendente desde
@@ -4692,6 +4909,12 @@ function carregarMidiasDaConversa(c) {
             <!-- 🔵 23/09: NÚMERO BLOQUEADO. O campo continua aberto porque a
                  NOTA interna continua valendo; o envio ao cliente o servidor
                  recusa, e a faixa diz antes de a pessoa tentar. -->
+            <!-- 🆕 09/12: saímos do grupo pelo painel -- o servidor recusa envio. -->
+            <p v-if="aberta.saimos_do_grupo_em" class="aviso aviso--atencao" role="status">
+              <i class="bi bi-box-arrow-right aviso__icone" aria-hidden="true"></i>
+              <span><strong>Saímos deste grupo.</strong> Mensagem ao grupo está travada;
+                nota interna continua valendo.</span>
+            </p>
             <p v-if="aberta.bloqueio" class="aviso aviso--atencao" role="status">
               <i class="bi bi-slash-circle aviso__icone" aria-hidden="true"></i>
               <span>
@@ -4856,6 +5079,10 @@ function carregarMidiasDaConversa(c) {
                   <i class="bi bi-mic" aria-hidden="true"></i>
                 </button>
 
+                <!-- 🆕 09/12: figurinhas da minha coleção (e da casa). -->
+                <ColecaoDeFigurinhas :desabilitado="!!aberta.saimos_do_grupo_em || !!aberta.bloqueio"
+                                     @escolher="enviarFigurinha" />
+
                 <!-- 🔵 Decisão 4 dele: aqui dentro, com os outros três.
                      ⚠️ ÍCONE **E** PALAVRA, pela régua escrita nesta tela:
                      "ganha palavra o que age sobre a conversa". -->
@@ -4930,6 +5157,10 @@ function carregarMidiasDaConversa(c) {
     <!-- ================================================================ MODAIS
          Ficam fora das colunas de propósito: `position: fixed` dentro de um
          container que rola acompanha a rolagem e a caixa some da vista. -->
+
+    <!-- 🆕 09/12: HUB DE ANEXOS (modal) -- ver `abrirHub`. -->
+    <HubAnexos v-if="hubAberto && aberta" :conversa-id="aberta.id"
+                       :inicial-midia-id="hubAberto.midiaId" @fechar="hubAberto = null" />
 
     <!-- TELA CHEIA — clique em qualquer lugar fecha, como em toda galeria. -->
     <div v-if="emTelaCheia" class="cheia" @click="emTelaCheia = null">
@@ -5486,7 +5717,11 @@ function carregarMidiasDaConversa(c) {
          justificava é Fase 3. -->
     <div v-if="painelAcao === 'encerrar' && aberta" class="modal" @click.self="fecharPainel">
       <div class="modal__caixa" role="dialog" aria-modal="true" aria-label="Concluir atendimento">
-        <p class="modal__titulo">Concluir este atendimento?</p>
+        <p class="modal__titulo">{{ filtro === 'time' ? 'Encerrar para todos?' : 'Concluir este atendimento?' }}</p>
+        <p v-if="filtro === 'time'" class="modal__texto">
+          Encerra a conversa <strong>para todo o time</strong>. Fica registrado
+          quem encerrou, em Time, Encerradas.
+        </p>
         <p class="modal__texto">
           A conversa passa para o Histórico e <strong>volta para "sem
           dono"</strong>. O cliente <strong>não</strong> é avisado, e você
@@ -5532,7 +5767,7 @@ function carregarMidiasDaConversa(c) {
               ? 'Esta classificação exige um comentário dizendo o que foi' : ''"
             @click="encerrar"
           >
-            Concluir atendimento
+            {{ filtro === 'time' ? 'Encerrar para todos' : 'Concluir atendimento' }}
           </button>
         </div>
       </div>
@@ -5581,7 +5816,7 @@ function carregarMidiasDaConversa(c) {
 .vinculo__fraco { margin: 0; font-size: var(--txt-sm); color: var(--texto-fraco); }
 .vinculo__busca { display: flex; gap: var(--e-2); }
 /* 16px: abaixo disso o iOS dá zoom ao focar (padrão dos quatro painéis). */
-.vinculo__busca .campo__entrada { flex: 1; font-size: 16px; }
+.vinculo__busca .campo__entrada { flex: 1; font-size: var(--txt-campo); }
 .vinculo__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
 .vinculo__item { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: var(--e-2); border: var(--borda-fina) solid var(--borda); border-radius: var(--r-sm); background: var(--superficie-2); color: inherit; text-align: left; cursor: pointer; }
 .vinculo__item small { color: var(--texto-fraco); }
@@ -6909,22 +7144,31 @@ function carregarMidiasDaConversa(c) {
 
 /* Separador de dia: linha fina atravessando, com o rótulo no meio. É o padrão
    que todo mensageiro usa, e por isso ninguém precisa aprender. */
+/* 🆕 09/12 (noite), dele: *"ainda vejo a faixa das conversas disputando campo
+   com elas"* -- o fio de ponta a ponta e a margem alta saíram. Fica só a
+   pílula, no centro, como no WhatsApp. */
 .diario {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--e-3);
-  margin: var(--e-4) 0 var(--e-2);
+  margin: var(--e-2) 0;
   color: var(--texto-apagado);
   font-size: var(--txt-sm);
 }
-.diario::before,
-.diario::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--borda);
+.diario__marca {
+  /* 🆕 09/12, dele: a etiqueta "Hoje" disputava com a conversa -- agora é
+     DIVISOR: fio dos dois lados e, no meio, o rótulo PREENCHIDO com o acento
+     e letra branca. Menor que o balão, sem sombra, com respiro em volta. */
+  flex: none;
+  padding: 2px var(--e-3);
+  border-radius: var(--r-full);
+  background: var(--acento);
+  color: var(--acento-texto);
+  font-size: var(--txt-xs);
+  font-weight: var(--peso-medio);
+  letter-spacing: .02em;
 }
-.diario__marca { flex: none; text-transform: lowercase; }
 
 /* 🔵 15/10, Bloco 11 — o log de ações.
    ⚠️ SEM os fios de `::before`/`::after` do separador de dia, de propósito:
@@ -7085,4 +7329,45 @@ textarea.campo__entrada { resize: vertical; }
 .encerrar__extra { margin-top: var(--e-2); }
 .encerrar__extra summary { cursor: pointer; color: var(--texto-fraco); }
 .encerrar__extra > .campo { margin-top: var(--e-3); }
+
+/* 🆕 09/12 — silenciar grupo, Encerrar para todos (Time) */
+.conversa__mudo { color: var(--texto-apagado); font-size: var(--txt-xs); margin-left: var(--e-1); }
+.conversa__selo--mudo { background: var(--texto-apagado); }
+.grupo-info__ancora { position: relative; display: inline-flex; align-items: center; gap: var(--e-1); }
+.grupo-info {
+  position: absolute;
+  top: calc(100% + var(--e-1));
+  left: 0;
+  z-index: var(--z-flutuante);
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-2);
+  padding: var(--e-3);
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-md);
+  box-shadow: var(--sombra-2);
+}
+.grupo-info__nome { margin: 0; }
+.grupo-info__acoes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-1); }
+.time__recorte { display: flex; gap: var(--e-1); margin-top: var(--e-2); }
+.encerradas { list-style: none; margin: 0; padding: var(--e-2); display: flex; flex-direction: column; gap: var(--e-1); }
+.encerradas__vazio { padding: var(--e-3); }
+.encerradas__item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--e-2) var(--e-3);
+  border: 1px solid var(--borda);
+  border-radius: var(--r-md);
+  background: var(--superficie);
+  text-align: left;
+  cursor: pointer;
+}
+.encerradas__item:hover { border-color: var(--acento-borda); }
+.encerradas__quem { font-weight: var(--peso-medio); }
+.encerradas__marca { display: block; }
 </style>

@@ -101,6 +101,18 @@ do painel, 329 verdes. Build publicado às 18:02.
    `messages.upsert` de cliente depois disso.
 5. `PYTHONPATH=. venv/bin/python scripts/importar_historico.py` (lista) e, conferido,
    `--gravar`.
+5b. 🆕 09/12: **o histórico vem SEM os arquivos** (imagem, áudio, documento):
+   a mídia só chega no `base64` do webhook ao vivo. **Desde 09/12 à noite o
+   próprio `--gravar` busca os arquivos**: no fim ele chama
+   `movizap/rebaixar_midia.py` para as mídias DO CLIENTE que acabou de gravar
+   (`/chat/getBase64FromMediaMessage`, só leitura; guarda pelo mesmo caminho do
+   webhook) e imprime `arquivos das mídias: {...recuperadas...}`. Conferir essa
+   linha. 📏 Em 09/12 eram **10** mídias das 08:47–11:24 (a Claudia relatou
+   "imagens não aparecem"); as 10 voltaram pelo passo manual, que fica para
+   refazer: `PYTHONPATH=. venv/bin/python scripts/rebaixar_midia_0912.py
+   --listar` / `--todas` (só as de hoje). Teste: `tests/teste_rebaixar_midia_0912.py`.
+   ⚠️ As mídias que NÓS mandamos pelo celular (`saida`) continuam sem arquivo
+   na importação -- o passo provado em 09/12 era só do cliente.
 6. `scripts/canal_surdo.py --divergencia` para a régua 6.
 7. Avisar a equipe das 48 respostas recusadas das 11:15 em diante (409 no log).
 
@@ -122,3 +134,51 @@ do painel, 329 verdes. Build publicado às 18:02.
   reconexão.
 - O roteiro de 09/12 acima segue igual; o passo 3 (um QR, uma pessoa) usa a
   mesma instância.
+
+
+## 09/12/2026 — o que entrou no ar (MoviZap)
+
+**A trava de disparo foi refeita (decisão dele).** 🔵 *"essa regra não deve ser
+sobre caracteres, devem ser sobre o tempo entre 1 envio e outro"* e *"o problema
+não é o agente ter conversas, é disparar mensagens mais do 4 no mesmo instante"*.
+- SAIU a regra "mesma mensagem" (por caracteres).
+- ENTROU o ritmo (T1): até 4 envios em 5 s por atendente e 6 em 10 s no número;
+  o excedente ESPERA e sai sozinho (teto de 12 s), sem recusa. 📏 30 dias: pico
+  normal 4/5 s (sempre na mesma conversa) e 6/10 s na conta → ninguém esperaria.
+- FICOU a regra das conversas paradas (7+ dias, mais de 10 em 10 min). 📏 Ela
+  barraria 08/12 às **10:59:22** (11 mensagens de 58). ⚠️ O "10:58:58" deste
+  documento era da regra que saiu.
+- ⚠️ O ritmo sozinho não pegaria 08/12 (a Claudia mandava ~1 a cada 20 s). O
+  outro disparo grande (09–19/11) saiu de OUTRO aparelho no número: só
+  "Dispositivos conectados" resolve.
+
+**O vigia ficou fático e ganhou segunda via** (`scripts/canal_surdo.py`).
+🔵 *"o aviso em si é inútil se não for fático"*; só ele recebe.
+- Texto da queda: desde quando, motivo (401 = sessão encerrada: aparelho
+  removido ou logout), último cliente recebido, o que fazer.
+- Teste de recibo automático quando uma régua de surdez acende com o canal
+  `open`: manda ao número dele e espera o recibo (volta pelo caminho da
+  entrada) por 120 s → "RECIBO VOLTOU" ou "SURDO confirmado".
+- Segunda via: e-mail da conta Gmail do painel para ela mesma quando o WhatsApp
+  não serve. Provado às 11:10 de 09/12 (canal `close`).
+
+**O "conectado" falso:** `tests/teste_conversas.py` gravava `connection.update
+open` em produção a cada rodada — eram **101** linhas desde 11/11 (não 5).
+Apagadas pelo payload exato; o teste agora limpa o que grava. Prova de QR lido =
+`open` COM `date_time` no payload.
+
+**As respostas recusadas de 08/12:** 48 tentativas em 7 conversas (Erika 18,
+Karla 12, Thiago 7, Claudia 7, Rodrigo 4). Aviso por sala direta a cada
+atendente, depois do canal (`avisar_recusas_0912.py`). Nada a eliminar: 0
+disparos, 0 mensagens de etapa pendentes, 0 eventos sem processar.
+
+## 09/12/2026, 11:44–12:10 — a volta do canal e o defeito do `@lid` na importação
+
+- QR às 11:44:00 (1 QR, Claudia), `open` real; recepção provada às 11:45:39.
+- Histórico importado: 222 de 225 (3 descartes de propósito: aviso do WhatsApp e 2 invólucros de álbum).
+- 🚨 **DEFEITO:** mensagem de histórico não traz `remoteJidAlt`; o `@lid` passou no E.164 e nasceram **24 conversas com telefone falso** (98 mensagens). Ele viu na tela: *"os números estão sem o número de telefone e nome"*.
+  - Número real achado pelos RECIBOS (`messages.update` do `@lid` → nossa mensagem → conversa verdadeira): 16 de 24. 13 tiveram as mensagens movidas para a conversa aberta do número; 3 receberam o número certo.
+  - 8 sem par em lugar nenhum (nem a API resolve): rotuladas "Número oculto pelo WhatsApp — aguarda o cliente escrever de novo"; o webhook ao vivo traz o par e aí se juntam (`reparar_lid_0912.py`).
+  - 1 conversa mostrava `557599243794` (jid antigo, sem o 9) como nome: limpo.
+  - `importar_historico.py` corrigido: `@lid` sem par não vira telefone; nome só-número não vira nome. Ao vivo: 0 casos (o webhook traz o par).
+- Avisos das respostas recusadas: enviados às 11:45 por sala direta (5 atendentes). Fila e vigia: 28 verdes.

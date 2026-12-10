@@ -23,11 +23,15 @@ class TestGrupoChegaAoFrontend:
             assert t["grupo"], f"{t['codigo']} sem grupo"
             assert "subgrupo" in t, f"{t['codigo']} sem a chave subgrupo"
 
-    def test_ligacoes_vai_para_atendimento(self):
-        """🔵 O pedido que abriu o assunto, e a prova de que o código não mudou."""
+    def test_ligacoes_orcamentos_e_tecnicos_moram_no_cadastro(self):
+        """🔵 19/10 Ligações foi para "Atendimento"; 🔵 09/12, dele: Orçamentos,
+        Técnicos e Ligações vão para o "Cadastro" (subgrupo "Operação"). O
+        código não muda, e a permissão também não (grupo é apresentação)."""
         por_codigo = {t["codigo"]: t for t in telas.do_usuario({"owner": True})}
-        assert por_codigo["LIG_1.1"]["grupo"] == "Atendimento"
-        assert por_codigo["LIG_1.1"]["codigo"] == "LIG_1.1"
+        for c in ("LIG_1.1", "ORC_1.1", "TEC_1.1"):
+            assert por_codigo[c]["grupo"] == "Cadastro", c
+            assert por_codigo[c]["subgrupo"] == "Operação", c
+            assert telas.por_codigo(c)["permissao"] == "atendimento", c
 
     def test_inicio_e_email_tem_nome_de_verdade(self):
         """Antes de 21/10 `INI` e `EML` não estavam no mapa do menu e saíam crus.
@@ -54,12 +58,13 @@ class TestGrupoChegaAoFrontend:
         em "E-mail" é degradar; cair em "EML" seria rótulo cru na tela."""
         assert telas.grupo_da({"codigo": "EML_1.1"}) == "E-mail"
 
-    def test_o_grupo_E_mail_ficou_declarado_e_vazio(self):
-        """🚨 TELA QUE MENTE É DEFEITO, e grupo vazio não mente: ele existe no
-        registro e o `MenuLateral` não desenha grupo sem tela visível -- como
-        "Painéis › Operacional" desde 19/10. Este teste é o que impede alguém
-        "limpar" a entrada de GRUPOS e levar o fallback de cima com ela."""
-        assert "E-mail" in telas.GRUPOS
+    def test_o_grupo_E_mail_saiu_e_o_fallback_ficou(self):
+        """🆕 09/12 (Fase 0 do menu): `GRUPOS` passou a ser a ORDEM do menu, e
+        o "E-mail" (declarado e vazio desde 22/10) saiu dele. O medo antigo
+        deste teste era levar o fallback junto -- e ele não depende de GRUPOS:
+        `EML_*` sem grupo continua caindo em "E-mail" (teste acima). O que se
+        trava agora é que nenhuma tela mora num grupo que não está na ordem."""
+        assert "E-mail" not in telas.GRUPOS
         assert not [t for t in telas.ativas() if telas.grupo_da(t) == "E-mail"]
 
 

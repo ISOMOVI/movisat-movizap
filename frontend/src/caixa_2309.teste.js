@@ -331,16 +331,22 @@ describe('Plano 2 (25/09) — só marca lida o que foi visto', () => {
     Object.defineProperty(document, 'hidden', { value: escondida, configurable: true })
   }
 
-  it('com a aba escondida, a releitura de 8 s NÃO marca como lida; ao voltar, marca', async () => {
+  /* 🆕 09/12 (Bloco 1, aba oculta não consulta): a releitura de 8 s NÃO
+     ACONTECE MAIS com a aba escondida -- antes ela ia com `ler=false`. A regra
+     de 25/09 ("só marca lida o que foi visto") fica mais forte, não mais
+     fraca: escondida, nada é pedido e nada é marcado. Ao voltar, marca. */
+  it('com a aba escondida, nada é relido nem marcado como lida; ao voltar, marca', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       aba(false)
       const w = await aberta()
       aba(true)
       gets = []
-      vi.advanceTimersByTime(8000)
+      vi.advanceTimersByTime(24000)
       await assentar(w)
-      expect(gets).toContain('/api/conversas/7?ler=false')
+      expect(gets.filter((g) => g.startsWith('/api/conversas/7')),
+        'com a aba escondida a conversa não pode ser pedida').toEqual([])
+      expect(gets).not.toContain('/api/conversas/7?ler=true')
       gets = []
       aba(false)
       document.dispatchEvent(new Event('visibilitychange'))

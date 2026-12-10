@@ -11,6 +11,7 @@
 import { onMounted, ref } from 'vue'
 
 import { api } from '../api/cliente.js'
+import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const proximo = ref(null)
 const digitado = ref('')
@@ -61,7 +62,14 @@ onMounted(carregar)
 
 <template>
   <section class="orcnum">
-    <h2 class="orcnum__titulo">Numeração do orçamento</h2>
+    <header class="tela__cabecalho">
+      <div>
+        <h1>Numeração do orçamento</h1>
+        <AjudaDaTela>
+          O número que o próximo orçamento emitido por este painel vai receber. O sistema de orçamento antigo continua fora do painel, com a numeração dele.
+        </AjudaDaTela>
+      </div>
+    </header>
     <p class="orcnum__texto">
       É o número que o <b>próximo</b> orçamento emitido por este painel vai
       receber. Ele sobe sozinho a cada documento gerado.
@@ -112,5 +120,5 @@ onMounted(carregar)
   font-weight: var(--peso-forte);
 }
 /* 16px: abaixo disso o iOS dá zoom ao focar o campo (padrão dos quatro painéis). */
-.orcnum__campo .campo__entrada { width: 180px; font-size: 16px; }
+.orcnum__campo .campo__entrada { width: 180px; font-size: var(--txt-campo); }
 </style>

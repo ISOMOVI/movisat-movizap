@@ -4576,3 +4576,106 @@ atendente_dia  (atendente_id, dia, primeiro_login, ultimo_login, logins,
   histórico começa nesta migração.
 - Lida pela ponte `GET /api/ponte-fpsl/atendentes/{id}/acessos` (`ponte_interno.acessos`),
   junto com o agente do MicroSIP (`agente_ligacao`: ramal, máquina, IP, versão).
+
+
+## 🆕 09/12/2026 — retenção do `webhook_evento` e agendamentos vencidos
+
+**Retenção do `webhook_evento` (decisão dele, 09/12: "1 sim").** Regra: apagar o
+cru JÁ PROCESSADO (ou ignorado de propósito) com mais de **60 dias**, guardando
+os eventos com `erro` e os de **conexão** (`connection.update`,
+`qrcode.updated`), que são o histórico de queda e QR do canal (docs/17).
+- Quem aplica: `scripts/expurgar_webhook.py` (cron 04:35, `--dias 60 --aplicar`,
+  com `VACUUM (ANALYZE)`). O filtro de conexão entrou no script em 09/12.
+- ⚠️ Antes de 09/12 o cron rodava **30 dias** (o comentário dizia 90, a decisão
+  de 11/08) e apagava também os eventos de conexão. Agora são 60 e eles ficam.
+- 📏 09/12: 40.674 linhas, 389 MB, **0** com mais de 60 dias (o corte de 30 já
+  tinha levado o resto); 1.348 de conexão/QR preservados. Efeito: a tabela tende
+  a ~2× (≈780 MB) ao fim de 60 dias.
+
+**Agendamentos vencidos #3122, #2248, #2186 (decisão dele, 09/12: "4 sim").**
+Cancelados com o motivo *"Data passou sem ir para a OS. Cancelado pelo sistema
+(decisão dele, 09/12/2026)."* — SÓ o lado do MoviZap (o mesmo `UPDATE` que
+`agendamento.cancelar` faz primeiro). ⚠️ NÃO se usou `agendamento.cancelar`,
+porque ele apaga o compromisso no Harmonit pela ponte. Ficam no Harmonit, com
+data passada: **965755** (#2186) e **966861** (#2248); o #3122 não tinha
+compromisso lá. Os 12 compromissos em dobro do #2248/#2186 seguem sem rastro
+(o banco não guarda o id de cada um): limpar exige ler/escrever no Harmonit.
+Cópia das três linhas: `~/backups/agendamentos_vencidos_antes_2026-12-09.json`.
+
+
+---
+
+## 🆕 09/12/2026 — Jornada: "Iniciar turno" e "Pausa" (migração 142)
+
+🔵 Dele (pergunta 5 de `Desktop\propostas_091226.md`): ninguém recebe conversa
+pela FILA antes de apertar **"Iniciar turno"** no Início; e *"botão de pausa
+que impede novas conversas também e muda o status para Ausente"*. Passar do
+limite de pausa é **só aviso** à própria pessoa (Início + um toque leve do
+Notificador, uma vez por pausa) — nada muda sozinho.
+
+| campo | o que é |
+|---|---|
+| `atendente_dia.turno_iniciado_em` (**142**) | o clique "Iniciar turno" do dia (no fuso da pessoa) |
+| `atendente.pausa_desde` (**142**) | a pausa MANUAL. ⚠️ Não basta `estado='ausente'`: a régua põe ausente sozinha depois de minutos sem escrever, e quem só está lendo não pode sair da fila por isso |
+| `config.presenca_minutos_limite_pausa` | minutos até o aviso; **padrão 15 (nosso — ele não disse o número)**, ajustável na Geral (1–240) |
+
+**A fila (`distribuicao._pode_receber_da_fila`)** — antes: pode receber
+(`presenca.pode_receber`: não offline, não afastado) **e** logou hoje.
+**Depois:** as duas de antes **e** não está em pausa **e** iniciou o turno hoje
+(motivos na tela: "em pausa", "não iniciou o turno"). `_destino` e `situacao`
+leem os dois conjuntos da cadeia numa consulta só (mesma régua nos dois).
+
+- **Pausa** (`POST /api/eu/pausa`): estado `ausente` (manual) + `pausa_desde`.
+  **As conversas que já são dela continuam com ela** — só não recebe novas.
+  **Voltar** (`DELETE /api/eu/pausa`): limpa a pausa, estado `disponivel`.
+- **Iniciar turno** (`POST /api/eu/turno`): marca o dia, limpa pausa esquecida,
+  estado `disponivel`. `GET /api/eu/jornada` devolve a situação; o
+  `/api/eu/notificacoes` traz `pausa` para o Notificador.
+- No Início, o botão de status "Em pausa" passa a ser a Pausa (tira da fila), e
+  sair dela é o "Voltar". Na Minha conta, o estado `ausente` escolhido à mão
+  continua sendo só estado (não tira da fila) — ⚠️ a decidir se iguala.
+- **Transferência à mão não muda**: quem transfere para alguém em pausa recebe
+  o aviso que já existia (`presenca.MENSAGEM_AUSENTE`).
+- 🚨 **Sem susto na publicação:** a 142 dá **turno iniciado a quem já logou hoje**
+  no momento em que é aplicada (provada em transação desfeita: 8 de 8). Sem
+  isso, a fila pararia para todo mundo que está trabalhando.
+- ⚠️ **Degrada sem a 142** (`jornada.disponivel()`): ninguém é barrado pela
+  jornada, as rotas respondem `disponivel: false` e o Início não mostra a linha.
+
+
+### 🆕 09/12, mais tarde — PAUSA ATÉ O PLAY (decisão dele)
+
+🔵 *"até que o usuário volte e dê o play novamente, quando voltar para o
+movizap, não consegue trocar de aba sem dar o play"*.
+
+- **A pausa NÃO tem limite.** Saíram o limite (`presenca_minutos_limite_pausa`,
+  `jornada.limite_pausa()`), o aviso "A pausa passou de N min", o toque leve do
+  Notificador e a linha da Geral. `situacao()` não devolve mais
+  `limite_pausa_min`/`pausa_excedida`. O `PUT /api/config/presenca` ainda ACEITA
+  `limite_pausa_min` e o ignora, só para a Geral antiga aberta não levar 422.
+- **Trava de navegação** (`frontend/src/estado/jornada.js` + `beforeEach` do
+  `router/index.js`): em pausa OU sem turno iniciado hoje, qualquer tela leva ao
+  Início com `?play=1`, que mostra *"Dê o play para continuar"* e o botão
+  ("Iniciar turno" / "Voltar da pausa"). Livres: Início, login, sem-permissão;
+  Sair é gesto do menu. A jornada é lida na primeira navegação de cada pessoa
+  logada e de novo ao voltar para a aba (`visibilitychange`), sem laço.
+- **Vale para o owner também** (ele é atendente; a jornada não o isenta).
+- **Minha conta usa a MESMA pausa:** "Em pausa" chama `POST /api/eu/pausa`
+  (sai da fila) e leva ao Início; "Disponível" em pausa chama
+  `DELETE /api/eu/pausa`. Sem a jornada ativa, segue o caminho antigo.
+
+## 🆕 09/12/2026 — as migrações 134 a 141 (aplicadas por frentes paralelas no mesmo dia)
+
+> Escritas aqui na noite de 09/12: a suíte (`teste_modelo_documentado`) reprovou
+> as sete porque nenhuma frente as tinha documentado. ⚠️ Não há 137 (a 136 foi
+> renumerada de 135). Todas aditivas: colunas anuláveis ou com padrão, tabelas novas.
+
+| Migração | O que cria | Para quê |
+|---|---|---|
+| **134** `agenda_por_pessoa` | tabelas `agenda_conta` (o `refresh_token` e os `escopos` do Google de cada atendente; 1 linha por pessoa), `agenda_evento` (o cache de hoje + 7 dias: `titulo`, `inicio`/`fim` ou `dia` + `dia_inteiro`, `local`, `link` do Meet; chave `atendente_id` + `evento_id`) e `agenda_sincronia` (`sincronizada_em`, `ultimo_erro`, `ultimo_erro_em`) | a agenda do Início é a DE QUEM ESTÁ LOGADO, sincronizada ao logar (`/api/agenda`) |
+| **135** `recado_e_link_da_agenda` | colunas `atendente.recado` (CHECK 1–139), `atendente.recado_ate` (NULL = até trocar) e `atendente.recado_em`; `agenda_evento.url` | o recado "Como você está hoje?" (até trocar, igual WhatsApp) e o link que abre o evento no Google Agenda |
+| **136** `conversa_silenciada` | tabela `conversa_silenciada` (`atendente_id`, `conversa_id`, `ate` NULL = para sempre, `criada_em`) | silenciar grupo POR PESSOA: a marca é de quem silenciou, não da conversa |
+| **138** `email_contas_penduradas` | colunas em `email_conta`: `via` (`oauth`/`delegacao`), `escopos`, `estado` (`ok`/`reconectar`/`delegacao_recusada`/`removida`), `estado_motivo`, `estado_em`, `pendurada_por`, `pendurada_em`, `removida_por`, `removida_em` | as abas fixas por caixa no E-mail: quem pendurou a caixa (owner/admin), por qual via, e se ela precisa reconectar |
+| **139** `email_envio_agendado` | tabela `email_envio_agendado` (`tipo` `desfazer`/`agendado`, `dados` jsonb, `enviar_em`, `estado` `pendente`→`enviando`→`enviado`/`cancelado`/`falhou`, `motivo`, `id_externo`) | o "desfazer" de 10 s e o "agendar envio"; o cron `enviar_agendados.py` (cada minuto) pega o que venceu |
+| **140** `orcamento_cancelado` | colunas `orcamento.cancelado_em`, `cancelado_por`, `cancelado_motivo` (CHECK: cancelado só com motivo) | cancelar orçamento emitido com motivo; nada se apaga |
+| **141** `grupo_saida_e_figurinha` | colunas `conversa.saimos_do_grupo_em` e `saimos_do_grupo_por`; tabela `figurinha` (`atendente_id` NULL = da casa, `pacote`, `midia_id`, `chave`, `origem_mensagem_id`) | "Sair do grupo" com registro de quem saiu; a coleção de figurinhas da pessoa e as da casa (aponta para a `midia`, não copia arquivo) |

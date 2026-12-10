@@ -20,6 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/cliente.js'
 import { notificacoes } from '../estado/notificacoes.js'
 import { sessao, sair } from '../estado/sessao.js'
+import { repetirVisivel } from '../util/visivel.js'
 
 const rota = useRoute()
 const router = useRouter()
@@ -44,8 +45,9 @@ async function atualizar() {
     // selo é conveniência: falha aqui não pode virar erro na tela
   }
 }
-onMounted(() => { atualizar(); relogio = setInterval(atualizar, 15000) })
-onUnmounted(() => clearInterval(relogio))
+// 🆕 09/12: aba oculta não consulta (ver `util/visivel.js`).
+onMounted(() => { atualizar(); relogio = repetirVisivel(atualizar, 15000) })
+onUnmounted(() => relogio && relogio())
 
 function selo(n) { return n > 99 ? '99+' : String(n) }
 

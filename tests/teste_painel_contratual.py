@@ -250,7 +250,9 @@ def teste_o_contratual_aparece_na_aba_de_permissao_sem_uma_linha_de_codigo():
     As cinco telas de painel aparecem lá porque a lista sai do REGISTRO."""
     assert CODIGO in permissao_paineis.codigos_concediveis()
     grade = permissao_paineis.grade()
-    codigos = [t["codigo"] for t in grade["telas"]]
+    # 🆕 09/12 (Fase 1): a CFG_15.1 virou uma PÁGINA por grupo; esta trava
+    # fala da página "Painéis" e por isso filtra pelo grupo.
+    codigos = [t["codigo"] for t in grade["telas"] if t.get("grupo") == "Painéis"]
     # 🔵 18/11: entrou a `PNL_1.6`, a segunda aba do Financeiro
     # (*"Serviço dos técnicos"*). ⚠️ UMA ENTRADA POR ABA porque a
     # permissão é campo da entrada -- 🔵 *"a Karla tera permissao para ver

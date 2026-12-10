@@ -202,7 +202,7 @@ def teste_as_colunas_sao_exatamente_as_dezessete_dele():
     # para isso em `teste_destino_do_card.py` -- inclusive a que garante que
     # nenhuma delas fique SEM destino, que e o caso em que a OS desapareceria
     # de todas as telas.
-    assert len(paineis.SITUACOES) == 14
+    assert len(paineis.SITUACOES) == 13  # 09/12: a 38 saiu
     # 🔵 05/11: SÃO 18, e a 18ª é a `Chamados` -- *"vamos criar uma coluna
     # nova antes de 'Nova solicitação', chamada 'Chamados'"*.
     # 🚨 As 17 DELE continuam 17: a `Chamados` não entra na `SITUACOES`, e é
@@ -214,7 +214,7 @@ def teste_as_colunas_sao_exatamente_as_dezessete_dele():
     # ⚠️ `len(SITUACOES)` continua 17: as nossas não entram na tupla.
     # 🔵 11/11, mais tarde: 16 = as 14 do ERP + `Chamados` + `Servico
     # Realizado`.
-    assert len(q["colunas"]) == 16
+    assert len(q["colunas"]) == 15  # 09/12: a 38 saiu
     # 🚨 Toda coluna de SITUAÇÃO é uma situação; a `Chamados` é etapa nossa,
     # e `situacao_id` nulo é o que a marca como tal.
     # 🚨 "DO ERP" DEIXOU DE SER "TUDO MENOS CHAMADOS" EM 11/11. Com a
@@ -223,7 +223,7 @@ def teste_as_colunas_sao_exatamente_as_dezessete_dele():
     # `chave != "chamados"` e, com a etapa nova, passou a contar 18 "do ERP".
     do_erp = [c for c in q["colunas"] if c["situacao_id"] is not None]
     nossas = [c for c in q["colunas"] if c["situacao_id"] is None]
-    assert len(do_erp) == 14
+    assert len(do_erp) == 13
     assert len(nossas) == 2, [c["titulo"] for c in nossas]
     assert {c["titulo"] for c in nossas} == {"Chamados", "Serviço Realizado"}
     # ⚠️ E toda etapa nossa traz `etapa_id`: é por ele que o arrasto posta.
@@ -253,8 +253,8 @@ def teste_a_ordem_das_colunas_e_a_dele_e_nao_alfabetica_nem_por_id():
     # entrar na comparação -- o `sorted()` estourava com `None < int`.
     do_erp = [c for c in q["colunas"] if c["situacao_id"] is not None]
     titulos = [c["titulo"] for c in do_erp]
-    assert titulos[0] == "Novo Solicitação 1ª"
-    assert titulos[1] == "Pendente de ação da Movisat"
+    assert titulos[0] == "Pendente de ação da Movisat"  # 09/12: a 38 saiu
+    assert titulos[1] == "Configurar equipamentos e Sistemas"  # 09/12
     # 🔵 11/11: a ultima coluna do ERP deixou de ser `Contratual` -- ela saiu
     # da Operacao. A ultima agora e `Não atendido`, que era a penultima.
     # ⚠️ O que esta trava mede continua sendo a ORDEM DELE: a primeira, a
@@ -265,7 +265,7 @@ def teste_a_ordem_das_colunas_e_a_dele_e_nao_alfabetica_nem_por_id():
     ids = [c["situacao_id"] for c in do_erp]
     assert ids != sorted(ids)
     # E o começo do fluxo é a situação em que a OS nasce.
-    assert ids[0] == 38
+    assert ids[0] == 16487  # 09/12: a OS nasce em 16487
 
 
 def teste_a_solicitacao_sem_os_e_contada_em_vez_de_escondida(formulario_de_operacao):
@@ -423,7 +423,7 @@ def teste_o_grupo_paineis_deixou_de_nascer_vazio():
 # depender do FPSL de pé, nem do que o ERP tem hoje.
 def _duble_de_os(**extra):
     base = {
-        "numero_os": 17099, "os_id": 927999, "situacao_id": 38,
+        "numero_os": 17099, "os_id": 927999, "situacao_id": 16487,
         "sem_situacao": False, "situacao_zero": False, "tem_coluna": True,
         "tipo": 1783, "tipo_nome": "Solicitação de Cliente", "problema": 12760,
         "produto_id": 670990, "cliente_id": 68546,
@@ -454,7 +454,7 @@ def teste_os_do_erp_sem_solicitacao_viram_card(ponte_de_os):
     10 cards medidos em 29/10 não têm solicitação."""
     ponte_de_os(_duble_de_os())
     q = paineis.quadro("operacao")
-    coluna = next(c for c in q["colunas"] if c["situacao_id"] == 38)
+    coluna = next(c for c in q["colunas"] if c["situacao_id"] == 16487)
     card = next(c for c in coluna["cards"] if c["numero_ordem"] == 17099)
     assert card["origem"] == "erp"
     assert card["slug"] is None
@@ -465,7 +465,7 @@ def teste_a_mesma_os_nao_vira_dois_cards(formulario_de_operacao, ponte_de_os):
     """🚨 A deduplicação é pelo `numero_ordem`: a solicitação e a OS do ERP são
     a MESMA coisa vista de dois lados."""
     sid = solicitar(formulario_de_operacao, os_id=927999,
-                    numero_ordem="17099", situacao_id=38)
+                    numero_ordem="17099", situacao_id=16487)
     ponte_de_os(_duble_de_os())
     q = paineis.quadro("operacao")
     todos = [c for col in q["colunas"] for c in col["cards"]
@@ -482,13 +482,13 @@ def teste_ponte_caida_nao_esvazia_o_painel(formulario_de_operacao, ponte_de_os):
     trabalho -- e é justo nessa hora que há. A tela cai para o nosso banco e
     DIZ que caiu."""
     solicitar(formulario_de_operacao, os_id=1, numero_ordem="555",
-              situacao_id=38)
+              situacao_id=16487)
     ponte_de_os(estoura=RuntimeError("o FPSL nao respondeu no tempo"))
     q = paineis.quadro("operacao")
     assert q["ponte_respondeu"] is False
     assert "nao respondeu" in q["ponte_motivo"]
     # 🚨 E o card do nosso banco CONTINUA LÁ.
-    coluna = next(c for c in q["colunas"] if c["situacao_id"] == 38)
+    coluna = next(c for c in q["colunas"] if c["situacao_id"] == 16487)
     assert any(c["numero_ordem"] == "555" for c in coluna["cards"])
 
 

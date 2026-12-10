@@ -232,6 +232,17 @@ describe('Geral — regra de tempo e mensagem', () => {
     const put = puts.find((p) => p.rota === '/api/config/presenca')
     expect(put.corpo).toMatchObject({ regra_ligada: true, minutos_ausente: 15, minutos_offline: 60 })
   })
+
+  it('🆕 09/12: o limite da pausa só vai no PUT quando a rota o devolveu (nunca NaN)', async () => {
+    const w = mount(Geral)
+    await assentar(w)
+    await w.findAll('input[type="checkbox"]')[1].setValue(true)
+    await w.findAll('button').find((b) => b.text().includes('Salvar regras')).trigger('click')
+    await assentar(w)
+    const put = puts.filter((p) => p.rota === '/api/config/presenca').pop()
+    expect('limite_pausa_min' in put.corpo).toBe(false)
+    expect(w.text()).not.toContain('Aviso de pausa depois de')
+  })
 })
 
 describe('Minha conta — sempre online', () => {

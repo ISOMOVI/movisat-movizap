@@ -1438,7 +1438,7 @@ onMounted(() => {
 .agm__corpo { display: flex; flex-direction: column; gap: var(--e-3); }
 .agm__campo { display: flex; flex-direction: column; gap: var(--e-1); font-size: var(--txt-sm); }
 /* 16px: abaixo disso o iOS dá zoom ao focar (padrão dos quatro painéis). */
-.agm__campo .campo__entrada { font-size: 16px; }
+.agm__campo .campo__entrada { font-size: var(--txt-campo); }
 .agm__daficha {
   display: block;
   font-size: .7rem;
@@ -1446,7 +1446,7 @@ onMounted(() => {
   margin-top: 2px;
 }
 
-.agm__num { width: 110px; font-size: 16px; }
+.agm__num { width: 110px; font-size: var(--txt-campo); }
 .agm__dica { margin: 0; color: var(--texto-fraco); font-size: var(--txt-sm); }
 .agm__linha { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); }
 .agm__total { font-size: var(--txt-md); }

@@ -282,6 +282,43 @@ except Exception as e:  # noqa: BLE001
          f"({e.__class__.__name__}: {e}).")
     sys.exit(0)
 
+# 🆕 09/12: o estado do `atendimento`, para o teste de recibo e a segunda via.
+estado_atendimento = ""
+
+# 🆕 09/12: o que cada código de queda QUER DIZER, na língua de quem lê o aviso.
+# 🔵 Dele: *"o aviso em si é inútil se não for fático, a mensagem precisa ser
+# mais clara"*.
+MOTIVOS = {401: "sessão encerrada: aparelho removido no WhatsApp ou logout feito aqui",
+           428: "o Evolution desistiu depois do limite de QRs sem leitura",
+           440: "a sessão foi aberta em outro lugar",
+           500: "erro do servidor do WhatsApp"}
+
+
+def _fato_da_queda(evolution, instancia: str) -> str:
+    """Desde quando e por quê, lidos do Evolution, + o último cliente recebido."""
+    partes = []
+    try:
+        info = next((i for i in evolution.instancias()
+                     if (i.get("name") or i.get("instanceName")) == instancia), {}) or {}
+        desde = info.get("disconnectionAt")
+        if desde:
+            # ⚠️ `disconnectionAt` vem em UTC com `Z` (memória de 08/12).
+            quando = datetime.fromisoformat(str(desde).replace("Z", "+00:00")).astimezone(br)
+            partes.append(f"desde {quando:%d/%m %H:%M}")
+        cod = info.get("disconnectionReasonCode")
+        if cod:
+            partes.append(MOTIVOS.get(int(cod), f"código {cod}"))
+    except Exception:  # noqa: BLE001 -- o fato é bônus; o alerta sai sem ele
+        pass
+    try:
+        ult = banco.um("SELECT MAX(recebida_em) AS q FROM mensagem WHERE direcao = 'entrada'")
+        if ult and ult["q"]:
+            partes.append(f"último cliente recebido {ult['q'].astimezone(br):%d/%m %H:%M}")
+    except Exception:  # noqa: BLE001
+        pass
+    return "; ".join(partes)
+
+
 try:
     from movizap import evolution
     for c in canais:
@@ -293,9 +330,14 @@ try:
         # escrito `estado_instancia` de cabeça, com um `hasattr` de guarda, e
         # isso teria CEGADO esta régua em silêncio (`M15`).
         estado = (evolution.estado(c["instancia"]) or "").lower()
+        estado_atendimento = estado
         if estado and estado != "open":
-            achou("r4-estado", f"ALERTA MoviZap Canal: a instância {c['instancia']} "
-                          f"(canal {c['id']}, {c['nome']}) está '{estado}'.")
+            fato = _fato_da_queda(evolution, c["instancia"])
+            achou("r4-estado",
+                  f"CANAL DE ATENDIMENTO FORA DO AR: o WhatsApp está '{estado}'"
+                  f"{' (' + fato + ')' if fato else ''}. Nenhuma mensagem entra "
+                  f"nem sai. O que fazer: UMA pessoa pede UM QR em Configurações › "
+                  f"Canais e escaneia na hora (roteiro em docs/17).")
         # A lição de 19/11: o pareamento já apagou esta decisão uma vez e os
         # grupos ficaram fora das 07:42 às 15:58.
         atuais = evolution.settings_atuais(c["instancia"]) or {}
@@ -358,16 +400,95 @@ except Exception as e:  # noqa: BLE001
     diga(f"(não consegui ler a marca de repetição: {e.__class__.__name__}; "
          f"vou avisar de qualquer forma.)")
 
-try:
-    from movizap import evolution as evo2
-    texto = "MoviZap - Canal de atendimento\n\n" + "\n".join(linhas)
-    evo2.enviar_texto(settings.evolution_instancia, numero, texto)
+# ------------------------------------------------- 🆕 09/12: TESTE DE RECIBO
+# 🔵 Dele: *"termos já um disparo de validação em caso de surdez, que não
+# dependa do operador; esse disparo avisa se teve êxito ou não pela mensagem
+# mesmo"*. Quando uma régua de SURDEZ acende com o canal `open`, o vigia manda
+# uma mensagem curta ao número de aviso e espera o RECIBO: ele volta como
+# `messages.update`, pelo MESMO caminho da entrada -- surdez mata o recibo.
+# Recibo em até `ESPERA_RECIBO_S` = o canal ouve; sem recibo = surdez provada.
+REGUAS_DE_SURDEZ = {"r2-silencio", "r3-presa", "r1-ciclo"}
+ESPERA_RECIBO_S = 120
+_ACKS = ("SERVER_ACK", "DELIVERY_ACK", "READ", "PLAYED")
+
+
+def _teste_de_recibo(evo, numero: str) -> str:
+    import time as _t
+    enviado_em = datetime.now(br)
+    r = evo.enviar_texto(settings.evolution_instancia, numero,
+                         f"MoviZap - teste automático do canal ({enviado_em:%H:%M}). "
+                         f"Se o recibo desta mensagem voltar, o canal está ouvindo.")
+    chave = (r or {}).get("id_externo")
+    if not chave:
+        return (f"Teste de recibo {enviado_em:%H:%M}: o envio não devolveu id -- "
+                f"não deu para medir.")
+    inicio = _t.monotonic()
+    while _t.monotonic() - inicio < ESPERA_RECIBO_S:
+        achado = banco.um(
+            "SELECT payload::jsonb->'data'->>'status' AS st FROM webhook_evento "
+            " WHERE evento = 'messages.update' AND payload::jsonb->'data'->>'keyId' = %s "
+            "   AND payload::jsonb->'data'->>'status' = ANY(%s) LIMIT 1",
+            (chave, list(_ACKS)))
+        if achado:
+            return (f"Teste de recibo {enviado_em:%H:%M}: RECIBO VOLTOU em "
+                    f"{_t.monotonic() - inicio:.0f} s ({achado['st']}) -- o canal ESTÁ "
+                    f"ouvindo; o silêncio é falta de cliente.")
+        _t.sleep(5)
+    return (f"Teste de recibo {enviado_em:%H:%M}: a mensagem SAIU e o recibo NÃO "
+            f"voltou em {ESPERA_RECIBO_S} s -- canal SURDO confirmado: as mensagens "
+            f"de cliente não estão chegando ao painel.")
+
+
+texto = "MoviZap - Canal de atendimento\n\n" + "\n".join(linhas)
+whatsapp_serve = estado_atendimento == "open"
+if whatsapp_serve and codigos & REGUAS_DE_SURDEZ:
+    try:
+        from movizap import evolution as evo_t
+        resultado = _teste_de_recibo(evo_t, numero)
+    except Exception as e:  # noqa: BLE001
+        resultado = f"Teste de recibo: falhou ao enviar ({e.__class__.__name__}: {e})."
+    diga(resultado)
+    texto += "\n\n" + resultado
+    if "SURDO" in resultado or "falhou" in resultado:
+        whatsapp_serve = False  # o aviso vai também pela segunda via
+
+
+def _gravar_marca() -> None:
     try:
         _marca.parent.mkdir(parents=True, exist_ok=True)
         _marca.write_text(f"{agora.isoformat()}\n{assinatura}", encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass  # não gravar a marca só causa repetição, não perde alerta
-    diga(f"(aviso enviado para {numero[:7]}…)")
-except Exception as e:  # noqa: BLE001
-    # Falhar aqui não pode esconder o alerta: ele já foi impresso acima.
-    diga(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})")
+
+
+avisado = False
+if estado_atendimento == "open":
+    try:
+        from movizap import evolution as evo2
+        evo2.enviar_texto(settings.evolution_instancia, numero, texto)
+        avisado = True
+        diga(f"(aviso enviado para {numero[:7]}…)")
+    except Exception as e:  # noqa: BLE001
+        # Falhar aqui não pode esconder o alerta: ele já foi impresso acima.
+        diga(f"(não consegui enviar o aviso por WhatsApp: {e.__class__.__name__}: {e})")
+
+# ---------------------------------------------- 🆕 09/12: A SEGUNDA VIA, e-mail
+# O vigia avisava pelo MESMO canal que vigia: em 08/12 tentou 27 vezes e não
+# conseguiu. Com o WhatsApp fora (ou surdo provado), o aviso vai por e-mail, da
+# conta Gmail do painel para ela mesma -- é a dele, e o endereço sai do banco.
+if not whatsapp_serve or not avisado:
+    try:
+        from movizap import enviar as enviar_email
+        conta = banco.um("SELECT id, endereco FROM email_conta WHERE ativa ORDER BY id LIMIT 1")
+        if not conta:
+            diga("(segunda via: nenhuma conta de e-mail ativa no painel.)")
+        else:
+            enviar_email.enviar(conta["id"], conta["endereco"],
+                                "MoviZap - Canal de atendimento", texto)
+            avisado = True
+            diga("(aviso enviado por e-mail, a segunda via.)")
+    except Exception as e:  # noqa: BLE001
+        diga(f"(segunda via: não consegui enviar o e-mail: {e.__class__.__name__}: {e})")
+
+if avisado:
+    _gravar_marca()

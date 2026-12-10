@@ -81,3 +81,43 @@ def nenhum_card_de_os_sobra_da_suite():
                   f"do quadro foram desfeitos", file=sys.stderr)
     except Exception:  # noqa: BLE001
         pass
+
+
+# ============================================================================
+# 🆕 09/12 (M20) — NENHUMA SENTINELA SOBRA DA RODADA
+# ----------------------------------------------------------------------------
+# 🚨 POR MARCA, NÃO POR CONTAGEM DE LINHAS. A proposta era contar `conversa`,
+# `mensagem`, `webhook_evento` antes e depois -- mas esta suíte roda contra a
+# PRODUÇÃO, e cliente escreve durante a rodada: a contagem acusaria o tráfego
+# real. O que se procura é o que só teste cria -- login `zz_`/`teste_`,
+# `id_externo` `ZZ-`, OS acima de 99.000.000 e os prefixos exatos de telefone
+# dos testes (ver `tests/sobra_sentinela.py`). Achou: a rodada REPROVA, com a
+# lista no stderr. Medido em 09/12 antes de ligar: zero sobra.
+# ============================================================================
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sobra_sentinela  # noqa: E402
+
+_RODADA: dict = {}
+
+
+def pytest_sessionstart(session):
+    try:
+        banco.abrir()
+        _RODADA["inicio"] = banco.um("SELECT now() AS em")["em"]
+    except Exception:  # noqa: BLE001 -- sem banco, sem trava
+        _RODADA.clear()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if "inicio" not in _RODADA:
+        return
+    try:
+        banco.abrir()
+        sobra = sobra_sentinela.medir(banco, desde=_RODADA["inicio"])
+    except Exception:  # noqa: BLE001
+        return
+    if sobra:
+        print(f"\n[conftest] SOBRA DE SENTINELA no banco de produção depois da "
+              f"rodada: {sobra}. Algum teste não limpou o que criou.",
+              file=sys.stderr)
+        session.exitstatus = 1

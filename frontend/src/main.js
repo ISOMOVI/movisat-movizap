@@ -14,6 +14,14 @@ import './estilo/componentes.css'
    componentes.css de propósito: ela é a casa das regras de painel, e
    o que estava copiado em quatro `<style scoped>` mora aqui agora. */
 import 'bootstrap-icons/font/bootstrap-icons.css'
+/* 🆕 09/12 (noite): as fontes SERVIDAS PELO PAINEL (sem Google). Dele: *"a
+   inter mesmo, mas funcionando"* -- até aqui o CSS pedia "Inter" e nada a
+   carregava. A Roboto é opção da Minha conta. O `@font-face` de cada uma só
+   baixa o arquivo quando a fonte é usada. */
+import '@fontsource-variable/inter'
+import '@fontsource/roboto/400.css'
+import '@fontsource/roboto/500.css'
+import '@fontsource/roboto/700.css'
 
 import App from './App.vue'
 import { router } from './router/index.js'

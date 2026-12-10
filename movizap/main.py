@@ -13,7 +13,9 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+import httpx
 import psycopg
+from starlette.concurrency import run_in_threadpool
 import psycopg_pool
 
 from fastapi import (Depends, FastAPI, File, Form, HTTPException, Query,
@@ -57,7 +59,12 @@ from . import paineis as paineis_mod
 from . import campo_etapa
 from . import disparo_etapa
 from . import fpsl_ponte
+from . import email_contas
+from . import gmail_extra
+from . import email_agendado
+from . import ponte_painel_fpsl
 from . import ponte_interno
+from . import ponte_cadastro
 from . import orcamento as orcamento_mod
 from . import orcamento_consulta
 from . import rotas
@@ -68,6 +75,7 @@ from . import operacao
 from . import preferencia
 from . import distribuicao
 from . import presenca
+from . import jornada
 from . import prompt as prompt_ia
 from . import pipeline
 from . import permissao_paineis
@@ -292,6 +300,10 @@ def login(dados: Credenciais, request: Request):
     # nem conversas"*.
     presenca.registrar_login(_atendente_do_usuario(usuario),
                              ip=ratelimit.ip_do_cliente(request))
+    # 🆕 09/12: a agenda do Google, sincronizada ao logar (dele). Em segundo
+    # plano: o login não espera o Google, e quem não tem agenda nada sofre.
+    if _atendente_do_usuario(usuario):
+        agenda_google.ao_logar(_atendente_do_usuario(usuario))
     # 🔵 15/10: a sessão é do DIA. A resposta devolve a hora exata do fim, não
     # "quantas horas" -- "10 horas" não dizia nada a quem entrou às 17h.
     token, expira = auth.criar_token_e_expiracao(usuario["login"])
@@ -327,6 +339,12 @@ def eu(usuario: dict = Depends(auth.get_usuario)):
         "atendente_id": eu_id,
         "estado": (meu or {}).get("estado"),
         "tem_foto": bool((meu or {}).get("foto")),
+        # 🆕 09/12: a escala da fonte (0 a 3) vem na sessão para valer no login
+        # e em qualquer máquina; a foto é lida por `/api/atendentes/{id}/foto`
+        # (com o token, via `pedirBlob` -- `<img src>` não manda o cabeçalho).
+        "escala_fonte": preferencia.escala_fonte(eu_id),
+        # 🆕 09/12 (noite): fundo e letra do menu e a fonte, da pessoa.
+        "aparencia": preferencia.aparencia(eu_id),
         "telas": registro_telas.do_usuario(usuario),
         # 🔵 15/10: a hora em que esta sessão do dia termina. Vem daqui, e não
         # só da resposta do login, porque um F5 não refaz o login -- e o login
@@ -517,6 +535,15 @@ def ponte_fpsl_acessos(atendente_id: int, request: Request, dias: int = 30):
     if not ponte_interno.chave_vale(request.headers.get("x-ponte-key")):
         raise HTTPException(status_code=401, detail="chave da ponte ausente ou errada")
     return ponte_interno.acessos(atendente_id, dias)
+
+
+@app.get("/api/ponte-fpsl/contatos")
+def ponte_fpsl_contatos(documento: str, request: Request):
+    """Os contatos de uma entidade, para a ficha do FPSL (09/12/2026, mescla 2.3).
+    Mesma chave e mesma regra das rotas acima: só leitura, campos um a um."""
+    if not ponte_interno.chave_vale(request.headers.get("x-ponte-key")):
+        raise HTTPException(status_code=401, detail="chave da ponte ausente ou errada")
+    return ponte_cadastro.contatos(documento)
 
 
 # ---------------------------------------------------------------- webhook
@@ -1131,6 +1158,33 @@ def reenviar_orcamento(conversa_id: int, orcamento_id: int,
 # de cliente saindo do sistema -- aqui seria o mesmo, e é frente própria.
 
 
+class CancelamentoDeOrcamento(BaseModel):
+    motivo: str = Field(default="", max_length=500)
+
+
+@app.post("/api/orcamentos/{orcamento_id}/cancelar")
+def cancelar_orcamento(orcamento_id: int, entrada: CancelamentoDeOrcamento,
+                       usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """🆕 09/12 (M9), dele: "3 sim" -- MARCA como cancelado, com motivo.
+
+    🚨 Mesma tela de quem EMITE (`ATD_1.2`). Não apaga nada e não desfaz nada
+    externo (o PDF que foi na conversa continua lá): só registra. Motivo vazio
+    é 422; já cancelado é 409; inexistente é 404.
+    """
+    if not orcamento_mod.tem_cancelamento():
+        raise HTTPException(status_code=503,
+                            detail="Cancelamento indisponível: falta a migração 140.")
+    try:
+        return orcamento_mod.cancelar(orcamento_id, motivo=entrada.motivo,
+                                      atendente_id=usuario.get("id"))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except orcamento_mod.JaCancelado as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @app.get("/api/orcamentos")
 def listar_orcamentos(de: str | None = None, ate: str | None = None,
                       numero: str | None = None,
@@ -1228,6 +1282,58 @@ def gravar_permissao_paineis(
         raise HTTPException(status_code=422, detail=str(e))
     return permissao_paineis.grade()
 
+
+class PaginaDePermissao(BaseModel):
+    """🆕 09/12: a PÁGINA inteira de um grupo (Painéis, Financeiro, ...)."""
+    grupo: str = Field(min_length=1, max_length=40)
+    linhas: list[PermissaoDePainel] = Field(default_factory=list, max_length=200)
+
+
+@app.put("/api/config/permissao-paineis/pagina")
+def gravar_pagina_de_permissao(
+        entrada: PaginaDePermissao,
+        usuario: dict = Depends(auth.requer_tela("CFG_15.1"))):
+    """🆕 09/12: grava a PÁGINA de um grupo de uma vez e DEVOLVE A GRADE RELIDA.
+
+    🔵 Dele: *"botão de salvar por página e não por linha"*. Tudo ou nada: uma
+    linha recusada não deixa a página pela metade (422 com o motivo).
+    """
+    try:
+        permissao_paineis.definir_pagina(
+            entrada.grupo, [l.model_dump() for l in entrada.linhas],
+            concedida_por=usuario.get("id"))
+    except permissao_paineis.TelaNaoConcedivel as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return permissao_paineis.grade()
+
+
+
+# 🆕 09/12: a passagem para o painel do FPSL (telas migradas do Financeiro,
+# Contratual e Cadastro). Regras em `movizap/ponte_painel_fpsl.py`.
+@app.api_route("/api/fpsl/{caminho:path}",
+               methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def passagem_painel_fpsl(caminho: str, request: Request,
+                               usuario: dict = Depends(auth.get_usuario)):
+    try:
+        ponte_painel_fpsl.conferir(usuario, caminho)
+    except ponte_painel_fpsl.CaminhoFechado:
+        raise HTTPException(status_code=404, detail="Caminho fora da ponte.")
+    except ponte_painel_fpsl.SemTela:
+        raise HTTPException(status_code=403, detail="Sem permissão para esta tela.")
+    corpo = await request.body()
+    try:
+        r = await run_in_threadpool(
+            ponte_painel_fpsl.repassar, usuario, request.method, caminho,
+            request.url.query, corpo, request.headers.get("content-type"))
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="O FPSL não respondeu no tempo.")
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Não foi possível falar com o FPSL.")
+    cab = {}
+    if r.headers.get("content-disposition"):
+        cab["Content-Disposition"] = r.headers["content-disposition"]
+    return Response(content=r.content, status_code=r.status_code,
+                    media_type=r.headers.get("content-type"), headers=cab)
 
 class OrdemDoAgendamento(BaseModel):
     numero_os: int
@@ -1573,6 +1679,22 @@ class CancelamentoEntrada(BaseModel):
     motivo: str = Field(min_length=1, max_length=400)
 
 
+@app.post("/api/agendamentos/{agendamento_id}/harmonit/tentar-de-novo")
+def agendamento_tentar_de_novo(agendamento_id: int,
+                               usuario: dict = Depends(auth.requer_tela("ATD_7.1"))):
+    """🆕 09/12 (noite): o "Tentar de novo" da faixa "Precisa de você". Repete
+    a ida ao Harmonit SÓ das OS sem compromisso (`agendamento.
+    tentar_de_novo_no_harmonit`): a que já foi nunca ganha um segundo."""
+    try:
+        r = agendamento.tentar_de_novo_no_harmonit(agendamento_id)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if not r.get("ligado"):
+        raise HTTPException(status_code=409,
+                            detail="O envio de agendamentos ao Harmonit está desligado.")
+    return r
+
+
 @app.post("/api/agendamentos/{agendamento_id}/cancelar")
 def cancelar_agendamento(agendamento_id: int, entrada: CancelamentoEntrada,
                          usuario: dict = Depends(auth.requer_tela("ATD_7.1"))):
@@ -1816,8 +1938,259 @@ def _exige_mensagem_minha(usuario: dict, mensagem_id: int) -> None:
 
 @app.get("/api/email/caixas")
 def email_caixas(usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
-    """As abas da tela: uma por caixa que a pessoa conectou."""
-    return {"caixas": _caixas_do_usuario(usuario)}
+    """As abas da tela: uma por caixa pendurada na pessoa.
+
+    🆕 09/12 (E1): cada aba traz `via` (oauth/delegação), `estado` e os
+    escopos que faltam; a caixa que o Google recusou NÃO some -- vem em
+    `precisam_reconectar`, para a tela oferecer "Reconectar".
+    """
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        return {"caixas": [], "precisam_reconectar": []}
+    return email_contas.abas_do_atendente(eu)
+
+
+# ============================================================================
+# 🆕 09/12/2026 — E-MAIL: caixas penduradas e recursos do Gmail (E1 a E4)
+# ----------------------------------------------------------------------------
+# 🔵 Dele: "deve ser 100% aderente ao Gmail e permitir por abas logar mais
+# contas de google também, que ficarão fixas e não precisarão de recall".
+# D1 owner/admin penduram; D2 só o domínio; D3 escopos novos uma vez.
+# Regras em `movizap/email_contas.py` e `movizap/gmail_extra.py`.
+# ============================================================================
+class PenduraCaixa(BaseModel):
+    atendente_id: int = Field(ge=1)
+    endereco: str = Field(min_length=3, max_length=200)
+    nome_exibicao: str | None = Field(default=None, max_length=120)
+
+
+@app.post("/api/email/contas/pendurar")
+def email_pendurar(corpo: PenduraCaixa, usuario: dict = Depends(auth.get_usuario)):
+    """D1: só owner e admin. A delegação é provada ANTES de gravar."""
+    try:
+        return email_contas.pendurar(usuario, _atendente_do_usuario(usuario),
+                                     corpo.atendente_id, corpo.endereco, corpo.nome_exibicao)
+    except email_contas.Recusa as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.post("/api/email/contas/{conta_id}/despendurar")
+def email_despendurar(conta_id: int, usuario: dict = Depends(auth.get_usuario)):
+    try:
+        return email_contas.despendurar(usuario, _atendente_do_usuario(usuario), conta_id)
+    except email_contas.Recusa as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.get("/api/atendentes/{atendente_id}/contas-google")
+def contas_google_da_ficha(atendente_id: int,
+                           usuario: dict = Depends(auth.requer_tela("CAD_3.4"))):
+    """A seção "Contas Google" da ficha Interno. Nunca devolve token."""
+    d = email_contas.contas_google_da_ficha(atendente_id)
+    d["pode_pendurar"] = email_contas.pode_pendurar(usuario)
+    return d
+
+
+def _conta_do_pedido(usuario: dict, conta_id: int | None) -> dict:
+    """A caixa pedida, conferida contra as da pessoa (404 se não for dela)."""
+    if conta_id is None:
+        raise HTTPException(status_code=422, detail="Informe a caixa (conta_id).")
+    _caixa_permitida(usuario, conta_id)
+    try:
+        return gmail_extra.conta_por_id(conta_id)
+    except gmail.GmailIndisponivel as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+def _no_gmail(funcao, *args, **kw):
+    """Traduz as recusas do Google para a tela: 409 reconectar, 422 entrada, 502 rede."""
+    try:
+        return funcao(*args, **kw)
+    except gmail_extra.PrecisaReconectar as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except (gmail.GmailIndisponivel, enviar_email.EnvioRecusado) as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/email/busca-gmail")
+def email_busca_gmail(q: str, conta_id: int | None = None, pagina: str | None = None,
+                      usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    """A busca do Gmail com os operadores dele (`from:`, `has:attachment`...)."""
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.busca, conta, q.strip(), pagina)
+
+
+class MarcadorNovo(BaseModel):
+    conta_id: int
+    nome: str = Field(min_length=1, max_length=225)
+
+
+@app.post("/api/email/marcadores")
+def email_criar_marcador(corpo: MarcadorNovo,
+                         usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, corpo.conta_id)
+    return _no_gmail(gmail_extra.criar_marcador, conta, corpo.nome)
+
+
+class MarcadoresDaMensagem(BaseModel):
+    poe: list[str] = Field(default_factory=list, max_length=20)
+    tira: list[str] = Field(default_factory=list, max_length=20)
+
+
+@app.post("/api/email/mensagens/{mensagem_id}/marcadores")
+def email_marcadores_da_mensagem(mensagem_id: int, corpo: MarcadoresDaMensagem,
+                                 usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    _exige_mensagem_minha(usuario, mensagem_id)
+    return _no_gmail(gmail._mexer_rotulo, mensagem_id, corpo.poe, corpo.tira, "marcador")
+
+
+class RascunhoGmail(BaseModel):
+    conta_id: int
+    id: str | None = None
+    para: str = ""
+    cc: str | None = None
+    cco: str | None = None
+    assunto: str = ""
+    corpo: str = ""
+    html: str | None = None
+    anexos: list[str] | None = None
+    inline: list[dict] | None = None
+    responder_a: int | None = None
+
+
+@app.get("/api/email/rascunhos")
+def email_rascunhos(conta_id: int | None = None,
+                    usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return {"rascunhos": _no_gmail(gmail_extra.listar_rascunhos, conta)}
+
+
+@app.post("/api/email/rascunhos")
+def email_salvar_rascunho(corpo: RascunhoGmail,
+                          usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    """Rascunho sincronizado com o Gmail: some da tela, não some da caixa."""
+    conta = _conta_do_pedido(usuario, corpo.conta_id)
+    return _no_gmail(gmail_extra.salvar_rascunho, conta, corpo.model_dump(),
+                     _atendente_do_usuario(usuario))
+
+
+@app.get("/api/email/rascunhos/{rascunho_id}")
+def email_ler_rascunho(rascunho_id: str, conta_id: int | None = None,
+                       usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.ler_rascunho, conta, rascunho_id)
+
+
+@app.delete("/api/email/rascunhos/{rascunho_id}")
+def email_apagar_rascunho(rascunho_id: str, conta_id: int | None = None,
+                          usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.apagar_rascunho, conta, rascunho_id)
+
+
+@app.get("/api/email/contatos")
+def email_contatos(q: str = "", conta_id: int | None = None,
+                   usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    """Autocompletar de destinatário: o que o painel já sabe + Google (D3)."""
+    conta = _conta_do_pedido(usuario, conta_id)
+    return gmail_extra.contatos(conta, _caixa_permitida(usuario, None), q)
+
+
+@app.get("/api/email/filtros")
+def email_filtros(conta_id: int | None = None,
+                  usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return {"filtros": _no_gmail(gmail_extra.listar_filtros, conta)}
+
+
+class FiltroNovo(BaseModel):
+    conta_id: int
+    criterio: dict
+    acao: dict
+
+
+@app.post("/api/email/filtros")
+def email_criar_filtro(corpo: FiltroNovo,
+                       usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, corpo.conta_id)
+    return _no_gmail(gmail_extra.criar_filtro, conta, corpo.criterio, corpo.acao)
+
+
+@app.delete("/api/email/filtros/{filtro_id}")
+def email_apagar_filtro(filtro_id: str, conta_id: int | None = None,
+                        usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.apagar_filtro, conta, filtro_id)
+
+
+@app.get("/api/email/ferias")
+def email_ler_ferias(conta_id: int | None = None,
+                     usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.ler_ferias, conta)
+
+
+class FeriasGmail(BaseModel):
+    ligada: bool = False
+    assunto: str = Field(default="", max_length=200)
+    mensagem: str = Field(default="", max_length=10000)
+    inicio: int | None = None
+    fim: int | None = None
+    so_contatos: bool = False
+    so_dominio: bool = False
+
+
+@app.put("/api/email/ferias")
+def email_gravar_ferias(corpo: FeriasGmail, conta_id: int | None = None,
+                        usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    conta = _conta_do_pedido(usuario, conta_id)
+    return _no_gmail(gmail_extra.gravar_ferias, conta, corpo.model_dump())
+
+
+# ---- E5: desfazer envio e agendar envio (`movizap/email_agendado.py`) ----
+@app.get("/api/email/agendados")
+def email_agendados(conta_id: int | None = None,
+                    usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    """A lista "Agendados": pendentes (agendados e os 10 s do desfazer) e as falhas de 7 dias."""
+    return {"agendados": email_agendado.listar(_caixa_permitida(usuario, conta_id)),
+            "desfazer_s": email_agendado.janela_desfazer()}
+
+
+@app.post("/api/email/agendados/{agendado_id}/cancelar")
+def email_cancelar_agendado(agendado_id: int,
+                            usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    """É o "Desfazer" (e o cancelar do agendado). Depois que saiu, 409."""
+    try:
+        return email_agendado.cancelar(agendado_id, _caixa_permitida(usuario, None))
+    except email_agendado.Recusa as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+class AgendadoEdicao(BaseModel):
+    enviar_em: datetime | None = None
+    para: str | None = None
+    cc: str | None = None
+    cco: str | None = None
+    assunto: str | None = None
+    corpo: str | None = None
+    html: str | None = None
+    anexos: list[str] | None = None
+    inline: list[dict] | None = None
+    responder_a: int | None = None
+
+
+@app.put("/api/email/agendados/{agendado_id}")
+def email_editar_agendado(agendado_id: int, corpo: AgendadoEdicao,
+                          usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
+    dados = corpo.model_dump(exclude={"enviar_em"})
+    tem_dados = any(v is not None for v in dados.values())
+    try:
+        return email_agendado.editar(agendado_id, _caixa_permitida(usuario, None),
+                                     dados if tem_dados else None, corpo.enviar_em)
+    except email_agendado.Recusa as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
 
 
 @app.get("/api/email/marcadores")
@@ -1837,6 +2210,7 @@ def email_marcadores(conta_id: int | None = None,
 
 @app.get("/api/email/mensagens")
 def email_mensagens(marcador: str = "", busca: str = "", limite: int = 60,
+                    deslocamento: int = 0,
                     conta_id: int | None = None, caixa: str = "entrada",
                     usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
     """A lista da caixa, com quatro abas -- `caixa=entrada|enviados|arquivadas|lixeira`.
@@ -1873,7 +2247,8 @@ def email_mensagens(marcador: str = "", busca: str = "", limite: int = 60,
     if busca.strip():
         condicoes.append("(e.assunto ILIKE %s OR e.remetente ILIKE %s)")
         params += [f"%{busca.strip()}%"] * 2
-    params.append(limite)
+    # 🆕 09/12 (E3): a lista parava em 60; agora pagina ("Carregar mais").
+    params.append(max(1, min(limite, 200)))
     return {"mensagens": banco.varios(
         f"""SELECT e.id, e.remetente, e.remetente_nome, e.assunto, e.enviado_em,
                    e.tem_anexo, e.lida, e.estrela, e.conta_id,
@@ -1885,7 +2260,7 @@ def email_mensagens(marcador: str = "", busca: str = "", limite: int = 60,
               LEFT JOIN cliente c ON c.id = e.cliente_id
              WHERE {' AND '.join(condicoes)}
              ORDER BY e.enviado_em DESC NULLS LAST
-             LIMIT %s""", tuple(params))}
+             LIMIT %s OFFSET %s""", tuple(params) + (max(0, deslocamento),))}
 
 
 @app.get("/api/email/fio")
@@ -1949,6 +2324,12 @@ class EmailNovo(BaseModel):
     cco: str | None = None
     html: str | None = None
     anexos: list[str] | None = None
+    # 🆕 09/12 (E4): imagens no corpo -- [{"id": <anexo>, "cid": "img1"}].
+    inline: list[dict] | None = None
+    # 🆕 09/12 (E5): `desfazer` = sai em 10 s (cancelável); `agendar_para` =
+    # sai na hora escolhida. Os dois esperam em `email_envio_agendado`.
+    desfazer: bool = False
+    agendar_para: datetime | None = None
 
 
 class Assinatura(BaseModel):
@@ -2013,12 +2394,35 @@ def email_enviar(corpo: EmailNovo,
                 detail="Você tem mais de uma caixa: diga por qual enviar.")
         conta_id = minhas[0]["id"]
     eu = _atendente_do_usuario(usuario)
+    # 🆕 09/12 (E5): desfazer (10 s) e agendar. A mensagem é MONTADA agora
+    # (destinatário, assunto, anexos) para o erro aparecer na hora, não no
+    # minuto em que a fila tentar mandar.
+    if corpo.desfazer or corpo.agendar_para:
+        conta_linha = banco.um("SELECT id, endereco FROM email_conta WHERE id = %s AND ativa",
+                               (conta_id,))
+        if not conta_linha:
+            raise HTTPException(status_code=409, detail="Caixa não conectada.")
+        try:
+            enviar_email.montar(conta_linha, corpo.para, corpo.assunto, corpo.corpo,
+                                atendente_id=eu, responder_a=corpo.responder_a,
+                                cc=corpo.cc, cco=corpo.cco, html=corpo.html,
+                                anexos=corpo.anexos, inline=corpo.inline)
+            fila = email_agendado.criar(
+                conta_id, eu, corpo.model_dump(),
+                "agendado" if corpo.agendar_para else "desfazer", corpo.agendar_para)
+        except enviar_email.EnvioRecusado as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except email_agendado.Recusa as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        if fila["tipo"] == "desfazer":
+            email_agendado.armar_timer(fila["agendado_id"], email_agendado.janela_desfazer())
+        return fila
     try:
         enviado = enviar_email.enviar(
             conta_id=conta_id, para=corpo.para, assunto=corpo.assunto,
             corpo=corpo.corpo, atendente_id=eu,
             responder_a=corpo.responder_a, cc=corpo.cc, cco=corpo.cco,
-            html=corpo.html, anexos=corpo.anexos)
+            html=corpo.html, anexos=corpo.anexos, inline=corpo.inline)
     except enviar_email.EnvioRecusado as e:
         raise HTTPException(status_code=400, detail=str(e))
     # 🔵 05/10: enviar e-mail pelo painel também é USO (pedido dele).
@@ -2349,7 +2753,21 @@ def agenda_de_hoje(usuario: dict = Depends(auth.requer_tela("INI_1.1"))):
     falha do Google -- ou o escopo ainda não concedido -- derrubaria a tela
     inicial inteira. Assim a agenda some e o resto continua.
     """
-    return agenda_google.hoje()
+    # 🚨 09/12: ERA `agenda_google.hoje()`, que lia a PRIMEIRA caixa ativa da
+    # casa -- todo atendente via a agenda de quem conectou a caixa. Agora só a
+    # da própria pessoa.
+    return agenda_google.hoje_da_pessoa(_atendente_do_usuario(usuario))
+
+
+@app.get("/api/agenda")
+def agenda_da_pessoa(usuario: dict = Depends(auth.requer_tela("INI_1.1"))):
+    """🆕 09/12: a agenda de quem está logado, hoje + 7 dias, do cache que a
+    sincronização do login preenche. Sem agenda conectada, devolve o estado e
+    o endereço para conectar (a entrada pelo Google com consentimento)."""
+    # 🆕 09/12 (B8): quem tem caixa própria conecta a agenda pelo pedido único.
+    aid = _atendente_do_usuario(usuario)
+    url = google_auth.url_para_conectar_agenda(aid) if google_auth.configurado() else None
+    return agenda_google.da_pessoa(aid, conectar_url=url)
 
 
 @app.get("/api/inicio")
@@ -2407,7 +2825,7 @@ def listar_conversas(estado: str | None = None, sem_dono: bool = False,
     # inatividade); serve para a régua não pôr em offline quem está logado
     # dentro da jornada. Regrava no máximo uma vez por minuto por pessoa.
     presenca.registrar_painel_aberto(_atendente_do_usuario(usuario))
-    return conversas.listar(
+    lista = conversas.listar(
         estado=estado, sem_dono=sem_dono, busca=busca,
         relacoes=escolhidas or None,
         atendente_id=_atendente_do_usuario(usuario) if minhas else None,
@@ -2431,6 +2849,11 @@ def listar_conversas(estado: str | None = None, sem_dono: bool = False,
         # quer ver o que está atrás dela.
         todas_encerradas=todas_encerradas,
         escopo=escopo if escopo in ("tudo", "contatos", "grupos") else "tudo")
+    # 🆕 09/12: a marca de silenciada (por pessoa) -- a lista desenha o ícone.
+    sil = conversas.silenciadas_de(_atendente_do_usuario(usuario))
+    for c in lista:
+        c["silenciada"] = c["id"] in sil
+    return lista
 
 
 class ConversaNova(BaseModel):
@@ -2619,8 +3042,14 @@ def ver_midia(midia_id: int,
               usuario: dict = Depends(auth.get_usuario)):
     """A mesma mídia, para aparecer DENTRO da conversa em vez de baixar."""
     linha = _midia_que_posso_ver(midia_id, usuario)
+    # 🆕 09/12: a mídia de um id não muda, e sem `Cache-Control` o navegador
+    # a baixava de novo a cada repintura (📏 244 respostas 429 nesta rota em
+    # 03/12 e 07/12, antes do teto novo). `private`: é dado de cliente, nenhum
+    # cache compartilhado guarda. A permissão continua conferida a cada pedido
+    # que chega -- o cache só evita o pedido repetido do MESMO navegador.
     return FileResponse(linha["caminho"],
-                        media_type=linha["mime"] or "application/octet-stream")
+                        media_type=linha["mime"] or "application/octet-stream",
+                        headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/api/conversas/{conversa_id}")
@@ -2639,6 +3068,9 @@ def ver_conversa(conversa_id: int, ler: bool = True,
     # -- a mensagem chegava com a pessoa fora da tela e virava "lida" sem
     # ninguém ver, sem tocar. A releitura manda `ler=false` quando a aba está
     # escondida; abrir continua marcando.
+    # 🆕 09/12: desde o Bloco 1 a Caixa NÃO relê mais com a aba escondida
+    # (`util/visivel.js`); o `ler=false` fica como guarda para quem chamar a
+    # rota com a aba oculta por outro caminho.
     if ler:
         conversas.marcar_lida(conversa_id, _atendente_do_usuario(usuario))
     return achada
@@ -2833,6 +3265,8 @@ class EncerramentoEntrada(BaseModel):
     # Opcional desde 11/08: encerrar não depende mais de classificar.
     classificacao_id: int | None = None
     comentario: str | None = Field(default=None, max_length=2000)
+    # 🆕 09/12: "Encerrar para todos" -- só a aba Time manda `true`.
+    para_todos: bool = False
 
 
 # ------------------------------------------------------ informativos (ATD_3.1)
@@ -2920,6 +3354,11 @@ def _recusa_se_bloqueada(conversa_id: int) -> None:
         raise HTTPException(
             status_code=409,
             detail="Este número está bloqueado pelo painel. Desbloqueie para responder.")
+    # 🆕 09/12: saímos do grupo pelo painel -> nada mais sai para ele.
+    if conversas.saimos_do_grupo(conversa_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Saímos deste grupo: não dá mais para enviar.")
 
 
 def _exige_estar_na_conversa(conversa_id: int, usuario: dict) -> int:
@@ -3026,6 +3465,105 @@ def participantes_para_chamar(conversa_id: int,
         # continua escrevendo normalmente.
         log.warning("participantes da conversa %s: %s", conversa_id, e)
         return {"participantes": [], "erro": "Nao consegui ler o grupo agora."}
+
+
+# 🆕 09/12: hub de anexos e participantes do grupo (lado WhatsApp).
+@app.get("/api/conversas/{conversa_id}/anexos")
+def anexos_da_conversa(conversa_id: int,
+                       usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """As mídias da conversa, por ordem, para o hub de anexos. Mesma régua de
+    acesso da própria conversa e de `/api/midia/{id}/ver` (`ATD_1.2`)."""
+    return {"anexos": conversas.anexos_da_conversa(conversa_id)}
+
+
+@app.get("/api/conversas/{conversa_id}/participantes-grupo")
+def participantes_do_grupo_com_contato(conversa_id: int,
+                                       usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """Participantes do grupo com contato cadastrado e conversa direta.
+    Consulta ao vivo ao Evolution: só quando alguém abre o painel do grupo."""
+    estado = {"pode_sair": _pode_sair_de_grupo(usuario), "saimos_em": None}
+    try:
+        linha = banco.um("SELECT saimos_do_grupo_em FROM conversa WHERE id = %s", (conversa_id,))
+        estado["saimos_em"] = linha and linha["saimos_do_grupo_em"]
+    except Exception:  # noqa: BLE001 -- migração 141 ainda não aplicada
+        pass
+    try:
+        return {"participantes": conversas.participantes_com_contato(conversa_id), **estado}
+    except Exception as e:
+        log.warning("participantes (painel) da conversa %s: %s", conversa_id, e)
+        return {"participantes": [], "erro": "Não consegui ler o grupo agora.", **estado}
+
+
+def _pode_sair_de_grupo(usuario: dict) -> bool:
+    """🆕 09/12, dele: "Sair do grupo" -- só owner e admin."""
+    if usuario.get("owner"):
+        return True
+    linha = banco.um("SELECT perfil FROM atendente WHERE login = %s", (usuario.get("login"),))
+    return bool(linha and linha["perfil"] == "admin")
+
+
+class SaidaDoGrupo(BaseModel):
+    confirmacao: str = Field(default="", max_length=200)
+
+
+@app.post("/api/conversas/{conversa_id}/sair-do-grupo")
+def sair_do_grupo(conversa_id: int, dados: SaidaDoGrupo,
+                  usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """🆕 09/12: o número da empresa sai do grupo. Só owner e admin; a segunda
+    confirmação (nome do grupo ou SAIR) é conferida AQUI, não só na tela."""
+    if not _pode_sair_de_grupo(usuario):
+        raise HTTPException(status_code=403, detail="Só owner e admin podem sair do grupo.")
+    r = conversas.sair_do_grupo(conversa_id, _atendente_do_usuario(usuario), dados.confirmacao)
+    if not r["ok"]:
+        raise HTTPException(status_code=r["status"], detail=r["motivo"])
+    return r
+
+
+class FigurinhaSalvar(BaseModel):
+    mensagem_id: int = Field(ge=1)
+
+
+class FigurinhaEnviar(BaseModel):
+    figurinha_id: int = Field(ge=1)
+
+
+@app.get("/api/figurinhas")
+def listar_figurinhas(usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """🆕 09/12: a minha coleção e o pacote da casa."""
+    return {"figurinhas": conversas.figurinhas_de(_atendente_do_usuario(usuario))}
+
+
+@app.post("/api/figurinhas")
+def salvar_figurinha(dados: FigurinhaSalvar,
+                     usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=409, detail="Sua conta não tem atendente vinculado.")
+    r = conversas.salvar_figurinha(dados.mensagem_id, eu)
+    if not r["ok"]:
+        raise HTTPException(status_code=r["status"], detail=r["motivo"])
+    return r
+
+
+@app.delete("/api/figurinhas/{figurinha_id}")
+def remover_figurinha(figurinha_id: int,
+                      usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    if not conversas.remover_figurinha(figurinha_id, _atendente_do_usuario(usuario)):
+        raise HTTPException(status_code=404, detail="Figurinha não encontrada na sua coleção.")
+    return {"ok": True}
+
+
+@app.post("/api/conversas/{conversa_id}/figurinha")
+def enviar_figurinha(conversa_id: int, dados: FigurinhaEnviar,
+                     usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """🆕 09/12: manda uma figurinha da coleção. Mesmas travas do texto e do
+    arquivo: estar na conversa, número não bloqueado, ainda no grupo, ritmo."""
+    eu = _exige_estar_na_conversa(conversa_id, usuario)
+    _recusa_se_bloqueada(conversa_id)
+    r = conversas.responder_com_figurinha(conversa_id, dados.figurinha_id, eu)
+    if not r["ok"]:
+        raise HTTPException(status_code=409, detail=r["motivo"])
+    return r
 
 
 @app.post("/api/conversas/{conversa_id}/responder")
@@ -3277,6 +3815,20 @@ def encerrar_conversa(conversa_id: int, dados: EncerramentoEntrada,
     ⚠️ A rota continua `/encerrar` e a tela diz "Concluir atendimento" desde
     25/08. Rótulo é da tela; trocar o caminho derrubaria quem estivesse com o
     painel aberto no meio do deploy, sem ganhar nada."""
+    # 🆕 09/12, dele: *"nas conversas de 'Time' botão de 'Encerrar para
+    # todos' somente ali, e ficará registrado quem encerrou"*. 🚨 A trava
+    # aqui é ser do TIME da conversa (ela está sem dono na aba Time), e não
+    # estar dentro dela.
+    if dados.para_todos:
+        eu = _atendente_do_usuario(usuario)
+        if not eu:
+            raise HTTPException(status_code=409,
+                                detail="Sua conta não tem vínculo de atendimento.")
+        resultado = conversas.encerrar_para_todos(
+            conversa_id, eu, dados.classificacao_id, dados.comentario)
+        if not resultado["ok"]:
+            raise HTTPException(status_code=409, detail=resultado["motivo"])
+        return resultado
     _exige_estar_na_conversa(conversa_id, usuario)
     # 🚨 QUEM CONCLUIU VAI JUNTO. A conversa volta para "sem dono" no
     # fechamento (decisão de 25/08), então `atendente_id` deixa de responder
@@ -3287,6 +3839,51 @@ def encerrar_conversa(conversa_id: int, dados: EncerramentoEntrada,
     if not resultado["ok"]:
         raise HTTPException(status_code=409, detail=resultado["motivo"])
     return resultado
+
+
+# 🆕 09/12: o recorte "Encerradas" da aba Time (encerradas para todos nos
+# últimos 7 dias, dos MEUS times). ⚠️ Fora de `/api/conversas/...`: ali um
+# caminho de texto cairia no `{conversa_id}` inteiro e viraria 422.
+@app.get("/api/time/encerradas")
+def time_encerradas(dias: int = 7,
+                    usuario: dict = Depends(auth.requer_tela("ATD_1.1"))):
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        return []
+    return conversas.encerradas_para_todos(eu, max(1, min(dias, 60)))
+
+
+class SilencioEntrada(BaseModel):
+    prazo: str = Field(pattern="^(8h|1sem|sempre)$")
+
+
+# 🆕 09/12, dele: silenciar GRUPO, por pessoa, como no WhatsApp.
+@app.post("/api/conversas/{conversa_id}/silenciar")
+def silenciar_conversa(conversa_id: int, dados: SilencioEntrada,
+                       usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=409, detail="Sua conta não tem vínculo de atendimento.")
+    r = conversas.silenciar(conversa_id, eu, dados.prazo)
+    if not r["ok"]:
+        raise HTTPException(status_code=409, detail=r["motivo"])
+    return r
+
+
+@app.delete("/api/conversas/{conversa_id}/silenciar")
+def reativar_conversa(conversa_id: int,
+                      usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=409, detail="Sua conta não tem vínculo de atendimento.")
+    return conversas.reativar(conversa_id, eu)
+
+
+@app.get("/api/conversas/{conversa_id}/silencio")
+def silencio_da_conversa(conversa_id: int,
+                         usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    sil = conversas.silenciadas_de(_atendente_do_usuario(usuario))
+    return {"silenciada": conversa_id in sil, "ate": sil.get(conversa_id)}
 
 
 class ReacaoEntrada(BaseModel):
@@ -3859,6 +4456,9 @@ def meu_perfil(usuario: dict = Depends(auth.get_usuario)):
              FROM atendente a WHERE a.id = %s""", (eu,))
     linha["regra_de_tempo"] = presenca.config()["regra_ligada"]
     linha["enviar_com_enter"] = preferencia.enviar_com_enter(eu)
+    # 🆕 09/12: a Minha conta mostra a escala e o tom escolhidos.
+    linha["escala_fonte"] = preferencia.escala_fonte(eu)
+    linha.update(preferencia.notificacao(eu))
     linha["estados_possiveis"] = list(ESTADOS_ATENDENTE)
     # 🔵 19/10: a tela precisa saber se a pessoa está DENTRO do turno agora,
     # porque dentro dele "fora do expediente" deixou de ser escolhível. ⚠️ Não
@@ -3889,6 +4489,29 @@ def definir_meu_nome(dados: MeuNome, usuario: dict = Depends(auth.get_usuario)):
         (nome, eu))
     # A prova é reler, não o código de retorno.
     return banco.um("SELECT id, nome FROM atendente WHERE id = %s", (eu,))
+
+
+class MeuRecado(BaseModel):
+    """🆕 09/12: o recado "Como você está hoje?" (regra do WhatsApp)."""
+    texto: str = Field(default="", max_length=400)
+    # 🔵 09/12, dele: *"até ela trocar, igual whatsapp"* -- o padrão não expira.
+    validade: str = "sempre"
+
+
+@app.put("/api/eu/recado")
+def definir_meu_recado(dados: MeuRecado, usuario: dict = Depends(auth.get_usuario)):
+    """🆕 09/12, dele: *"uma mensagem de 'como se sente hoje?' igual tem no
+    whatsapp e tinha no MSN - mesma regra do whatsapp"*: até 139 caracteres,
+    validade 24 h / 7 dias / até mudar; vazio apaga. Os colegas veem no chat
+    interno. Recusa de regra é 422 com a frase (`recado.RecadoInvalido`)."""
+    from . import recado
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=409, detail="Conta sem vínculo de atendimento.")
+    try:
+        return {"recado": recado.definir(eu, dados.texto, dados.validade)}
+    except recado.RecadoInvalido as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 @app.put("/api/eu/estado")
@@ -3922,6 +4545,78 @@ def definir_meu_estado(dados: MeuEstado,
     presenca.definir_estado_manual(eu, dados.estado)
     # A prova é reler, não o código de retorno.
     return banco.um("SELECT id, estado FROM atendente WHERE id = %s", (eu,))
+
+
+def _pausa_para_o_notificador(eu: int) -> dict:
+    """O pedaço da jornada que o Notificador lê. Nunca derruba a rota."""
+    try:
+        s = jornada.situacao(eu)
+    except Exception:  # noqa: BLE001 -- notificação não cai por causa da jornada
+        return {"em_pausa": False}
+    # 09/12: a pausa não tem limite (dura até o play) -- só o estado vai junto.
+    return {"em_pausa": s["em_pausa"], "minutos_em_pausa": s["minutos_em_pausa"]}
+
+
+# 🆕 09/12, dele: "Iniciar turno" (ninguém recebe da FILA antes) e "Pausa"
+# (*"impede novas conversas também e muda o status para Ausente"*). A regra
+# mora em `movizap/jornada.py`; a trava da fila em `distribuicao`.
+@app.get("/api/eu/jornada")
+def minha_jornada(usuario: dict = Depends(auth.get_usuario)):
+    return jornada.situacao(_meu_atendente(usuario))
+
+
+@app.post("/api/eu/turno")
+def iniciar_meu_turno(usuario: dict = Depends(auth.get_usuario)):
+    return jornada.iniciar_turno(_meu_atendente(usuario))
+
+
+@app.post("/api/eu/pausa")
+def entrar_em_pausa(usuario: dict = Depends(auth.get_usuario)):
+    return jornada.pausar(_meu_atendente(usuario))
+
+
+@app.delete("/api/eu/pausa")
+def voltar_da_pausa(usuario: dict = Depends(auth.get_usuario)):
+    return jornada.voltar(_meu_atendente(usuario))
+
+
+class MinhaFonte(BaseModel):
+    """🆕 09/12: a escala da fonte da própria pessoa (0 = normal, até +3)."""
+    escala: int = Field(ge=0, le=3)
+
+
+@app.put("/api/eu/fonte")
+def definir_minha_fonte(dados: MinhaFonte,
+                        usuario: dict = Depends(auth.get_usuario)):
+    """🔵 Dele: *"aumentar o tamanho das fontes em +1, +2 e +3 e salvar e
+    ficar"*. Sem `requer_tela`: é a pessoa mexendo nela mesma, como foto e
+    estado."""
+    eu = _meu_atendente(usuario)
+    r = preferencia.definir_escala_fonte(eu, dados.escala)
+    if not r["ok"]:
+        raise HTTPException(status_code=422, detail=r["motivo"])
+    return r
+
+
+class MinhaAparencia(BaseModel):
+    """🆕 09/12 (noite): fundo e letra do menu e a fonte do painel."""
+    fundo: str = Field(max_length=20)
+    letra: str = Field(max_length=20)
+    fonte: str = Field(max_length=20)
+
+
+@app.put("/api/eu/aparencia")
+def definir_minha_aparencia(dados: MinhaAparencia,
+                            usuario: dict = Depends(auth.get_usuario)):
+    """🔵 Dele (mockup aprovado 09/12): cada pessoa escolhe o fundo do menu
+    (cores da logo), a letra (preta ou branca, a que tiver contraste) e a
+    fonte (Inter, Arial, Roboto). Sem `requer_tela`: é a pessoa mexendo nela
+    mesma, como a escala da fonte."""
+    eu = _meu_atendente(usuario)
+    r = preferencia.definir_aparencia(eu, dados.fundo, dados.letra, dados.fonte)
+    if not r["ok"]:
+        raise HTTPException(status_code=422, detail=r["motivo"])
+    return r
 
 
 class MinhaNotificacao(BaseModel):
@@ -3998,6 +4693,10 @@ def minhas_notificacoes(usuario: dict = Depends(auth.get_usuario)):
                               limite=100000, so_nao_lidas=True)
     do_time = conversas.listar(do_meu_time=eu, visualizador_id=eu,
                                limite=100000, so_nao_lidas=True)
+    # 🆕 09/12: GRUPO SILENCIADO não conta no selo nem toca (por pessoa).
+    silenciadas = conversas.silenciadas_de(eu)
+    minhas = [c for c in minhas if c["id"] not in silenciadas]
+    do_time = [c for c in do_time if c["id"] not in silenciadas]
     linha = banco.um("SELECT notificacao_ativa FROM atendente WHERE id = %s", (eu,))
     donas = [r["id"] for r in banco.varios(
         "SELECT id FROM conversa WHERE atendente_id = %s", (eu,))]
@@ -4020,6 +4719,9 @@ def minhas_notificacoes(usuario: dict = Depends(auth.get_usuario)):
         # pela mesma função, e é essa fonte única que impediu, em 22/10, o selo
         # discordar da lista.
         "solicitacoes_novas": 0,
+        # 🆕 09/12 (jornada): a pausa da própria pessoa -- o Notificador toca
+        # leve quando ela passa do limite (só aviso, nada muda sozinho).
+        "pausa": _pausa_para_o_notificador(eu),
         # Todas as que são MINHAS (lidas ou não): é o que separa "uma conversa
         # minha voltou a ter mensagem" de "chegou uma conversa NOVA para mim"
         # -- a nova toca mesmo acima do teto de 4 (decisão dele).
@@ -4742,6 +5444,9 @@ class PresencaConfig(BaseModel):
     # 🔵 19/10: minutos de painel fechado que tiram da distribuição automática.
     # Opcional pelo mesmo motivo dos dois acima: chamada antiga não muda o valor.
     minutos_painel_fila: int | None = None
+    # 09/12: a pausa deixou de ter limite (dura até o play). O campo segue
+    # ACEITO E IGNORADO só para a Geral antiga, ainda aberta, não levar 422.
+    limite_pausa_min: int | None = None
 
 
 @app.get("/api/config/presenca")
@@ -5401,6 +6106,26 @@ def chat_reagir(sala_id: int, mensagem_id: int, dados: ChatReacao,
     if not r["ok"]:
         raise HTTPException(status_code=409, detail=r["motivo"])
     presenca.registrar_acao(eu)  # reagir é uso, como escrever/editar/apagar
+    return r
+
+
+@app.post("/api/chat/anotacoes")
+def chat_anotacoes(usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
+    """🆕 09/12: a sala fixa "Anotações" de quem pede (devolve ou cria)."""
+    r = chat.anotacoes(_eu_no_chat(usuario))
+    if not r["ok"]:
+        raise HTTPException(status_code=409, detail=r["motivo"])
+    return r
+
+
+@app.get("/api/chat/salas/{sala_id}/anexos")
+def chat_anexos(sala_id: int,
+                usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
+    """🆕 09/12: o hub de anexos da sala, por tipo (abre em modal na tela)."""
+    eu = _minha_sala(sala_id, usuario)
+    r = chat.anexos(sala_id, eu)
+    if not r["ok"]:
+        raise HTTPException(status_code=404, detail=r["motivo"])
     return r
 
 
@@ -7646,11 +8371,21 @@ def baixar_anexo_da_solicitacao(solicitacao_id: int, arquivo_id: int,
     tipo = (r["mime"] or "").lower()
     abre = tipo == "application/pdf" or tipo in (
         "image/png", "image/jpeg", "image/gif", "image/webp")
+    # 🚨 09/12: NOME COM ACENTO QUEBRAVA O CABEÇALHO. Cabeçalho HTTP é
+    # latin-1/ASCII; o "ã" de um PDF real ia cru e o cliente não decodificava
+    # (o `teste_anexo_do_formulario_no_card` pegou com o anexo mais novo da
+    # produção). Agora vai o nome ASCII de reserva em `filename` e o nome
+    # verdadeiro em `filename*` (RFC 6266/5987), que todo navegador atual lê.
+    import unicodedata
+    from urllib.parse import quote
+    nome = (r["nome_original"] or "anexo").replace('"', "")
+    reserva = "".join(
+        c for c in unicodedata.normalize("NFKD", nome).encode("ascii", "ignore")
+        .decode("ascii") if 32 <= ord(c) < 127 and c not in '"\\') or "anexo"
     return FileResponse(
         caminho, media_type=r["mime"] or "application/octet-stream",
-        headers={"content-disposition": '%s; filename="%s"' % (
-            "inline" if abre else "attachment",
-            (r["nome_original"] or "anexo").replace('"', ""))})
+        headers={"content-disposition": "%s; filename=\"%s\"; filename*=UTF-8''%s" % (
+            "inline" if abre else "attachment", reserva, quote(nome, safe=""))})
 
 
 class DesafioSempre(BaseModel):

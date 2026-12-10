@@ -237,7 +237,7 @@ async function enviar() {
   /* 🚨 48px e 16px: abaixo disso o iOS dá zoom sozinho ao focar, e o painel
      fica torto. Mesma régua dos campos, definida no padrão visual de 05/08. */
   min-height: 48px;
-  font-size: 16px;
+  font-size: var(--txt-campo);
   font-weight: 600;
   font-family: var(--fonte);
   color: var(--texto);

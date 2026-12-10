@@ -17,6 +17,7 @@ import MenuLateral from './componentes/MenuLateral.vue'
 import BarraStatus from './componentes/BarraStatus.vue'
 import BarraCelular from './componentes/BarraCelular.vue'
 import Notificador from './componentes/Notificador.vue'
+import AvisoVersao from './componentes/AvisoVersao.vue'
 import { autenticado } from './estado/sessao.js'
 
 const rota = useRoute()
@@ -59,6 +60,8 @@ watch(autenticado, (agora) => {
     <!-- 🔵 24/09: o som e a aba piscando valem em QUALQUER tela, por isso
          moram na casca e não na Caixa de entrada. -->
     <Notificador />
+    <!-- 🆕 09/12: build novo no ar -> faixa "Recarregar" (não recarrega sozinho). -->
+    <AvisoVersao />
   </div>
 
   <RouterView v-else />

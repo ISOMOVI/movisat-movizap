@@ -14,6 +14,7 @@
    ============================================================================ */
 import { reactive, computed, ref } from 'vue'
 import { api, definirToken, temToken, quandoPerderSessao } from '../api/cliente.js'
+import { aplicarEscala, aplicarAparencia, APARENCIA_PADRAO } from '../util/fonte.js'
 
 const CHAVE_INICIO = 'movizap.sessao_iniciada_em'
 
@@ -48,12 +49,15 @@ export const codigosPermitidos = computed(
 
 function limpar() {
   sessao.usuario = null
+  aplicarEscala(0)   // a tela de login volta ao tamanho normal
   sessao.telas = []
   sessao.iniciadaEm = 0
   sessao.expiraEm = ''
   localStorage.removeItem(CHAVE_INICIO)
   apagarRascunhos()
   definirToken('')
+  aplicarAparencia(APARENCIA_PADRAO)   // e à aparência padrão (09/12)
+  sessao.aparencia = { ...APARENCIA_PADRAO }
 }
 
 /* 🔵 15/10, decisão dele: *"o login vale até a virada do dia; o rascunho
@@ -104,7 +108,15 @@ export async function carregarEu() {
     owner: eu.owner,
     email: eu.email || null,
     vinculoAtendimento: eu.vinculo_atendimento !== false,
+    /* 🆕 09/12: para o avatar (foto por `pedirBlob`) e a escala da fonte. */
+    atendenteId: eu.atendente_id || null,
+    temFoto: !!eu.tem_foto,
   }
+  /* 🆕 09/12: a fonte que a pessoa escolheu vale no login e em qualquer
+     máquina -- o servidor guarda, a sessão aplica. */
+  aplicarEscala(eu.escala_fonte)
+  /* 🆕 09/12 (noite): fundo e letra do menu e a fonte -- idem. */
+  sessao.aparencia = aplicarAparencia(eu.aparencia)
   sessao.telas = eu.telas || []
   /* Vem daqui também, e não só da resposta do login: um F5 não refaz o
      login, e quem entra pelo Google nem passa pela rota de senha. */

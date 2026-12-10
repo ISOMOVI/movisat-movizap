@@ -146,28 +146,41 @@ def consultar(pagina: int = 1, por_pagina: int = POR_PAGINA, **filtros) -> dict:
     pagina = max(1, int(pagina or 1))
     por_pagina = min(POR_PAGINA_MAX, max(1, int(por_pagina or POR_PAGINA)))
     onde, valores = _filtros(**filtros)
-
+    # 🆕 09/12 (M9): cancelado CONTINUA NA LISTA, mas sai da soma e da
+    # contagem de emitidos -- a soma é do que vale. `cancelados` vem à parte.
+    cancela = orcamento.tem_cancelamento()
+    valido = "o.cancelado_em IS NULL" if cancela else "TRUE"
     resumo = banco.um(
-        f"""SELECT count(*) AS n, COALESCE(sum(o.total_centavos), 0) AS soma
+        f"""SELECT count(*) FILTER (WHERE {valido}) AS n,
+                   COALESCE(sum(o.total_centavos) FILTER (WHERE {valido}), 0) AS soma,
+                   count(*) FILTER (WHERE NOT ({valido})) AS cancelados,
+                   count(*) AS linhas
               FROM orcamento o WHERE {onde}""", tuple(valores))
     total = resumo["n"]
+    linhas = resumo["linhas"]
+    campos_cancela = (", o.cancelado_em, o.cancelado_motivo, ca.nome AS cancelado_por_nome"
+                      if cancela else "")
+    junta_cancela = ("LEFT JOIN atendente ca ON ca.id = o.cancelado_por" if cancela else "")
 
     itens = banco.varios(
         f"""SELECT o.id, o.numero, o.criado_em, o.total_centavos, o.ordens_os,
                    o.midia_id, o.conversa_id, o.tecnico_contato_id,
-                   o.criado_por, a.nome AS atendente,
+                   o.criado_por, a.nome AS atendente{campos_cancela},
                    {_TECNICO}, {_ITENS}, {_AGENDAMENTO}
               FROM orcamento o
               LEFT JOIN contato c ON c.id = o.tecnico_contato_id
               LEFT JOIN atendente a ON a.id = o.criado_por
+              {junta_cancela}
              WHERE {onde}
              ORDER BY o.numero DESC
              LIMIT %s OFFSET %s""",
         tuple(valores) + (por_pagina, (pagina - 1) * por_pagina))
 
     return {"itens": [_enfeitar(i) for i in itens], "total": total,
+            "cancelados": int(resumo["cancelados"]),
             "pagina": pagina, "por_pagina": por_pagina,
-            "paginas": max(1, -(-total // por_pagina)),
+            # ⚠️ As páginas contam TODAS as linhas (canceladas aparecem).
+            "paginas": max(1, -(-linhas // por_pagina)),
             "soma_centavos": int(resumo["soma"]),
             "soma": orcamento.reais(resumo["soma"])}
 

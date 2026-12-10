@@ -189,7 +189,11 @@ async function custoDaTecla(w, teclas = TECLAS) {
 
 const mediana = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
 
-describe('O custo de digitar, com a caixa cheia', () => {
+/* 🆕 09/12: FOLGA SOB CARGA. Nenhum caso aqui reprova por TEMPO (as medidas
+   são régua, não trava); o que caía sob carga era o teto padrão de 5 s do
+   vitest -- 'onde mora o custo' monta a Caixa cheia QUATRO vezes. Sozinho
+   passa; com a suíte inteira e a VPS carregada, estourava. 60 s por caso. */
+describe('O custo de digitar, com a caixa cheia', { timeout: 60000 }, () => {
   beforeEach(() => {
     respostas = estadoPadrao()
     gets = []

@@ -671,7 +671,7 @@ async function buscarCep() {
 .campo--curto { max-width: 8rem; }
 
 /* 16px é o mínimo: abaixo disso o iOS dá zoom no campo ao focar. */
-.campo__entrada--valor { max-width: 9rem; font-size: 16px; text-align: right; }
+.campo__entrada--valor { max-width: 9rem; font-size: var(--txt-campo); text-align: right; }
 
 /* As perguntas de sim/não, fora da grade dos campos de texto. */
 .perguntas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e-2); }

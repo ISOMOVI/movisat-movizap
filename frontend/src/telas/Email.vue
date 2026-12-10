@@ -17,7 +17,7 @@
    gmail.send" muito depois de o escopo ter entrado -- e a tela repetia isso
    para o usuário, em texto fixo no cabeçalho.
    ============================================================================ */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
 import { corDaInicial as corDe, iniciais as iniciaisDe } from '../util/avatar.js'
@@ -37,6 +37,8 @@ const marcadorAtual = ref('')
 const NOMES_DE_CAIXA = {
   entrada: 'Entrada', enviados: 'Enviados',
   arquivadas: 'Arquivadas', lixeira: 'Lixeira',
+  // 🆕 09/12: rascunhos vêm do Gmail; agendados são a fila do MoviZap (E5).
+  rascunhos: 'Rascunhos', agendados: 'Agendados',
 }
 // 🔵 17/09: as duas abas que faltavam -- "arquivada" existia desde sempre
 // sem tela nenhuma para ver de novo, e "sumiu do Gmail" não era detectado.
@@ -117,8 +119,20 @@ function inserirLink() {
    Quem lê sem HTML recebe o texto; ninguém recebe tag crua. */
 function corpoDoEditor() {
   const el = editor.value
-  if (!el) return { html: '', texto: rascunho.value.corpo || '' }
-  return { html: el.innerHTML, texto: el.innerText }
+  if (!el) return { html: '', texto: rascunho.value.corpo || '', inline: [] }
+  /* 🆕 09/12 (E4): a imagem colada no corpo aparece por um endereço local;
+     no envio ela vira `cid:` e segue como parte relacionada. Só vai a que
+     ainda está no texto -- apagou do editor, não vai. */
+  const copia = document.createElement('div')
+  copia.innerHTML = el.innerHTML
+  const usados = []
+  copia.querySelectorAll('img[data-cid]').forEach((img) => {
+    usados.push(img.dataset.cid)
+    img.setAttribute('src', `cid:${img.dataset.cid}`)
+    img.removeAttribute('data-cid')
+  })
+  return { html: copia.innerHTML, texto: el.innerText,
+           inline: inlines.value.filter((i) => usados.includes(i.cid)).map((i) => ({ id: i.id, cid: i.cid })) }
 }
 
 const FERRAMENTAS = [
@@ -139,7 +153,9 @@ const FERRAMENTAS = [
 const enviando = ref(false)
 
 function novaMensagem() {
-  rascunho.value = { para: '', cc: '', cco: '', assunto: '', corpo: '', responder_a: null }
+  rascunho.value = { id: null, para: '', cc: '', cco: '', assunto: '', corpo: '', responder_a: null }
+  inlines.value = []
+  agendando.value = false
   mostrarCopias.value = false
   escrevendo.value = true
 }
@@ -148,8 +164,9 @@ function responder(encaminhar = false) {
   if (!aberta.value) return
   const a = aberta.value
   mostrarCopias.value = false
+  agendando.value = false
   rascunho.value = {
-    cc: '', cco: '',
+    id: null, cc: '', cco: '',
     para: encaminhar ? '' : (a.remetente || ''),
     assunto: (encaminhar ? 'Enc: ' : 'Re: ') + (a.assunto || '').replace(/^(Re|Enc):\s*/i, ''),
     corpo: `\n\n--- Em ${new Date(a.enviado_em).toLocaleString('pt-BR')}, ${a.remetente} escreveu:\n${a.texto || ''}`,
@@ -159,19 +176,34 @@ function responder(encaminhar = false) {
   escrevendo.value = true
 }
 
-async function mandar() {
+async function mandar(agendarPara = null) {
   enviando.value = true
   erro.value = ''
   try {
     const c = corpoDoEditor()
-    await api.post('/api/email/enviar',
-                   { ...rascunho.value, corpo: c.texto, html: c.html,
-                     conta_id: contaAtual.value,
-                     anexos: anexos.value.map((a) => a.id) })
+    /* 🆕 09/12 (E5): sai pela fila -- `desfazer` (10 s, com o botão à vista)
+       ou `agendar_para`. O rascunho do Gmail, se havia, é descartado. */
+    const { id: rascunhoId, ...campos } = rascunho.value
+    ultimoEnvio = { rascunho: { ...rascunho.value, id: null }, html: editor.value ? editor.value.innerHTML : '' }
+    const r = await api.post('/api/email/enviar',
+                             { ...campos, corpo: c.texto, html: c.html, inline: c.inline,
+                               conta_id: contaAtual.value,
+                               anexos: anexos.value.map((a) => a.id),
+                               desfazer: !agendarPara, agendar_para: agendarPara })
     anexos.value = []
-    recado.value = 'Enviado.'
     escrevendo.value = false
-    await carregar()
+    agendando.value = false
+    if (rascunhoId) {
+      api.del(`/api/email/rascunhos/${encodeURIComponent(rascunhoId)}?conta_id=${contaAtual.value}`).catch(() => {})
+    }
+    if (r && r.tipo === 'desfazer') {
+      comecarDesfazer(r)
+    } else if (r && r.tipo === 'agendado') {
+      recado.value = `Agendado para ${new Date(r.enviar_em).toLocaleString('pt-BR')}.`
+    } else {
+      recado.value = 'Enviado.'
+      await carregar()
+    }
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui enviar.'
   } finally {
@@ -492,6 +524,73 @@ async function alternarEstrela(m) {
   }
 }
 
+/* ---- 🆕 09/12 (noite): CATEGORIAS, IMPORTANTE e SPAM ----------------------
+   Do levantamento `email_gmail_091226.md` (E3, sem decisão pendente): as
+   categorias do Gmail como abas da Entrada (os rótulos `CATEGORY_*` já vêm no
+   espelho: 706 Atualizações, 164 Principal...), e marcar importante / spam.
+   ⚠️ "Silenciar fio" não existe na API do Gmail -- não entra.
+   Tudo pela rota de marcadores que já existe (`messages.modify`): reversível. */
+const CATEGORIAS = [
+  { id: '', rotulo: 'Todas' },
+  { id: 'CATEGORY_PERSONAL', rotulo: 'Principal' },
+  { id: 'CATEGORY_PROMOTIONS', rotulo: 'Promoções' },
+  { id: 'CATEGORY_SOCIAL', rotulo: 'Social' },
+  { id: 'CATEGORY_UPDATES', rotulo: 'Atualizações' },
+  { id: 'CATEGORY_FORUMS', rotulo: 'Fóruns' },
+]
+const mostraCategorias = computed(() => caixaAtual.value === 'entrada'
+  && (!marcadorAtual.value || marcadorAtual.value.startsWith('CATEGORY_')))
+const desfazerSpam = ref([])
+
+async function marcarVarias(poe, tira) {
+  let feitas = 0
+  for (const id of marcadas.value) {
+    try {
+      await api.post(`/api/email/mensagens/${id}/marcadores`, { poe, tira })
+      feitas += 1
+    } catch { /* conta abaixo */ }
+  }
+  return feitas
+}
+
+async function loteRotulo(acao) {
+  if (!marcadas.value.length) return
+  aplicandoLote.value = true
+  erro.value = ''
+  desfazerSpam.value = []
+  const ids = [...marcadas.value]
+  try {
+    let feitas = 0
+    if (acao === 'importante') feitas = await marcarVarias(['IMPORTANT'], [])
+    else if (acao === 'nao_importante') feitas = await marcarVarias([], ['IMPORTANT'])
+    else if (acao === 'spam') {
+      feitas = await marcarVarias(['SPAM'], ['INBOX'])
+      desfazerSpam.value = ids
+    }
+    recado.value = feitas < ids.length
+      ? `${feitas} de ${ids.length} — ${ids.length - feitas} não deu.`
+      : `${feitas} mensagem(ns).`
+    marcadas.value = []
+    await carregar()
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui aplicar.'
+  } finally {
+    aplicandoLote.value = false
+  }
+}
+
+async function desfazerOSpam() {
+  const ids = desfazerSpam.value
+  desfazerSpam.value = []
+  for (const id of ids) {
+    try {
+      await api.post(`/api/email/mensagens/${id}/marcadores`, { poe: ['INBOX'], tira: ['SPAM'] })
+    } catch { /* segue */ }
+  }
+  recado.value = 'Voltaram para a Entrada.'
+  await carregar()
+}
+
 async function lote(acao) {
   if (!marcadas.value.length) return
   aplicandoLote.value = true
@@ -513,7 +612,9 @@ async function lote(acao) {
 
 async function carregarCaixas() {
   try {
-    caixas.value = (await api.get('/api/email/caixas')).caixas || []
+    const r = await api.get('/api/email/caixas')
+    caixas.value = r.caixas || []
+    precisamReconectar.value = r.precisam_reconectar || []
     /* ⚠️ Guarda qual estava aberta: quem trabalha no `sac@` o dia inteiro não
        quer voltar para a caixa pessoal a cada F5. Se a caixa guardada sumiu
        (foi desconectada), cai na primeira em vez de ficar em nenhuma. */
@@ -543,6 +644,9 @@ async function carregar() {
                                     caixa: caixaAtual.value })
     if (contaAtual.value) q.set('conta_id', String(contaAtual.value))
     mensagens.value = (await api.get(`/api/email/mensagens?${q}`)).mensagens || []
+    temMais.value = mensagens.value.length >= POR_PAGINA
+    foraDoEspelho.value = []
+    proximaGmail.value = null
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui ler a caixa.'
   } finally {
@@ -722,6 +826,9 @@ function trocarAba(id) {
      (medido em 22/10). Etiqueta escolhida num lugar não segue para o outro. */
   marcadorAtual.value = ''
   marcadas.value = []
+  // 🆕 09/12: Rascunhos (do Gmail) e Agendados (fila do MoviZap) têm lista própria.
+  if (id === 'rascunhos') return carregarRascunhos()
+  if (id === 'agendados') return carregarAgendados()
   carregar()
 }
 
@@ -749,6 +856,421 @@ async function conectarCaixa() {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui abrir o Google.'
   }
 }
+
+
+/* ============================================================================
+   🆕 09/12/2026 — E1 a E5. Dele: *"deve ser 100% aderente ao Gmail e permitir
+   por abas logar mais contas de google também, que ficarão fixas e não
+   precisarão de recall"*. D1 owner/admin penduram; D3 escopos novos uma vez.
+   ============================================================================ */
+
+/* ---- E1: caixa que o Google recusou NÃO some (vem para reconectar) ------- */
+const precisamReconectar = ref([])
+
+/* ---- E3: paginação sem o teto de 60 --------------------------------------- */
+const POR_PAGINA = 60
+const temMais = ref(false)
+const carregandoMais = ref(false)
+
+async function carregarMais() {
+  carregandoMais.value = true
+  try {
+    const q = new URLSearchParams({ marcador: marcadorAtual.value, busca: busca.value,
+                                    caixa: caixaAtual.value,
+                                    deslocamento: String(mensagens.value.length) })
+    if (contaAtual.value) q.set('conta_id', String(contaAtual.value))
+    const novas = (await api.get(`/api/email/mensagens?${q}`)).mensagens || []
+    mensagens.value = [...mensagens.value, ...novas]
+    temMais.value = novas.length >= POR_PAGINA
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui trazer mais.'
+  } finally {
+    carregandoMais.value = false
+  }
+}
+
+/* ---- E3: a busca do Gmail, com os operadores dele -------------------------
+   Ligada, a busca vai ao Gmail (`from:`, `has:attachment`, `before:`...): o
+   que já está no painel volta como a lista de sempre; o que não está vem em
+   "fora do painel", só com o cabeçalho. Desligada, é a busca local de antes. */
+const buscaNoGmail = ref(false)
+const foraDoEspelho = ref([])
+const proximaGmail = ref(null)
+
+function buscar() {
+  if (buscaNoGmail.value && busca.value.trim()) return buscarNoGmail(false)
+  return carregar()
+}
+
+async function buscarNoGmail(continuar = false) {
+  if (!contaAtual.value) return
+  carregando.value = true
+  erro.value = ''
+  try {
+    let url = `/api/email/busca-gmail?q=${encodeURIComponent(busca.value.trim())}`
+      + `&conta_id=${contaAtual.value}`
+    if (continuar && proximaGmail.value) url += `&pagina=${encodeURIComponent(proximaGmail.value)}`
+    const r = await api.get(url)
+    mensagens.value = continuar ? [...mensagens.value, ...(r.mensagens || [])] : (r.mensagens || [])
+    foraDoEspelho.value = continuar
+      ? [...foraDoEspelho.value, ...(r.fora_do_espelho || [])] : (r.fora_do_espelho || [])
+    proximaGmail.value = r.proxima || null
+    temMais.value = false
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'A busca no Gmail falhou.'
+  } finally {
+    carregando.value = false
+  }
+}
+
+/* ---- E3: responder a todos -------------------------------------------------
+   Para = quem escreveu; Cc = todos os outros que receberam, MENOS a caixa de
+   onde estou respondendo (ela já é o "De:"). */
+function enderecoDe(texto) {
+  const m = /<([^>]+)>/.exec(texto || '')
+  return (m ? m[1] : texto || '').trim().toLowerCase()
+}
+
+function responderTodos() {
+  if (!aberta.value) return
+  responder(false)
+  const eu = (caixaAtiva.value?.endereco || '').toLowerCase()
+  const de = enderecoDe(aberta.value.remetente)
+  const outros = (aberta.value.destinatarios || '').split(/[,;]/)
+    .map((s) => s.trim()).filter(Boolean)
+    .filter((e) => ![eu, de].includes(enderecoDe(e)))
+  rascunho.value.cc = outros.join(', ')
+  mostrarCopias.value = outros.length > 0
+}
+
+/* ---- E4: marcadores criados e aplicados daqui ----------------------------- */
+const marcadoresDoUsuario = computed(() => marcadores.value.filter((m) => m.natureza === 'usuario'))
+
+async function aplicarMarcador(idExterno, tirar = false) {
+  if (!aberta.value || !idExterno) return
+  try {
+    await api.post(`/api/email/mensagens/${aberta.value.id}/marcadores`,
+                   tirar ? { poe: [], tira: [idExterno] } : { poe: [idExterno], tira: [] })
+    recado.value = tirar ? 'Marcador tirado.' : 'Marcador aplicado.'
+    await carregarMarcadores()
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui mexer no marcador.'
+  }
+}
+
+async function novoMarcador() {
+  const nome = (prompt('Nome do novo marcador:') || '').trim()
+  if (!nome || !contaAtual.value) return
+  try {
+    const r = await api.post('/api/email/marcadores', { conta_id: contaAtual.value, nome })
+    await carregarMarcadores()
+    if (aberta.value) await aplicarMarcador(r.id_externo)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui criar o marcador.'
+  }
+}
+
+/* ---- E3: ver o anexo sem baixar (imagem e PDF) ---------------------------- */
+const previa = ref(null)
+
+function podeVer(a) {
+  return /^image\//.test(a.mime || '') || a.mime === 'application/pdf'
+}
+
+async function verAnexo(indice, anexo) {
+  try {
+    const blob = await pedirBlob(`/api/email/mensagens/${aberta.value.id}/anexo/${indice}`)
+    previa.value = { url: URL.createObjectURL(blob), mime: anexo.mime, nome: anexo.nome }
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui abrir o anexo.'
+  }
+}
+
+function fecharPrevia() {
+  if (previa.value) URL.revokeObjectURL(previa.value.url)
+  previa.value = null
+}
+
+/* ---- E4: imagem no corpo --------------------------------------------------
+   A imagem sobe como anexo e entra no editor com um identificador; no envio
+   o `src` vira `cid:` e ela vai como parte relacionada (não como anexo). */
+const inlines = ref([])
+
+async function inserirImagem(evento) {
+  const arquivo = evento.target.files && evento.target.files[0]
+  evento.target.value = ''
+  if (!arquivo) return
+  const dados = new FormData()
+  dados.append('arquivo', arquivo)
+  try {
+    const r = await fetch('/api/email/anexo', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${localStorage.getItem('movizap.token')}` },
+      body: dados,
+    })
+    if (!r.ok) throw new Error()
+    const subido = await r.json()
+    const cid = `img${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    const url = URL.createObjectURL(arquivo)
+    inlines.value.push({ id: subido.id, cid, url })
+    editor.value?.focus()
+    document.execCommand('insertHTML', false,
+      `<img src="${url}" data-cid="${cid}" alt="" style="max-width:100%">`)
+  } catch {
+    erro.value = `Não consegui subir ${arquivo.name}.`
+  }
+}
+
+/* ---- E4: autocompletar destinatário ---------------------------------------- */
+const sugestoes = ref([])
+const contatosDoGoogleFaltando = ref(false)
+let esperaSugestao = null
+
+function sugerir(valor) {
+  clearTimeout(esperaSugestao)
+  const termo = String(valor || '').split(/[,;]/).pop().trim()
+  if (termo.length < 2 || !contaAtual.value) { sugestoes.value = []; return }
+  esperaSugestao = setTimeout(async () => {
+    try {
+      const r = await api.get(`/api/email/contatos?q=${encodeURIComponent(termo)}`
+                              + `&conta_id=${contaAtual.value}`)
+      sugestoes.value = r.contatos || []
+      contatosDoGoogleFaltando.value = Boolean(r.reconectar_para_mais)
+    } catch { sugestoes.value = [] }
+  }, 300)
+}
+
+/* ---- E4: rascunhos sincronizados com o Gmail ------------------------------ */
+const rascunhosGmail = ref([])
+const salvandoRascunho = ref(false)
+
+async function carregarRascunhos() {
+  if (!contaAtual.value) return
+  carregando.value = true
+  try {
+    rascunhosGmail.value = (await api.get(`/api/email/rascunhos?conta_id=${contaAtual.value}`)).rascunhos || []
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui ler os rascunhos.'
+  } finally {
+    carregando.value = false
+  }
+}
+
+function semScript(html) {
+  return String(html || '').replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son\w+="[^"]*"/gi, '')
+}
+
+async function abrirRascunho(r) {
+  try {
+    const d = await api.get(`/api/email/rascunhos/${encodeURIComponent(r.id)}?conta_id=${contaAtual.value}`)
+    rascunho.value = { id: d.id, para: d.para || '', cc: d.cc || '', cco: d.cco || '',
+                       assunto: d.assunto || '', corpo: d.corpo || '', responder_a: null }
+    mostrarCopias.value = Boolean(d.cc || d.cco)
+    escrevendo.value = true
+    await nextTick()
+    if (d.html && editor.value) editor.value.innerHTML = semScript(d.html)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui abrir o rascunho.'
+  }
+}
+
+async function descartarRascunho(r) {
+  try {
+    await api.del(`/api/email/rascunhos/${encodeURIComponent(r.id)}?conta_id=${contaAtual.value}`)
+    rascunhosGmail.value = rascunhosGmail.value.filter((x) => x.id !== r.id)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui descartar.'
+  }
+}
+
+async function salvarRascunho() {
+  if (!contaAtual.value) return
+  salvandoRascunho.value = true
+  try {
+    const c = corpoDoEditor()
+    const r = await api.post('/api/email/rascunhos', {
+      id: rascunho.value.id || null, conta_id: contaAtual.value,
+      para: rascunho.value.para, cc: rascunho.value.cc, cco: rascunho.value.cco,
+      assunto: rascunho.value.assunto, corpo: c.texto, html: c.html, inline: c.inline,
+      anexos: anexos.value.map((a) => a.id), responder_a: rascunho.value.responder_a,
+    })
+    rascunho.value.id = r.id
+    recado.value = 'Rascunho salvo no Gmail.'
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui salvar o rascunho.'
+  } finally {
+    salvandoRascunho.value = false
+  }
+}
+
+/* ---- E5: desfazer envio e agendar envio ------------------------------------
+   Enviar não sai na hora: espera a janela (10 s) com "Desfazer" à vista, como
+   o Gmail. Desfazer devolve a mensagem para o compositor. Agendar guarda para
+   a hora escolhida; a aba "Agendados" lista, muda a hora e cancela. */
+const desfazendo = ref(null)        // { id, restante }
+const agendando = ref(false)
+const quandoAgendar = ref('')
+const agendados = ref([])
+let relogioDesfazer = null
+let ultimoEnvio = null
+
+function comecarDesfazer(r) {
+  const fim = r.enviar_em ? new Date(r.enviar_em).getTime() : Date.now() + 10000
+  desfazendo.value = { id: r.agendado_id, restante: Math.max(1, Math.round((fim - Date.now()) / 1000)) }
+  clearInterval(relogioDesfazer)
+  relogioDesfazer = setInterval(() => {
+    if (!desfazendo.value) { clearInterval(relogioDesfazer); return }
+    desfazendo.value.restante -= 1
+    if (desfazendo.value.restante <= 0) {
+      clearInterval(relogioDesfazer)
+      desfazendo.value = null
+      recado.value = 'Enviado.'
+      carregar()
+    }
+  }, 1000)
+}
+
+async function desfazerEnvio() {
+  if (!desfazendo.value) return
+  const id = desfazendo.value.id
+  clearInterval(relogioDesfazer)
+  desfazendo.value = null
+  try {
+    await api.post(`/api/email/agendados/${id}/cancelar`)
+    recado.value = 'Envio desfeito.'
+    if (ultimoEnvio) {
+      rascunho.value = { ...ultimoEnvio.rascunho }
+      escrevendo.value = true
+      await nextTick()
+      if (editor.value) editor.value.innerHTML = ultimoEnvio.html
+    }
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Já tinha saído -- não deu para desfazer.'
+  }
+}
+
+async function carregarAgendados() {
+  if (!contaAtual.value) return
+  carregando.value = true
+  try {
+    agendados.value = (await api.get(`/api/email/agendados?conta_id=${contaAtual.value}`)).agendados || []
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui ler os agendados.'
+  } finally {
+    carregando.value = false
+  }
+}
+
+async function cancelarAgendado(a) {
+  try {
+    await api.post(`/api/email/agendados/${a.id}/cancelar`)
+    recado.value = 'Envio cancelado.'
+    await carregarAgendados()
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui cancelar.'
+  }
+}
+
+async function reagendar(a, quando) {
+  if (!quando) return
+  try {
+    await api.put(`/api/email/agendados/${a.id}`, { enviar_em: new Date(quando).toISOString() })
+    recado.value = 'Hora do envio alterada.'
+    await carregarAgendados()
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui mudar a hora.'
+  }
+}
+
+function paraCampoData(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/* ---- E4 (D3): férias e filtros --------------------------------------------
+   Pedem o escopo novo: a caixa que ainda não reconectou recebe 409 e a tela
+   oferece "Reconectar" -- o resto do e-mail segue funcionando. */
+const configurando = ref(false)
+const ferias = ref(null)
+const filtros = ref([])
+const avisoConfig = ref('')
+const filtroNovo = ref({ de: '', assunto: '', contem: '', acao: 'arquivar' })
+
+async function abrirConfig() {
+  configurando.value = true
+  avisoConfig.value = ''
+  if (!contaAtual.value) return
+  try {
+    ferias.value = await api.get(`/api/email/ferias?conta_id=${contaAtual.value}`)
+    filtros.value = (await api.get(`/api/email/filtros?conta_id=${contaAtual.value}`)).filtros || []
+  } catch (e) {
+    avisoConfig.value = e instanceof ErroDeApi ? e.message : 'Não consegui ler a configuração.'
+  }
+}
+
+function dataParaMs(v) { return v ? new Date(v).getTime() : null }
+
+async function gravarFerias() {
+  try {
+    await api.put(`/api/email/ferias?conta_id=${contaAtual.value}`, {
+      ligada: Boolean(ferias.value.ligada), assunto: ferias.value.assunto || '',
+      mensagem: ferias.value.mensagem || '', so_contatos: Boolean(ferias.value.so_contatos),
+      so_dominio: Boolean(ferias.value.so_dominio),
+      inicio: dataParaMs(ferias.value.inicio_campo), fim: dataParaMs(ferias.value.fim_campo),
+    })
+    recado.value = ferias.value.ligada ? 'Resposta automática ligada.' : 'Resposta automática desligada.'
+  } catch (e) {
+    avisoConfig.value = e instanceof ErroDeApi ? e.message : 'Não consegui gravar.'
+  }
+}
+
+function acaoDoFiltro(acao) {
+  if (acao === 'arquivar') return { removeLabelIds: ['INBOX'] }
+  if (acao === 'lida') return { removeLabelIds: ['UNREAD'] }
+  if (acao === 'estrela') return { addLabelIds: ['STARRED'] }
+  if (acao.startsWith('marcador:')) return { addLabelIds: [acao.slice(9)] }
+  return {}
+}
+
+async function criarFiltro() {
+  const f = filtroNovo.value
+  const criterio = { from: f.de.trim(), subject: f.assunto.trim(), query: f.contem.trim() }
+  try {
+    await api.post('/api/email/filtros', { conta_id: contaAtual.value, criterio, acao: acaoDoFiltro(f.acao) })
+    filtroNovo.value = { de: '', assunto: '', contem: '', acao: 'arquivar' }
+    filtros.value = (await api.get(`/api/email/filtros?conta_id=${contaAtual.value}`)).filtros || []
+  } catch (e) {
+    avisoConfig.value = e instanceof ErroDeApi ? e.message : 'Não consegui criar o filtro.'
+  }
+}
+
+async function apagarFiltro(f) {
+  try {
+    await api.del(`/api/email/filtros/${encodeURIComponent(f.id)}?conta_id=${contaAtual.value}`)
+    filtros.value = filtros.value.filter((x) => x.id !== f.id)
+  } catch (e) {
+    avisoConfig.value = e instanceof ErroDeApi ? e.message : 'Não consegui apagar o filtro.'
+  }
+}
+
+function descreverFiltro(f) {
+  const c = f.criteria || {}
+  const a = f.action || {}
+  const quando = [c.from && `de ${c.from}`, c.subject && `assunto "${c.subject}"`, c.query && `contém "${c.query}"`]
+    .filter(Boolean).join(', ')
+  const faz = [
+    (a.removeLabelIds || []).includes('INBOX') && 'arquivar',
+    (a.removeLabelIds || []).includes('UNREAD') && 'marcar como lida',
+    (a.addLabelIds || []).includes('STARRED') && 'estrela',
+    ...(a.addLabelIds || []).filter((x) => x !== 'STARRED')
+      .map((x) => `marcador ${(marcadores.value.find((m) => m.id_externo === x) || {}).nome || x}`),
+  ].filter(Boolean).join(', ')
+  return `${quando || '(qualquer)'} → ${faz || '(nada)'}`
+}
+
+onUnmounted(() => clearInterval(relogioDesfazer))
 
 onMounted(async () => {
   document.addEventListener('keydown', atalho)
@@ -785,7 +1307,12 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
       </div>
       <div class="linha">
         <input v-model="busca" class="campo__entrada" type="search"
-               placeholder="Buscar por assunto ou remetente" @keyup.enter="carregar" />
+               :placeholder="buscaNoGmail ? 'Buscar no Gmail (from:, has:attachment, before:...)' : 'Buscar por assunto ou remetente'"
+               @keyup.enter="buscar" />
+        <!-- 🆕 09/12 (E3): a busca do Gmail, com os operadores dele. -->
+        <label class="email__gmail-busca pequeno" title="Buscar direto no Gmail, com os operadores dele">
+          <input v-model="buscaNoGmail" type="checkbox" /> no Gmail
+        </label>
         <button class="botao botao--pequeno botao--contorno" type="button" @click="buscarNovos">
           <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Atualizar
         </button>
@@ -833,8 +1360,23 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
         <span class="caixas__cor" :style="{ background: corDaCaixa(cx) }"
               aria-hidden="true"></span>
         {{ cx.endereco }}
+        <!-- 🆕 09/12 (E1): pendurada pela delegação = fixa, nunca pede recall. -->
+        <span v-if="cx.via === 'delegacao'" class="chip chip--pequeno" title="Pendurada pela delegação do domínio: não pede reconexão">fixa</span>
+        <span v-if="cx.escopos_faltando && cx.escopos_faltando.length" class="chip chip--pequeno chip--aviso"
+              title="Reconecte uma vez para liberar contatos do Google, filtros e férias">recursos novos</span>
       </button>
+      <!-- 🆕 09/12 (E1): a caixa que o Google recusou NÃO some. -->
+      <span v-for="cx in precisamReconectar" :key="'r' + cx.id" class="caixas__aba email__reconectar">
+        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+        {{ cx.endereco }}
+        <button v-if="podeConectarCaixa" class="botao botao--pequeno botao--contorno" type="button"
+                :disabled="conectando" @click="conectarCaixa">Reconectar</button>
+        <span v-else class="apagado pequeno">precisa reconectar</span>
+      </span>
     </div>
+    <p v-if="!caixas.length && precisamReconectar.length" class="aviso aviso--atencao pequeno">
+      Sua caixa precisa ser reconectada.
+    </p>
 
     <!-- 🔵 17/09: Entrada, Arquivadas e Lixeira. As duas últimas não tinham
          tela nenhuma antes -- "arquivada" só tirava da vista, sem lugar
@@ -851,6 +1393,8 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                 { id: 'enviados', rotulo: 'Enviados', icone: 'bi-send' },
                 { id: 'arquivadas', rotulo: 'Arquivadas', icone: 'bi-archive' },
                 { id: 'lixeira', rotulo: 'Lixeira', icone: 'bi-trash' },
+                { id: 'rascunhos', rotulo: 'Rascunhos', icone: 'bi-file-earmark-text' },
+                { id: 'agendados', rotulo: 'Agendados', icone: 'bi-clock' },
               ]"
               :key="ab.id"
               class="caixas__aba"
@@ -902,6 +1446,11 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                 title="Sua assinatura, usada nos e-mails que você enviar"
                 @click="editandoAssinatura = !editandoAssinatura">
           <i class="bi bi-vector-pen" aria-hidden="true"></i> Assinatura
+        </button>
+        <button class="botao botao--pequeno botao--fantasma" type="button"
+                title="Resposta automática (férias) e filtros desta caixa"
+                @click="configurando ? (configurando = false) : abrirConfig()">
+          <i class="bi bi-gear" aria-hidden="true"></i> Configurar caixa
         </button>
       </div>
     </div>
@@ -958,6 +1507,63 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
       </div>
     </section>
 
+    <!-- 🆕 09/12 (E4, D3): férias e filtros da caixa aberta -->
+    <section v-if="configurando" class="cartao email__config">
+      <h2 class="inicio__titulo">Configurar {{ caixaAtiva ? caixaAtiva.endereco : 'caixa' }}</h2>
+      <div v-if="avisoConfig" class="aviso aviso--atencao pequeno linha">
+        <span>{{ avisoConfig }}</span>
+        <button v-if="podeConectarCaixa" class="botao botao--pequeno botao--contorno" type="button"
+                @click="conectarCaixa">Reconectar</button>
+      </div>
+      <template v-if="ferias">
+        <h3 class="email__subtitulo">Resposta automática</h3>
+        <label class="linha pequeno"><input v-model="ferias.ligada" type="checkbox" /> Ligada</label>
+        <div class="email__config-grade">
+          <label class="campo"><span class="campo__rotulo">Assunto</span>
+            <input v-model="ferias.assunto" class="campo__entrada" type="text" /></label>
+          <label class="campo"><span class="campo__rotulo">De</span>
+            <input v-model="ferias.inicio_campo" class="campo__entrada" type="date" /></label>
+          <label class="campo"><span class="campo__rotulo">Até</span>
+            <input v-model="ferias.fim_campo" class="campo__entrada" type="date" /></label>
+        </div>
+        <label class="campo"><span class="campo__rotulo">Mensagem</span>
+          <textarea v-model="ferias.mensagem" class="campo__entrada email__area" rows="3"></textarea></label>
+        <div class="linha">
+          <label class="linha pequeno"><input v-model="ferias.so_contatos" type="checkbox" /> Só para meus contatos</label>
+          <label class="linha pequeno"><input v-model="ferias.so_dominio" type="checkbox" /> Só para @movisat.com.br</label>
+          <button class="botao botao--pequeno" type="button" @click="gravarFerias">Salvar resposta automática</button>
+        </div>
+      </template>
+      <template v-if="ferias">
+        <h3 class="email__subtitulo">Filtros</h3>
+        <p v-if="!filtros.length" class="apagado pequeno">Nenhum filtro.</p>
+        <div v-for="f in filtros" :key="f.id" class="linha email__filtro">
+          <span class="pequeno">{{ descreverFiltro(f) }}</span>
+          <button class="botao botao--pequeno botao--fantasma" type="button" @click="apagarFiltro(f)">Apagar</button>
+        </div>
+        <div class="email__config-grade">
+          <label class="campo"><span class="campo__rotulo">De</span>
+            <input v-model="filtroNovo.de" class="campo__entrada" type="text" /></label>
+          <label class="campo"><span class="campo__rotulo">Assunto</span>
+            <input v-model="filtroNovo.assunto" class="campo__entrada" type="text" /></label>
+          <label class="campo"><span class="campo__rotulo">Contém</span>
+            <input v-model="filtroNovo.contem" class="campo__entrada" type="text" /></label>
+          <label class="campo"><span class="campo__rotulo">Então</span>
+            <select v-model="filtroNovo.acao" class="campo__entrada">
+              <option value="arquivar">Arquivar</option>
+              <option value="lida">Marcar como lida</option>
+              <option value="estrela">Marcar com estrela</option>
+              <option v-for="m in marcadoresDoUsuario" :key="m.id" :value="'marcador:' + m.id_externo">
+                Marcador: {{ m.nome }}</option>
+            </select></label>
+        </div>
+        <div class="linha">
+          <button class="botao botao--pequeno" type="button" @click="criarFiltro">Criar filtro</button>
+          <button class="botao botao--pequeno botao--fantasma" type="button" @click="configurando = false">Fechar</button>
+        </div>
+      </template>
+    </section>
+
     <!-- escrever: UMA mensagem, nunca lista -->
     <section v-if="escrevendo" class="cartao email__painel">
       <h2 class="inicio__titulo">
@@ -967,7 +1573,8 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
         <span class="campo__rotulo">Para</span>
         <div class="linha">
           <input v-model="rascunho.para" class="campo__entrada" type="email"
-                 placeholder="alguem@empresa.com.br" />
+                 list="email-contatos" data-campo="para"
+                 placeholder="alguem@empresa.com.br" @input="sugerir(rascunho.para)" />
           <button class="email__quadrado" type="button"
                   :class="{ 'email__quadrado--ligado': mostrarCopias }"
                   title="Cópia e cópia oculta"
@@ -978,19 +1585,19 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
       <template v-if="mostrarCopias">
         <label class="campo">
           <span class="campo__rotulo">Cc <span class="apagado">— todos veem quem recebeu</span></span>
-          <input v-model="rascunho.cc" class="campo__entrada" type="text"
-                 placeholder="separe por vírgula" />
+          <input v-model="rascunho.cc" class="campo__entrada" type="text" list="email-contatos"
+                 placeholder="separe por vírgula" @input="sugerir(rascunho.cc)" />
         </label>
         <label class="campo">
           <span class="campo__rotulo">Cco <span class="apagado">— ninguém vê quem recebeu</span></span>
-          <input v-model="rascunho.cco" class="campo__entrada" type="text"
-                 placeholder="separe por vírgula" />
+          <input v-model="rascunho.cco" class="campo__entrada" type="text" list="email-contatos"
+                 placeholder="separe por vírgula" @input="sugerir(rascunho.cco)" />
         </label>
       </template>
 
       <label class="campo">
         <span class="campo__rotulo">Assunto</span>
-        <input v-model="rascunho.assunto" class="campo__entrada" type="text" />
+        <input v-model="rascunho.assunto" class="campo__entrada" type="text" data-campo="assunto" />
       </label>
       <div class="campo">
         <span class="campo__rotulo">Mensagem</span>
@@ -1023,6 +1630,11 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                   @mousedown.prevent="inserirLink">
             <i class="bi bi-link-45deg" aria-hidden="true"></i>
           </button>
+          <!-- 🆕 09/12 (E4): imagem no corpo (vai como parte relacionada). -->
+          <label class="email__quadrado" title="Imagem no corpo">
+            <i class="bi bi-image" aria-hidden="true"></i>
+            <input type="file" accept="image/*" hidden @change="inserirImagem" />
+          </label>
         </div>
         <div ref="editor" class="email__editor" contenteditable="true"
              v-html="rascunho.corpo.replace(/\n/g, '<br>')"></div>
@@ -1043,10 +1655,31 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
         </span>
       </div>
 
+      <datalist id="email-contatos">
+        <option v-for="c in sugestoes" :key="c.email" :value="c.email">{{ c.nome || c.email }}</option>
+      </datalist>
+      <p v-if="contatosDoGoogleFaltando && sugestoes.length" class="apagado pequeno">
+        Reconecte a caixa para os contatos do Google entrarem nas sugestões.
+      </p>
+      <div v-if="agendando" class="linha email__agendar">
+        <label class="campo"><span class="campo__rotulo">Enviar em</span>
+          <input v-model="quandoAgendar" class="campo__entrada" type="datetime-local" /></label>
+        <button class="botao botao--pequeno" type="button" :disabled="!quandoAgendar || enviando"
+                @click="mandar(new Date(quandoAgendar).toISOString())">Confirmar agendamento</button>
+      </div>
       <div class="linha">
-        <button class="botao" type="button" :disabled="enviando" @click="mandar">
+        <button class="botao" type="button" :disabled="enviando" @click="mandar()">
           <i class="bi bi-send" aria-hidden="true"></i>
           {{ enviando ? 'enviando…' : 'Enviar' }}
+        </button>
+        <!-- 🆕 09/12 (E5): agendar envio e rascunho no Gmail. -->
+        <button class="botao botao--contorno" type="button" :disabled="enviando"
+                @click="agendando = !agendando">
+          <i class="bi bi-clock" aria-hidden="true"></i> Agendar
+        </button>
+        <button class="botao botao--fantasma" type="button" :disabled="salvandoRascunho"
+                @click="salvarRascunho">
+          {{ salvandoRascunho ? 'salvando…' : 'Salvar rascunho' }}
         </button>
         <button class="botao botao--fantasma" type="button" @click="escrevendo = false">
           Cancelar
@@ -1101,11 +1734,38 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                   @click="lote('arquivar')">
             <i class="bi bi-archive" aria-hidden="true"></i>
           </button>
+          <!-- 🆕 09/12 (noite): importante e spam, como no Gmail. -->
+          <button class="botao botao--pequeno botao--fantasma" type="button"
+                  :disabled="aplicandoLote" title="Marcar como importante"
+                  aria-label="Marcar como importante" @click="loteRotulo('importante')">
+            <i class="bi bi-bookmark-star" aria-hidden="true"></i>
+          </button>
+          <button class="botao botao--pequeno botao--fantasma" type="button"
+                  :disabled="aplicandoLote" title="Tirar de importante"
+                  aria-label="Tirar de importante" @click="loteRotulo('nao_importante')">
+            <i class="bi bi-bookmark-x" aria-hidden="true"></i>
+          </button>
+          <button class="botao botao--pequeno botao--fantasma" type="button"
+                  :disabled="aplicandoLote" title="Marcar como spam"
+                  aria-label="Marcar como spam" @click="loteRotulo('spam')">
+            <i class="bi bi-exclamation-octagon" aria-hidden="true"></i>
+          </button>
           <button class="botao botao--pequeno botao--fantasma" type="button"
                   @click="marcadas = []">
             limpar
           </button>
         </div>
+
+        <!-- 🆕 09/12 (noite): as categorias do Gmail, na Entrada. -->
+        <nav v-if="mostraCategorias" class="email__categorias" aria-label="Categorias">
+          <button v-for="c in CATEGORIAS" :key="c.id" type="button" class="email__categoria"
+                  :class="{ 'email__categoria--ativa': marcadorAtual === c.id }"
+                  :aria-pressed="marcadorAtual === c.id" @click="trocar(c.id)">{{ c.rotulo }}</button>
+        </nav>
+        <p v-if="desfazerSpam.length" class="aviso aviso--info pequeno email__desfazer-spam" role="status">
+          {{ desfazerSpam.length }} marcada(s) como spam.
+          <button type="button" class="botao botao--pequeno botao--contorno" @click="desfazerOSpam">Desfazer</button>
+        </p>
 
         <label v-if="mensagens.length" class="email__todas pequeno">
           <input type="checkbox" :checked="todasMarcadas" @change="alternarTodas" />
@@ -1113,6 +1773,38 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
         </label>
 
         <p v-if="carregando" class="apagado pequeno">carregando…</p>
+        <!-- 🆕 09/12 (E4): Rascunhos vêm do Gmail -->
+        <template v-else-if="caixaAtual === 'rascunhos'">
+          <p v-if="!rascunhosGmail.length" class="apagado pequeno">Nenhum rascunho.</p>
+          <div v-for="r in rascunhosGmail" :key="r.id" class="email__item email__especial">
+            <button class="email__abrir" type="button" @click="abrirRascunho(r)">
+              <span class="email__linha1"><span class="email__de">{{ r.para || '(sem destinatário)' }}</span></span>
+              <span class="email__linha2"><span class="email__assunto">{{ r.assunto || '(sem assunto)' }}</span></span>
+            </button>
+            <button class="botao botao--pequeno botao--fantasma" type="button" @click="descartarRascunho(r)">Descartar</button>
+          </div>
+        </template>
+        <!-- 🆕 09/12 (E5): a fila de envio -->
+        <template v-else-if="caixaAtual === 'agendados'">
+          <p v-if="!agendados.length" class="apagado pequeno">Nenhum envio agendado.</p>
+          <div v-for="a in agendados" :key="a.id" class="email__item email__especial">
+            <span class="email__abrir">
+              <span class="email__linha1">
+                <span class="email__de">{{ a.para }}</span>
+                <span class="apagado pequeno email__quando">{{ new Date(a.enviar_em).toLocaleString('pt-BR') }}</span>
+              </span>
+              <span class="email__linha2">
+                <span class="email__assunto">{{ a.assunto || '(sem assunto)' }}</span>
+                <span v-if="a.estado === 'falhou'" class="chip chip--pequeno chip--erro" :title="a.motivo">falhou</span>
+              </span>
+            </span>
+            <input v-if="a.tipo === 'agendado' && a.estado === 'pendente'" class="campo__entrada email__nova-hora"
+                   type="datetime-local" :value="paraCampoData(a.enviar_em)"
+                   @change="reagendar(a, $event.target.value)" />
+            <button v-if="a.estado === 'pendente'" class="botao botao--pequeno botao--fantasma" type="button"
+                    @click="cancelarAgendado(a)">Cancelar envio</button>
+          </div>
+        </template>
         <div v-else-if="!mensagens.length" class="email__vazio">
           <i class="bi bi-inbox" aria-hidden="true"></i>
           <p>Nenhuma mensagem por aqui.</p>
@@ -1182,6 +1874,23 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
             </span>
           </button>
         </div>
+        <!-- 🆕 09/12 (E3): sem o teto de 60 -->
+        <button v-if="temMais && !['rascunhos', 'agendados'].includes(caixaAtual)"
+                class="botao botao--pequeno botao--contorno email__mais" type="button"
+                :disabled="carregandoMais" @click="carregarMais">
+          {{ carregandoMais ? 'carregando…' : 'Carregar mais' }}
+        </button>
+        <!-- 🆕 09/12 (E3): resultado da busca do Gmail que não está no painel -->
+        <template v-if="foraDoEspelho.length">
+          <p class="email__subtitulo pequeno">Fora do painel ({{ foraDoEspelho.length }}) — abra no Gmail</p>
+          <div v-for="f in foraDoEspelho" :key="f.id_externo" class="email__fora pequeno">
+            <strong>{{ f.assunto || '(sem assunto)' }}</strong>
+            <span class="apagado">{{ f.remetente }}</span>
+            <span class="apagado">{{ f.trecho }}</span>
+          </div>
+        </template>
+        <button v-if="proximaGmail" class="botao botao--pequeno botao--contorno email__mais" type="button"
+                @click="buscarNoGmail(true)">Mais resultados do Gmail</button>
       </div>
 
       <!-- leitura -->
@@ -1202,6 +1911,21 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                         title="Responder (r)" @click="responder(false)">
                   <i class="bi bi-reply" aria-hidden="true"></i> Responder
                 </button>
+                <!-- 🆕 09/12 (E3) -->
+                <button class="botao botao--pequeno botao--fantasma" type="button"
+                        title="Responder a todos" @click="responderTodos">
+                  <i class="bi bi-reply-all" aria-hidden="true"></i> Responder a todos
+                </button>
+                <!-- 🆕 09/12 (E4): marcador criado e aplicado daqui -->
+                <select v-if="!semEscritaNoGmail" class="email__tamanho" title="Aplicar marcador"
+                        @change="$event.target.value === '__novo' ? novoMarcador() : aplicarMarcador($event.target.value); $event.target.value = ''">
+                  <option value="">Marcador…</option>
+                  <option v-for="m in marcadoresDoUsuario" :key="m.id" :value="m.id_externo">{{ m.nome }}</option>
+                  <option value="__novo">+ Novo marcador</option>
+                </select>
+                <button v-if="marcadorAtual && marcadoresDoUsuario.some((m) => m.id_externo === marcadorAtual)"
+                        class="botao botao--pequeno botao--fantasma" type="button"
+                        @click="aplicarMarcador(marcadorAtual, true)">Tirar deste marcador</button>
                 <button v-if="!semEscritaNoGmail"
                         class="botao botao--pequeno botao--fantasma botao--icone"
                         type="button" title="Marcar como não lida (u)"
@@ -1311,6 +2035,13 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
               {{ a.nome }}
               <span v-if="a.tamanho" class="apagado">{{ tamanho(a.tamanho) }}</span>
             </button>
+            <!-- 🆕 09/12 (E3): ver imagem e PDF sem baixar -->
+            <template v-for="(a, i) in aberta.anexos" :key="'v' + a.nome + i">
+              <button v-if="podeVer(a) && a.id_externo" class="botao botao--pequeno botao--fantasma"
+                      type="button" :title="`Ver ${a.nome}`" @click="verAnexo(i, a)">
+                <i class="bi bi-eye" aria-hidden="true"></i> Ver
+              </button>
+            </template>
           </div>
 
           <pre class="email__corpo">{{ aberta.texto || '(sem texto legível)' }}</pre>
@@ -1338,10 +2069,55 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
         </template>
       </div>
     </div>
+
+    <!-- 🆕 09/12 (E5): a janela do "Desfazer", como no Gmail -->
+    <div v-if="desfazendo" class="email__desfazer" role="status">
+      <span>Enviando em {{ desfazendo.restante }} s…</span>
+      <button class="botao botao--pequeno botao--contorno" type="button" @click="desfazerEnvio">Desfazer</button>
+    </div>
+
+    <!-- 🆕 09/12 (E3): pré-visualização do anexo -->
+    <div v-if="previa" class="modal" @click.self="fecharPrevia">
+      <div class="email__previa-caixa" role="dialog" aria-modal="true" :aria-label="previa.nome">
+        <div class="linha email__previa-topo">
+          <strong class="pequeno">{{ previa.nome }}</strong>
+          <button class="botao botao--pequeno botao--fantasma" type="button" @click="fecharPrevia">Fechar</button>
+        </div>
+        <img v-if="/^image\//.test(previa.mime || '')" :src="previa.url" :alt="previa.nome" class="email__previa-img" />
+        <iframe v-else :src="previa.url" :title="previa.nome" class="email__previa-pdf"></iframe>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+/* 🆕 09/12 — E1 a E5 */
+/* ⚠️ `chip--pequeno` é SCOPED nas telas que a definem: sem esta regra aqui a
+   marcação sai sem estilo (a conferência do build não pega, o jsdom também não). */
+.chip--pequeno { font-size: var(--txt-xs); padding: 1px 6px; }
+.email__gmail-busca { display: inline-flex; align-items: center; gap: var(--e-1); white-space: nowrap; }
+.email__reconectar { display: inline-flex; align-items: center; gap: var(--e-2); opacity: 0.85; }
+.email__config { display: flex; flex-direction: column; gap: var(--e-2); margin-bottom: var(--e-3); }
+.email__config-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--e-2); }
+.email__filtro { justify-content: space-between; border-bottom: 1px solid var(--borda); padding: var(--e-1) 0; }
+.email__agendar { align-items: flex-end; }
+.email__especial { align-items: center; }
+.email__nova-hora { max-width: 200px; }
+.email__mais { align-self: center; margin: var(--e-2) auto; display: block; }
+.email__fora { display: flex; flex-direction: column; gap: 2px; padding: var(--e-2); border-bottom: 1px solid var(--borda); }
+.email__desfazer {
+  position: fixed; left: 50%; bottom: var(--e-5); transform: translateX(-50%);
+  z-index: var(--z-flutuante); display: flex; align-items: center; gap: var(--e-3);
+  padding: var(--e-2) var(--e-4); background: var(--superficie); border: 1px solid var(--borda);
+  border-radius: var(--r-md); box-shadow: var(--sombra-2);
+}
+.email__previa-caixa {
+  background: var(--superficie); border-radius: var(--r-md); padding: var(--e-3);
+  width: min(900px, 94vw); max-height: 90vh; display: flex; flex-direction: column; gap: var(--e-2);
+}
+.email__previa-topo { justify-content: space-between; }
+.email__previa-img { max-width: 100%; max-height: 78vh; object-fit: contain; align-self: center; }
+.email__previa-pdf { width: 100%; height: 78vh; border: 0; }
 /* A barra fica GRUDADA acima das colunas, com respiro embaixo: sem a margem
    o botão de recolher parecia flutuando solto sobre a lista. */
 .email__barra {
@@ -1661,6 +2437,23 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
   top: 0;
   z-index: var(--z-conteudo);
 }
+/* 🆕 09/12 (noite): categorias do Gmail na Entrada. */
+.email__categorias {
+  display: flex; flex-wrap: wrap; gap: var(--e-1);
+  padding: var(--e-2) var(--e-3); border-bottom: var(--borda-fina) solid var(--borda);
+}
+.email__categoria {
+  height: 30px; padding: 0 var(--e-3); border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--borda); background: var(--superficie);
+  color: var(--texto); font-family: var(--fonte); font-size: var(--txt-sm); cursor: pointer;
+}
+.email__categoria--ativa {
+  border-color: var(--acento); background: var(--acento-suave); color: var(--acento-texto);
+  font-weight: var(--peso-forte);
+}
+.email__categoria:focus-visible { outline: none; box-shadow: var(--foco); }
+.email__desfazer-spam { display: flex; align-items: center; gap: var(--e-2); margin: var(--e-2) var(--e-3); }
+
 .email__todas {
   display: flex;
   align-items: center;

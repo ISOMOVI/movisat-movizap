@@ -114,8 +114,14 @@ def _texto(valor) -> str | None:
     return t or None
 
 
-def _gravar_cliente(cur, bruto: dict) -> tuple[int, bool]:
-    """Upsert do cliente. Devolve (id_local, criado)."""
+def _gravar_cliente(cur, bruto: dict, fonte_fpsl: bool = False) -> tuple[int, bool]:
+    """Upsert do cliente. Devolve (id_local, criado).
+
+    🆕 09/12, a mescla (2.2d): com `fonte_fpsl` (config `cliente_fonte = fpsl`)
+    o UPDATE NÃO escreve nome, fantasia, documento nem e-mail -- esses são do
+    Cadastro do FPSL, que o `sync_fpsl` espelha. Cliente NOVO ainda nasce com
+    o dado do Harmonit (o FPSL o alcança na rodada seguinte).
+    """
     harmonit_id = str(bruto.get("id"))
     contato_principal = bruto.get("contatoPrincipal")
     if not isinstance(contato_principal, dict):
@@ -132,11 +138,11 @@ def _gravar_cliente(cur, bruto: dict) -> tuple[int, bool]:
         VALUES (%s, %s, %s, %s, %s, 'harmonit', %s, %s, %s, %s, %s, now())
         ON CONFLICT (harmonit_id) WHERE harmonit_id IS NOT NULL
         DO UPDATE SET
-            nome           = EXCLUDED.nome,
-            nome_fantasia  = EXCLUDED.nome_fantasia,
-            documento      = EXCLUDED.documento,
+            nome           = CASE WHEN %s THEN cliente.nome ELSE EXCLUDED.nome END,
+            nome_fantasia  = CASE WHEN %s THEN cliente.nome_fantasia ELSE EXCLUDED.nome_fantasia END,
+            documento      = CASE WHEN %s THEN cliente.documento ELSE EXCLUDED.documento END,
             tipo_pessoa    = EXCLUDED.tipo_pessoa,
-            email          = EXCLUDED.email,
+            email          = CASE WHEN %s THEN cliente.email ELSE EXCLUDED.email END,
             ativo          = EXCLUDED.ativo,
             cadastrado_em  = EXCLUDED.cadastrado_em,
             revisar        = EXCLUDED.revisar,
@@ -158,6 +164,7 @@ def _gravar_cliente(cur, bruto: dict) -> tuple[int, bool]:
             identidade.data_cadastro(bruto),
             motivo is not None,
             motivo,
+            fonte_fpsl, fonte_fpsl, fonte_fpsl, fonte_fpsl,
         ),
     )
     linha = cur.fetchone()
@@ -468,6 +475,10 @@ def _executar(origem: str, atendente_id: int | None,
     log.info("sync %s iniciado (origem=%s, apenas_id=%s, limite=%s)",
              execucao_id, origem, apenas_id, limite)
 
+    # 🆕 09/12 (mescla 2.2d): lido UMA vez por execução.
+    from . import sync_fpsl
+    fonte_fpsl = sync_fpsl.fonte_ligada()
+
     # 🚨 Quem estava ativo ANTES. É o que torna `inativados` um fluxo:
     # sem essa foto, o contador vira estoque e devolve o mesmo número toda
     # execução, sem responder "o que mudou desde ontem?".
@@ -509,7 +520,7 @@ def _executar(origem: str, atendente_id: int | None,
                     vistos.add(harmonit_id)
                     todos[harmonit_id] = bruto
 
-                    cliente_id, criado = _gravar_cliente(cur, bruto)
+                    cliente_id, criado = _gravar_cliente(cur, bruto, fonte_fpsl)
                     if not cliente_id:
                         continue
                     if criado:

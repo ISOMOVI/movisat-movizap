@@ -154,11 +154,17 @@ def membros(sala_id: int, eu: int | None = None) -> list[dict]:
     requisição é quem a atendeu. A tela comparando ids por conta própria é o
     tipo de coisa que passa a mentir quando a sessão muda de forma.
     """
-    return banco.varios(
+    linhas = banco.varios(
         """SELECT m.atendente_id, a.nome, m.entrou_em,
                   (m.atendente_id = %s) AS sou_eu
              FROM chat_membro m JOIN atendente a ON a.id = m.atendente_id
             WHERE m.sala_id = %s ORDER BY m.entrou_em, a.nome""", (eu, sala_id))
+    # 🆕 09/12: o recado "Como você está hoje?" de cada membro.
+    from . import recado as _recado
+    recados = _recado.de_varios([l["atendente_id"] for l in linhas])
+    for l in linhas:
+        l["recado"] = recados.get(l["atendente_id"])
+    return linhas
 
 
 def adicionar_ao_grupo(sala_id: int, quem_pede: int, novo: int) -> dict:
@@ -238,6 +244,9 @@ def esconder(sala_id: int, eu: int) -> dict:
     """
     if not e_membro(sala_id, eu):
         return {"ok": False, "motivo": "Você não está nesta conversa."}
+    # 🆕 09/12: as Anotações são FIXAS (dele: "conversa fixa interna").
+    if _tipo_da_sala(sala_id) == TIPO_ANOTACOES:
+        return {"ok": False, "motivo": "As Anotações ficam sempre na lista."}
     ultima = banco.um(
         "SELECT COALESCE(MAX(id), 0) AS id FROM chat_mensagem WHERE sala_id = %s",
         (sala_id,))
@@ -364,17 +373,107 @@ def salas(eu: int) -> list[dict]:
         (list(comids),))} if comids else set()
     # 🔵 13/11: os minutos do estado de quem esta do outro lado da sala direta.
     com_minutos = minutos_no_estado(comids) if comids else {}
+    # 🆕 09/12: o recado "Como você está hoje?" de quem está do outro lado
+    # (dele: *"igual tem no whatsapp e tinha no MSN"*). Uma consulta só.
+    from . import recado as _recado
+    com_recados = _recado.de_varios(comids)
     for l in linhas:
         l["com_em_jornada"] = l.get("com_id") in em_turno
         l["com_tem_foto"] = l.get("com_id") in com_fotos
         l["com_estado_minutos"] = com_minutos.get(l.get("com_id"))
+        l["com_recado"] = com_recados.get(l.get("com_id"))
     # 🔵 05/10: a prévia não pode mostrar o texto de uma última mensagem
     # apagada para quem não é owner.
     if not _eh_owner(eu):
         for l in linhas:
             if l.get("ultima_apagada_em"):
                 l["ultima_mensagem"] = None
+    # 🆕 09/12: a sala de Anotações tem nome fixo e vai SEMPRE para o topo
+    # (ordenação estável: o resto segue por atividade).
+    for l in linhas:
+        if l.get("tipo") == TIPO_ANOTACOES:
+            l["nome"] = NOME_ANOTACOES
+    linhas.sort(key=lambda l: 0 if l.get("tipo") == TIPO_ANOTACOES else 1)
     return linhas
+
+
+TIPO_ANOTACOES = "anotacoes"
+NOME_ANOTACOES = "Anotações"
+
+
+def _tipo_da_sala(sala_id: int) -> str | None:
+    r = banco.um("SELECT tipo FROM chat_sala WHERE id = %s", (sala_id,))
+    return r["tipo"] if r else None
+
+
+def anotacoes(eu: int) -> dict:
+    """🆕 09/12: a sala FIXA "Anotações" desta pessoa -- devolve ou cria.
+
+    🔵 Dele: *"possibilidade de ter uma conversa fixa interna chamada
+    'Anotações'"*. Uma por pessoa, só ela dentro, sempre no topo da lista.
+
+    🚨 NASCE AQUI (POST), NÃO NA LEITURA DA LISTA: leitura que escreve vaza na
+    suíte e em quem só olha. A tela mostra o atalho fixo e chama isto no clique.
+    ⚠️ `par = 'notas:<id>'` usa a chave única da sala direta: dois cliques ao
+    mesmo tempo dão a mesma sala. Sem a migração 139 o banco recusa o tipo, e a
+    resposta diz isso em vez de estourar.
+    """
+    par = f"notas:{eu}"
+    try:
+        with banco.cursor() as cur:
+            cur.execute(
+                """INSERT INTO chat_sala (tipo, par) VALUES (%s, %s)
+                   ON CONFLICT (par) DO NOTHING RETURNING id""",
+                (TIPO_ANOTACOES, par))
+            linha = cur.fetchone()
+            if not linha:
+                cur.execute("SELECT id FROM chat_sala WHERE par = %s", (par,))
+                linha = cur.fetchone()
+            cur.execute(
+                """INSERT INTO chat_membro (sala_id, atendente_id) VALUES (%s, %s)
+                   ON CONFLICT DO NOTHING""", (linha["id"], eu))
+    except Exception as e:  # noqa: BLE001 -- só a recusa do banco (migração)
+        if "chat_sala" not in str(e):
+            raise
+        log.warning("chat: Anotações indisponíveis (migração 139?): %s", e)
+        return {"ok": False,
+                "motivo": "As Anotações ainda não estão disponíveis neste servidor."}
+    return {"ok": True, "sala_id": linha["id"], "nome": NOME_ANOTACOES}
+
+
+def anexos(sala_id: int, eu: int, limite: int = 500) -> dict:
+    """🆕 09/12: o HUB DE ANEXOS da sala, do mais novo para o mais antigo.
+
+    🔵 Dele: *"o hub de anexos; também a partir dele, andar nas mídias, por
+    tipo, para esquerda e direita"* -- e, no mesmo dia, em MODAL.
+    🚨 MESMA RÉGUA DA LISTA DE MENSAGENS: só quem está na sala; anexo de
+    mensagem apagada não aparece para quem não é owner (regra de 05/10).
+    """
+    if not e_membro(sala_id, eu):
+        return {"ok": False, "motivo": "Você não está nesta conversa."}
+    linhas = banco.varios(
+        """SELECT c.id AS mensagem_id, c.midia_id, c.criada_em, c.texto,
+                  c.apagada_em, a.nome AS autor, md.mime,
+                  md.nome_original AS nome, md.tamanho
+             FROM chat_mensagem c
+             JOIN midia md ON md.id = c.midia_id
+             JOIN atendente a ON a.id = c.atendente_id
+            WHERE c.sala_id = %s
+            ORDER BY c.id DESC LIMIT %s""", (sala_id, limite))
+    dono = _eh_owner(eu)
+    familia = {"image": "imagem", "video": "video", "audio": "audio"}
+    itens, contagem = [], {"imagem": 0, "video": 0, "audio": 0, "documento": 0}
+    for l in linhas:
+        if l["apagada_em"] and not dono:
+            continue
+        tipo = familia.get((l["mime"] or "").split("/")[0], "documento")
+        contagem[tipo] += 1
+        itens.append({"mensagem_id": l["mensagem_id"], "midia_id": l["midia_id"],
+                      "tipo": tipo, "mime": l["mime"], "nome": l["nome"],
+                      "tamanho": l["tamanho"], "autor": l["autor"],
+                      "texto": (l["texto"] or "").strip() or None,
+                      "criada_em": l["criada_em"]})
+    return {"ok": True, "sala_id": sala_id, "contagem": contagem, "itens": itens}
 
 
 def e_membro(sala_id: int, eu: int) -> bool:

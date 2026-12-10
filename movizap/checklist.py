@@ -58,7 +58,7 @@ def _etapa_conhecida(situacao_id: int) -> None:
     from . import paineis
     if situacao_id not in {sid for sid, _ in paineis.SITUACOES}:
         raise DadoInvalido(
-            f"A situação {situacao_id} não é uma das 17 do painel da Operação.")
+            f"A situação {situacao_id} não é coluna do painel da Operação.")
 
 
 # ===========================================================================

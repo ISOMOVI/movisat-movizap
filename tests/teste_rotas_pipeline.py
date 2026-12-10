@@ -266,7 +266,7 @@ class TestOQuadro:
             assert chave in q, chave
         # 🔵 05/11: 18 -- a `Chamados` entrou na frente das 17 situações.
         # 🔵 11/11: 19 (ver a migração 105).
-        assert len(q["colunas"]) == 16
+        assert len(q["colunas"]) == 15  # 09/12: a 38 saiu
         # 🚨 ESTA LINHA AFIRMAVA O CONTRARIO HA UMA HORA, e e o segundo teste
         # meu de hoje a guardar a verdade antiga (o primeiro exigia a palavra
         # "Harmonit" numa frase errada). Mover passou a existir no Bloco D:
@@ -445,7 +445,7 @@ class TestMoverOCard:
                          json={"numero_os": 90999, "para_situacao": 99999},
                          headers={"Authorization": f"Bearer {token}"})
         assert r.status_code in (400, 422), r.text
-        assert "17" in r.text
+        assert "não é coluna do painel" in r.text  # 09/12: o texto não conta mais colunas
 
     def test_a_ordem_e_LIVRE_entre_as_17(self, cliente, token, monkeypatch):
         """🔵 *"que tal de caminho proibido é esse??"* — nada valida transição.
@@ -463,13 +463,13 @@ class TestMoverOCard:
                             gravar)
         r = cliente.post(
             "/api/paineis/operacao/mover",
-            json={"numero_os": 90999, "para_situacao": 38,
+            json={"numero_os": 90999, "para_situacao": 16487,
                   "situacao_esperada": 16492},
             headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 200, r.text
         assert r.json()["ok"] is True
         # 🚨 A trava de concorrência atravessou a rota até a ponte.
-        assert vistos == [(90999, 38, 16492)]
+        assert vistos == [(90999, 16487, 16492)]
         # 🚨 LIMPA O QUE ESCREVEU, e faltava: este teste deixou 5 passagens da
         # OS fictícia 90999 na tabela de PRODUÇÃO, uma por rodada da suíte --
         # achado na auditoria funcional dele. Os três testes vizinhos limpavam;

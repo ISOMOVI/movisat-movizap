@@ -381,7 +381,7 @@ def teste_so_o_suporte_esta_no_mapa_hoje():
 def teste_os_ids_de_catalogo_sao_os_que_ele_decidiu():
     """🔵 38 Novo Solicitação 1ª · 382 Normal · 12760 ANÁLISE OPERACIONAL ·
     1782/1783 pela ORIGEM. Os cinco foram lidos do catálogo do ERP em 29/10."""
-    assert chamado_os.SITUACAO_INICIAL == 38
+    assert chamado_os.SITUACAO_INICIAL == 16487  # 09/12
     assert chamado_os.PRIORIDADE_PADRAO == 382
     assert chamado_os.PROBLEMA_POR_FORMULARIO["suporte"] == 12760
     assert chamado_os.PRODUTO_ABERTURA_DE_OS == 670990
@@ -493,7 +493,7 @@ def teste_a_primeira_os_fica_na_solicitacao(formulario, campo_de_placa, ponte):
     não "a OS" -- o painel de hoje a lê, e deixá-la nula faria o card
     desaparecer."""
     ponte({"ok": True, "criada": True, "numero_os": 17101, "os_id": 921001,
-           "situacao_id": 38},
+           "situacao_id": 16487},
           {"ok": True, "criada": True, "numero_os": 17102, "os_id": 921002,
            "situacao_id": 38})
     valores = {campo_de_placa: ["ABC1D23", "XYZ4E56"]}
@@ -506,7 +506,7 @@ def teste_a_primeira_os_fica_na_solicitacao(formulario, campo_de_placa, ponte):
              FROM formulario_solicitacao WHERE id = %s""", (sid,))
     assert linha["os_id"] == 921001
     assert linha["numero_ordem"] == "17101"
-    assert linha["situacao_id"] == 38
+    assert linha["situacao_id"] == 16487
 
 # ============================================================================
 # "NUNCA SE TENTOU" NÃO É "FALHOU" — o defeito que ele achou na tela

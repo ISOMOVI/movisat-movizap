@@ -72,7 +72,7 @@ class TestAEtapa:
     def test_a_tupla_das_situacoes_do_ERP_NAO_mudou_sozinha(self):
         """⚠️ A etapa é NOSSA: ela não entra na tupla das situações do ERP, e
         duas travas da casa dependem de ela ter 17."""
-        assert len(paineis.SITUACOES) == 14
+        assert len(paineis.SITUACOES) == 13
         assert "Serviço Realizado" not in dict(paineis.SITUACOES).values()
 
 
@@ -97,7 +97,7 @@ class TestOQuadroADesenhaNoLugarCERTO:
     def test_o_quadro_tem_as_colunas_do_ERP_mais_as_nossas(self):
         """17 do ERP + `Chamados` + `Serviço Realizado`."""
         q = paineis.quadro("operacao", so_abertas=False)
-        assert len(q["colunas"]) == 16
+        assert len(q["colunas"]) == 15  # 09/12: a 38 saiu
 
     def test_a_coluna_dela_tem_situacao_NULA_e_etapa_id(self, etapa):
         """🚨 `situacao_id` nulo é o que diz à tela que mover ali não escreve no
@@ -195,14 +195,21 @@ class TestOCardDeCHAMADONaoSeConfunde:
         # 🚨 UMA OS DE VERDADE: card só é posicionado se a OS existir na ponte
         # ou nas nossas solicitações. Com número fictício não há card nenhum
         # para posicionar, e a trava afirmaria sobre o vazio.
+        # 🆕 09/12: SÓ OS SEM CARD NESTA ABA. Com card, o `pousar_os` MOVE o
+        # card real, e a limpeza o apagaria -- o card de uma pessoa.
         real = next((card.get("numero_ordem") for col in q0["colunas"]
                      if col["situacao_id"] for card in col["cards"]
-                     if card.get("numero_ordem")), None)
+                     if card.get("numero_ordem")
+                     and pipeline.por_os(aba["id"], int(card["numero_ordem"])) is None),
+                    None)
         if not real:
-            pytest.skip("o quadro nao tem OS para exercitar")
+            pytest.skip("o quadro nao tem OS sem card para exercitar")
+        antes_nossa = len(next(c for c in q0["colunas"]
+                               if c["titulo"] == "Serviço Realizado")["cards"])
+        criado = None
 
         try:
-            pipeline.pousar_os(aba["id"], etapa["id"], real, None)
+            criado = pipeline.pousar_os(aba["id"], etapa["id"], real, None)
             q = paineis.quadro("operacao", so_abertas=False)
             chamados = next(c for c in q["colunas"]
                             if c["titulo"] == "Chamados")
@@ -216,7 +223,9 @@ class TestOCardDeCHAMADONaoSeConfunde:
             # -- uma vez pelo `_colocar` (com o número da OS) e outra pelo laço
             # dos chamados (com `numero_ordem` nulo). Sem contar, a duplicata
             # passa, porque a asserção de cima encontra o número no primeiro.
-            assert len(nossa["cards"]) == 1, [
+            # 🆕 09/12: "exatamente um" = UM A MAIS que antes. A etapa é de
+            # produção e pode ter card de gente (17153, às 10:40 de 09/12).
+            assert len(nossa["cards"]) == antes_nossa + 1, [
                 c.get("numero_ordem") for c in nossa["cards"]]
 
             # ⚠️ E ela SAIU da coluna da situação dela: é o card com duas
@@ -228,5 +237,7 @@ class TestOCardDeCHAMADONaoSeConfunde:
         finally:
             # 🚨 DEVOLVE A OS: ela é de produção, e o painel dele não pode
             # ficar com um card parado numa etapa por causa de um teste.
-            banco.executar("DELETE FROM pipeline_card WHERE numero_os = %s",
-                           (real,))
+            # 🆕 09/12: só o card que ESTE teste criou, pelo id.
+            if criado and criado.get("id"):
+                banco.executar("DELETE FROM pipeline_card WHERE id = %s",
+                               (criado["id"],))
