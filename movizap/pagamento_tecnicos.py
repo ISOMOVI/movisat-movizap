@@ -1,0 +1,707 @@
+"""Pagamento técnicos — os pedidos do formulário agrupados por técnico e semana.
+
+🔵 10/12/2026, dele (mockup aprovado: *"mockup perfeito"*), as 9 respostas:
+1. *"o fechamento é semanal, pago toda sexta-feira ou último dia útil da semana,
+   então o trabalho dessa semana será pago amanhã"* -> grupo = técnico × DIA DE
+   PAGAMENTO (a sexta da semana do pedido; pedido de sábado/domingo vai para a
+   sexta seguinte; pedido aberto de semana que já passou entra no próximo
+   pagamento, com selo). ⚠️ Feriado NÃO entra: não há calendário no sistema
+   (`horas_uteis.py` mede o mesmo); quando houver, é aqui (`dia_de_pagamento`).
+2. *"estando certo e com valor batendo com a OS, tranquilo"* -> orçamento da
+   numeração antiga (fora do MoviZap) NÃO é divergência quando as OS estão no
+   Serviço dos técnicos e o valor bate com o ERP.
+3. os pedidos abertos vão para a coluna -> `scripts/pagamento_tecnicos_levar_1012.py`.
+4. *"até pela regra que usuários não podem ser técnicos pagos"* -> pedido de
+   usuário interno (nome de atendente, sem ficha de técnico) e de teste vão para
+   "À parte" e NÃO somam.
+5. *"a operadora precisa saber o que diverge para arrumar"* -> não há regra de
+   quem ganha: cada divergência é dita CAMPO A CAMPO (pedido × orçamento × ERP).
+6. duplicado -> o pedido diz "a OS N também foi pedida no #M em dd/mm" e a tela
+   oferece substituir o anterior por este (o anterior fica no log, não some).
+7. o formulário NÃO muda.
+8. *"aprova com notificação na tela se operador ler e concordar ou eliminar o
+   que não estiver de acordo"* -> `previa_do_preparar`: o Preparar do Serviço dos
+   técnicos lista o que diverge e a operadora concorda ou tira do lote.
+9. *"um grupo chamado 'sem técnico identificado' apenas para visual, não
+   possível gerar pagamentos"* -> `grupos()['sem_tecnico']`, sem ação nenhuma.
+
+As chaves do formulário são os campos do Bitrix (formulário 336,
+`pagamento-tecnicos`) -- ver `CAMPO`. O ERP é o quadro do Serviço dos técnicos
+(`fpsl_ponte.quadro_do_pagamento`): pagamento + km por OS.
+
+🚨 NADA AQUI PAGA, ENVIA OU ESCREVE NO ERP. Grava só o estado do pedido
+(`pagamento_pedido`, migração 146) e anda o card do pipeline.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import re
+import unicodedata
+
+from . import banco
+
+log = logging.getLogger("movizap.pagamento_tecnicos")
+
+FUSO = dt.timezone(dt.timedelta(hours=-3))
+SLUG = "pagamento-tecnicos"
+CHAVE_ETAPA = "pagamento_tecnicos_etapa_id"
+
+CAMPO = {
+    "nome": "CONTACT_NAME",
+    "sobrenome": "CONTACT_LAST_NAME",
+    "cpf": "CONTACT_UF_CRM_1646331183902",
+    "cnpj": "CONTACT_UF_CRM_1647878128",
+    "orcamentos": "DEAL_UF_CRM_DEAL_1729011424110",
+    "os": "DEAL_UF_CRM_DEAL_1707489721530",
+    "valor": "DEAL_UF_CRM_DEAL_1704743556137",
+    "detalhe": "DEAL_COMMENTS",
+}
+
+ESTADOS = ("aberto", "aprovado", "descartado", "devolvido", "substituido", "pago")
+FORA_DA_SOMA = ("descartado", "substituido")
+
+
+class Recusa(Exception):
+    """Recusa com frase para a tela."""
+
+
+# ----------------------------------------------------------------- os campos
+def digitos(texto) -> str:
+    return re.sub(r"\D", "", str(texto or ""))
+
+
+def numeros(valor) -> list[int]:
+    """`["17166", "17167,17168"]`, `"17150 17151"` -> [17166, 17167, 17168]."""
+    if valor is None:
+        return []
+    itens = valor if isinstance(valor, list) else [valor]
+    saida: list[int] = []
+    for item in itens:
+        for pedaco in re.findall(r"\d+", str(item)):
+            n = int(pedaco)
+            if n and n not in saida:
+                saida.append(n)
+    return saida
+
+
+def centavos(texto) -> int | None:
+    """Dinheiro escrito pelo técnico: "1.010,10", "156,60", "R$ 300", "239.40".
+    🚨 Inteiros, nunca float: centavo some em soma de float."""
+    s = re.sub(r"[^\d,.]", "", str(texto or ""))
+    if not s:
+        return None
+    if "," in s:
+        inteiro, _, frac = s.replace(".", "").rpartition(",")
+    elif "." in s and len(s.rsplit(".", 1)[1]) == 2:
+        inteiro, _, frac = s.rpartition(".")
+        inteiro = inteiro.replace(".", "")
+    else:
+        inteiro, frac = s.replace(".", ""), ""
+    frac = (frac + "00")[:2]
+    try:
+        return int(inteiro or "0") * 100 + int(frac)
+    except ValueError:
+        return None
+
+
+def brl(c: int | None) -> str:
+    if c is None:
+        return "—"
+    s = f"{abs(c) // 100:,}".replace(",", ".")
+    return f"{'-' if c < 0 else ''}R$ {s},{abs(c) % 100:02d}"
+
+
+def _sem_acento(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
+    return " ".join(t.lower().split())
+
+
+def mascarar(doc: str) -> str:
+    d = digitos(doc)
+    if len(d) == 11:
+        return "***.***.***-" + d[-2:]
+    if len(d) == 14:
+        return "**.***.***/" + d[8:12] + "-**"
+    return ""
+
+
+# -------------------------------------------------------- o dia de pagamento
+def dia_de_pagamento(dia: dt.date) -> dt.date:
+    """A sexta da semana do dia (seg–sex); sábado e domingo vão à sexta seguinte."""
+    wd = dia.weekday()
+    return dia + dt.timedelta(days=(4 - wd) if wd <= 4 else (11 - wd))
+
+
+def _data_local(quando) -> dt.date:
+    if isinstance(quando, dt.datetime):
+        if quando.tzinfo:
+            quando = quando.astimezone(FUSO)
+        return quando.date()
+    return quando
+
+
+# ------------------------------------------------------------- a conferência
+def normalizar(sol: dict) -> dict:
+    v = sol.get("valores") or {}
+    nome = " ".join(x for x in (str(v.get(CAMPO["nome"]) or "").strip(),
+                                str(v.get(CAMPO["sobrenome"]) or "").strip()) if x)
+    # "Franck Salustiano" + "Salustiano" não vira "Franck Salustiano Salustiano"
+    partes = nome.split()
+    if len(partes) >= 2 and partes[-1] == partes[-2]:
+        nome = " ".join(partes[:-1])
+    return {
+        "id": sol["id"],
+        "criada_em": sol.get("criada_em"),
+        "data": _data_local(sol.get("criada_em")) if sol.get("criada_em") else None,
+        "nome": nome,
+        "cpf": digitos(v.get(CAMPO["cpf"])),
+        "cnpj": digitos(v.get(CAMPO["cnpj"])),
+        "orcamentos": numeros(v.get(CAMPO["orcamentos"])),
+        "os": numeros(v.get(CAMPO["os"])),
+        "valor": centavos(v.get(CAMPO["valor"])),
+        "valor_texto": str(v.get(CAMPO["valor"]) or ""),
+        "detalhe": str(v.get(CAMPO["detalhe"]) or "").strip(),
+        "card_id": sol.get("card_id"),
+        "etapa_id": sol.get("etapa_id"),
+        "desfecho": sol.get("desfecho"),
+    }
+
+
+def eh_teste(p: dict) -> bool:
+    n = _sem_acento(p.get("nome"))
+    return n.startswith("zz teste") or n.split()[:1] == ["teste"] or "zz teste" in n
+
+
+def _interno(p: dict, internos: set) -> bool:
+    n = _sem_acento(p.get("nome"))
+    primeiro = n.split()[0] if n else ""
+    return bool(n) and (n in internos or primeiro in internos)
+
+
+def conferir_pedido(p: dict, *, ficha: dict | None, orcamentos: dict,
+                    artefatos: dict | None, outros: list[dict]) -> dict:
+    """As divergências de UM pedido, campo a campo. `info` não trava nada."""
+    div: list[dict] = []
+    info: list[str] = []
+
+    def d(campo, texto, pedido=None, outro=None, fonte=None):
+        div.append({"campo": campo, "texto": texto, "pedido": pedido,
+                    "outro": outro, "fonte": fonte})
+
+    # o orçamento
+    orc_os: list[int] = []
+    orc_total = 0
+    orc_achados = 0
+    for n in p["orcamentos"]:
+        o = orcamentos.get(n)
+        if not o:
+            info.append(f"orçamento {n} fora do MoviZap (numeração antiga)")
+            continue
+        if o.get("cancelado"):
+            d("orcamento", f"orçamento {n} foi cancelado", n, None, "orçamento")
+            continue
+        orc_achados += 1
+        orc_total += int(o.get("total_centavos") or 0)
+        orc_os += [int(x) for x in (o.get("ordens_os") or [])]
+        if ficha and o.get("tecnico_contato_id") and o["tecnico_contato_id"] != ficha["contato_id"]:
+            d("tecnico", f"orçamento {n} é de outro técnico", p["nome"],
+              o.get("tecnico_nome") or f"contato {o['tecnico_contato_id']}", "orçamento")
+    if orc_achados:
+        so_pedido = [x for x in p["os"] if x not in orc_os]
+        so_orc = [x for x in orc_os if x not in p["os"]]
+        if so_pedido:
+            d("os", "OS no pedido e fora do orçamento: " + ", ".join(map(str, so_pedido)),
+              p["os"], orc_os, "orçamento")
+        if so_orc:
+            d("os", "OS do orçamento que o pedido não trouxe: " + ", ".join(map(str, so_orc)),
+              p["os"], orc_os, "orçamento")
+        if p["valor"] is not None and p["valor"] != orc_total:
+            d("valor", f"pedido {brl(p['valor'])}, orçamento {brl(orc_total)} "
+                       f"({'a mais' if p['valor'] > orc_total else 'a menos'} "
+                       f"{brl(abs(p['valor'] - orc_total))})",
+              p["valor"], orc_total, "orçamento")
+
+    # o ERP (Serviço dos técnicos)
+    erp_total = None
+    if artefatos is None:
+        info.append("o ERP não respondeu agora: valor do ERP não conferido")
+    else:
+        fora = [x for x in p["os"] if x not in artefatos]
+        if fora:
+            d("os_erp", "OS fora do Serviço dos técnicos: " + ", ".join(map(str, fora)),
+              fora, None, "ERP")
+        dentro = [artefatos[x] for x in p["os"] if x in artefatos]
+        if dentro:
+            erp_total = sum(int(round((a.get("valor_pagamento") or 0) * 100))
+                            + int(round((a.get("valor_km") or 0) * 100)) for a in dentro)
+        for x in p["os"]:
+            a = artefatos.get(x)
+            if not a:
+                continue
+            if a.get("tecnico_id") is None:
+                info.append(f"OS {x} sem técnico no ERP: o pedido aponta {p['nome'] or 'o técnico'}")
+            elif ficha and ficha.get("harmonit_tecnico_id") and a["tecnico_id"] != ficha["harmonit_tecnico_id"]:
+                d("tecnico", f"OS {x} é de outro técnico no ERP ({a.get('tecnico_nome') or a['tecnico_id']})",
+                  p["nome"], a.get("tecnico_nome"), "ERP")
+        if dentro and not fora and p["valor"] is not None and erp_total != p["valor"]:
+            d("valor", f"pedido {brl(p['valor'])}, ERP {brl(erp_total)} "
+                       f"({'a mais' if p['valor'] > erp_total else 'a menos'} "
+                       f"{brl(abs(p['valor'] - erp_total))})",
+              p["valor"], erp_total, "ERP")
+
+    if p["valor"] is None:
+        d("valor", f"valor do pedido ilegível: \"{p['valor_texto']}\"", p["valor_texto"], None, "pedido")
+
+    # o duplicado: a mesma OS em outro pedido que não foi descartado/substituído
+    duplicado = []
+    for o in outros:
+        comuns = [x for x in p["os"] if x in o["os"]]
+        if comuns:
+            duplicado.append({"pedido_id": o["id"], "os": comuns,
+                              "data": o["data"].strftime("%d/%m") if o.get("data") else "",
+                              "anterior": o["id"] < p["id"]})
+    for dup in duplicado:
+        d("duplicado", f"OS {', '.join(map(str, dup['os']))} também pedida no #{dup['pedido_id']}"
+                       f"{' em ' + dup['data'] if dup['data'] else ''}",
+          p["id"], dup["pedido_id"], "pedidos")
+
+    return {"divergencias": div, "info": info, "duplicado": duplicado,
+            "erp_centavos": erp_total, "orcamento_centavos": orc_total if orc_achados else None,
+            "conferido": not div}
+
+
+def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
+           artefatos: dict | None, internos: set, estados: dict,
+           etapa_id: int | None, hoje: dt.date) -> dict:
+    """Os grupos da coluna. Puro: tudo que lê vem por parâmetro (o teste usa o
+    formato REAL das linhas)."""
+    proximo = dia_de_pagamento(hoje)
+    todos = [normalizar(s) for s in solicitacoes]
+    for p in todos:
+        e = estados.get(p["id"]) or {}
+        p["estado"] = e.get("estado") or "aberto"
+        p["motivo"] = e.get("motivo")
+        p["substituido_por"] = e.get("substituido_por")
+    vivos = [p for p in todos if p["estado"] not in FORA_DA_SOMA]
+    na_coluna = [p for p in todos if etapa_id and p["etapa_id"] == etapa_id and not p["desfecho"]]
+
+    grupos: dict[int, dict] = {}
+    sem_tecnico = {"titulo": "sem técnico identificado", "pedidos": [], "pedido_centavos": 0}
+    a_parte: list[dict] = []
+    for p in na_coluna:
+        ficha = fichas.get(p["cpf"]) or fichas.get(p["cnpj"])
+        outros = [o for o in vivos if o["id"] != p["id"]]
+        c = conferir_pedido(p, ficha=ficha, orcamentos=orcamentos,
+                            artefatos=artefatos, outros=outros)
+        pag = dia_de_pagamento(p["data"]) if p["data"] else proximo
+        linha = {
+            "id": p["id"], "card_id": p["card_id"],
+            "data": p["data"].strftime("%d/%m") if p["data"] else "",
+            "nome": p["nome"], "os": p["os"], "orcamentos": p["orcamentos"],
+            "valor_centavos": p["valor"], "valor": brl(p["valor"]),
+            "detalhe": p["detalhe"], "estado": p["estado"], "motivo": p["motivo"],
+            "substituido_por": p["substituido_por"],
+            "erp_centavos": c["erp_centavos"], "erp": brl(c["erp_centavos"]),
+            "divergencias": c["divergencias"], "info": c["info"],
+            "duplicado": c["duplicado"], "conferido": c["conferido"],
+            "atrasado_de": pag.strftime("%d/%m") if pag < proximo else None,
+        }
+        if eh_teste(p):
+            a_parte.append({**linha, "por_que": "pedido de teste"})
+            continue
+        if not ficha:
+            if _interno(p, internos):
+                a_parte.append({**linha, "por_que": "usuário interno não é técnico pago"})
+            else:
+                sem_tecnico["pedidos"].append(linha)
+                if p["estado"] not in FORA_DA_SOMA and p["valor"]:
+                    sem_tecnico["pedido_centavos"] += p["valor"]
+            continue
+        g = grupos.setdefault(ficha["contato_id"], {
+            "tecnico_contato_id": ficha["contato_id"], "tecnico": ficha.get("nome") or p["nome"],
+            "harmonit_tecnico_id": ficha.get("harmonit_tecnico_id"),
+            "documento": mascarar(p["cpf"] or p["cnpj"]),
+            "dia_de_pagamento": proximo.strftime("%d/%m"),
+            "pedidos": [], "pedido_centavos": 0, "erp_centavos": 0,
+            "aprovado_centavos": 0, "conferidos": 0, "para_resolver": 0, "aprovados": 0,
+            "os": 0,
+        })
+        g["pedidos"].append(linha)
+        if p["estado"] in FORA_DA_SOMA:
+            continue
+        g["os"] += len(p["os"])
+        g["pedido_centavos"] += p["valor"] or 0
+        g["erp_centavos"] += c["erp_centavos"] or 0
+        if p["estado"] == "aprovado":
+            g["aprovados"] += 1
+            g["aprovado_centavos"] += p["valor"] or 0
+        elif c["conferido"]:
+            g["conferidos"] += 1
+        else:
+            g["para_resolver"] += 1
+    lista = sorted(grupos.values(), key=lambda g: _sem_acento(g["tecnico"]))
+    for g in lista:
+        g["pedido"] = brl(g["pedido_centavos"])
+        g["erp"] = brl(g["erp_centavos"])
+        g["aprovado"] = brl(g["aprovado_centavos"])
+    sem_tecnico["pedido"] = brl(sem_tecnico["pedido_centavos"])
+    return {
+        "dia_de_pagamento": proximo.strftime("%d/%m"),
+        "grupos": lista,
+        "sem_tecnico": sem_tecnico,
+        "a_parte": a_parte,
+        "pedidos": sum(len(g["pedidos"]) for g in lista),
+        "pedido_centavos": sum(g["pedido_centavos"] for g in lista),
+        "erp_centavos": sum(g["erp_centavos"] for g in lista),
+        "pedido": brl(sum(g["pedido_centavos"] for g in lista)),
+        "erp": brl(sum(g["erp_centavos"] for g in lista)),
+        "erp_respondeu": artefatos is not None,
+    }
+
+
+def previa_do_preparar(ids_artefatos: list[int], *, artefatos_por_id: dict,
+                       pedidos: list[dict]) -> dict:
+    """🔵 Resposta 8: o que o lote leva SEM acordo -- OS sem pedido aprovado, ou
+    com pedido que diverge. Nada é barrado: a tela mostra e a operadora
+    concorda ou tira. `pedidos` = linhas de `montar()` (grupos e sem técnico)."""
+    por_os: dict[int, dict] = {}
+    for p in pedidos:
+        if p["estado"] in FORA_DA_SOMA:
+            continue
+        for x in p["os"]:
+            por_os.setdefault(x, p)
+    pendencias = []
+    for aid in ids_artefatos:
+        a = artefatos_por_id.get(int(aid))
+        if not a:
+            pendencias.append({"artefato_id": aid, "numero_os": None,
+                               "texto": "artefato não está mais no quadro"})
+            continue
+        if a.get("tecnico_id") is None:
+            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"],
+                               "texto": "sem técnico identificado: não gera pagamento",
+                               "trava": True})
+            continue
+        p = por_os.get(a["numero_os"])
+        if not p:
+            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"],
+                               "texto": "o técnico não pediu o pagamento desta OS"})
+        elif p["estado"] != "aprovado":
+            txt = "; ".join(x["texto"] for x in p["divergencias"]) or "conferido, ainda não aprovado"
+            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"],
+                               "pedido_id": p["id"], "texto": f"pedido #{p['id']}: {txt}"})
+    return {"pendencias": pendencias,
+            "sem_pendencia": [aid for aid in ids_artefatos
+                              if not any(x["artefato_id"] == aid for x in pendencias)]}
+
+
+# ------------------------------------------------------------ a leitura real
+def etapa_id() -> int | None:
+    """A coluna "Pagamento técnicos" (migração 146). Sem a migração: None, e
+    tudo se comporta como antes."""
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_ETAPA,))
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        return int(linha["valor"]) if linha and linha.get("valor") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _tem_tabela() -> bool:
+    return bool(banco.um("SELECT to_regclass('pagamento_pedido') AS t")["t"])
+
+
+def _artefatos_do_erp() -> dict | None:
+    from . import fpsl_ponte
+    try:
+        q = fpsl_ponte.quadro_do_pagamento()
+    except Exception as e:  # noqa: BLE001
+        log.warning("pagamento técnicos: o quadro do ERP não respondeu: %s", e)
+        return None
+    saida: dict[int, dict] = {}
+    for col in q.get("colunas") or []:
+        for card in col.get("cards") or []:
+            for a in card.get("artefatos") or []:
+                if a.get("numero_os"):
+                    saida[int(a["numero_os"])] = {**a, "coluna": col.get("chave")}
+    return saida
+
+
+def carregar() -> dict:
+    """Lê o banco e o ERP no formato que `montar` recebe."""
+    solicitacoes = banco.varios(
+        """SELECT s.id, s.criada_em, s.valores, c.id AS card_id, c.etapa_id, c.desfecho
+             FROM formulario_solicitacao s
+             JOIN formulario f ON f.id = s.formulario_id
+             LEFT JOIN pipeline_card c ON c.solicitacao_id = s.id
+            WHERE f.slug = %s ORDER BY s.id""", (SLUG,))
+    fichas: dict[str, dict] = {}
+    for f in banco.varios(
+            """SELECT f.contato_id, f.cpf, f.cnpj, c.nome, c.harmonit_tecnico_id
+                 FROM tecnico_ficha f JOIN contato c ON c.id = f.contato_id"""):
+        for doc in (digitos(f["cpf"]), digitos(f["cnpj"])):
+            if doc and set(doc) != {"0"}:  # zero não é documento
+                fichas.setdefault(doc, f)
+    orcamentos = {o["numero"]: {**o, "cancelado": o["cancelado_em"] is not None}
+                  for o in banco.varios(
+                      """SELECT o.numero, o.tecnico_contato_id, o.total_centavos, o.ordens_os,
+                                o.cancelado_em, c.nome AS tecnico_nome
+                           FROM orcamento o LEFT JOIN contato c ON c.id = o.tecnico_contato_id""")}
+    internos = set()
+    for a in banco.varios("SELECT nome FROM atendente"):
+        n = _sem_acento(a["nome"])
+        if n:
+            internos.add(n)
+            if len(n.split()) == 1:
+                internos.add(n)
+    estados = {}
+    if _tem_tabela():
+        estados = {e["solicitacao_id"]: e for e in banco.varios(
+            "SELECT solicitacao_id, estado, motivo, substituido_por FROM pagamento_pedido")}
+    return {"solicitacoes": solicitacoes, "fichas": fichas, "orcamentos": orcamentos,
+            "artefatos": _artefatos_do_erp(), "internos": internos, "estados": estados}
+
+
+def grupos(hoje: dt.date | None = None) -> dict:
+    d = carregar()
+    return montar(d["solicitacoes"], fichas=d["fichas"], orcamentos=d["orcamentos"],
+                  artefatos=d["artefatos"], internos=d["internos"], estados=d["estados"],
+                  etapa_id=etapa_id(), hoje=hoje or dt.datetime.now(FUSO).date())
+
+
+def por_tecnico(hoje: dt.date | None = None) -> dict:
+    """Para o Serviço dos técnicos: por técnico do ERP, o que ele pediu."""
+    g = grupos(hoje)
+    saida: dict[str, dict] = {}
+    for grupo in g["grupos"]:
+        if not grupo.get("harmonit_tecnico_id"):
+            continue
+        os_pedidas = sorted({x for p in grupo["pedidos"] if p["estado"] not in FORA_DA_SOMA
+                             for x in p["os"]})
+        saida[str(grupo["harmonit_tecnico_id"])] = {
+            "pedido": grupo["pedido"], "pedido_centavos": grupo["pedido_centavos"],
+            "aprovado": grupo["aprovado"], "aprovado_centavos": grupo["aprovado_centavos"],
+            "os_pedidas": os_pedidas, "para_resolver": grupo["para_resolver"],
+            "dia_de_pagamento": grupo["dia_de_pagamento"]}
+    return {"tecnicos": saida, "dia_de_pagamento": g["dia_de_pagamento"]}
+
+
+def previa(ids_artefatos: list[int], hoje: dt.date | None = None) -> dict:
+    d = carregar()
+    g = montar(d["solicitacoes"], fichas=d["fichas"], orcamentos=d["orcamentos"],
+               artefatos=d["artefatos"], internos=d["internos"], estados=d["estados"],
+               etapa_id=etapa_id(), hoje=hoje or dt.datetime.now(FUSO).date())
+    pedidos = [p for grupo in g["grupos"] for p in grupo["pedidos"]] + g["sem_tecnico"]["pedidos"]
+    por_id = {int(a["id"]): a for a in (d["artefatos"] or {}).values() if a.get("id")}
+    return previa_do_preparar([int(x) for x in ids_artefatos], artefatos_por_id=por_id,
+                              pedidos=pedidos)
+
+
+# ------------------------------------------------------------- a escrita
+def _registrar(cur, solicitacao_id: int, estado: str, motivo: str | None,
+               atendente_id: int | None, substituido_por: int | None = None) -> None:
+    cur.execute(
+        """INSERT INTO pagamento_pedido (solicitacao_id, estado, motivo, substituido_por,
+                                         atualizado_por, atualizado_em)
+           VALUES (%s, %s, %s, %s, %s, now())
+           ON CONFLICT (solicitacao_id) DO UPDATE
+              SET estado = EXCLUDED.estado, motivo = EXCLUDED.motivo,
+                  substituido_por = EXCLUDED.substituido_por,
+                  atualizado_por = EXCLUDED.atualizado_por, atualizado_em = now()""",
+        (solicitacao_id, estado, motivo, substituido_por, atendente_id))
+    cur.execute(
+        """INSERT INTO pagamento_pedido_log (solicitacao_id, estado, motivo, substituido_por, por)
+           VALUES (%s, %s, %s, %s, %s)""",
+        (solicitacao_id, estado, motivo, substituido_por, atendente_id))
+
+
+def _pedido_da_coluna(solicitacao_id: int) -> dict:
+    if not _tem_tabela():
+        raise Recusa("A tabela dos pedidos ainda não existe (migração 146).")
+    linha = banco.um(
+        """SELECT s.id, c.id AS card_id, c.etapa_id, c.desfecho
+             FROM formulario_solicitacao s JOIN formulario f ON f.id = s.formulario_id
+             LEFT JOIN pipeline_card c ON c.solicitacao_id = s.id
+            WHERE s.id = %s AND f.slug = %s""", (int(solicitacao_id), SLUG))
+    if not linha:
+        raise Recusa("Este pedido de pagamento não existe.")
+    return linha
+
+
+def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
+                 atendente_id: int | None) -> dict:
+    """aprovado | aberto (desfaz) | devolvido (com motivo) | descartado (com
+    motivo; o card vai para *Não atendido*)."""
+    if estado not in ("aprovado", "aberto", "devolvido", "descartado"):
+        raise Recusa("Estado desconhecido.")
+    motivo = (motivo or "").strip() or None
+    if estado in ("devolvido", "descartado") and not motivo:
+        raise Recusa("Diga o motivo: ele fica no registro do pedido.")
+    p = _pedido_da_coluna(solicitacao_id)
+    with banco.cursor() as cur:
+        _registrar(cur, p["id"], estado, motivo, atendente_id)
+    if estado == "descartado" and p.get("card_id") and not p.get("desfecho"):
+        from . import pipeline
+        pipeline.finalizar(p["card_id"], "nao_atendido", atendente_id)
+    return {"ok": True, "id": p["id"], "estado": estado}
+
+
+def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None) -> dict:
+    """"Aprovar os conferidos": só os SEM divergência do grupo."""
+    g = grupos()
+    grupo = next((x for x in g["grupos"] if x["tecnico_contato_id"] == int(tecnico_contato_id)), None)
+    if not grupo:
+        raise Recusa("Este técnico não tem pedidos na coluna.")
+    alvo = [p for p in grupo["pedidos"] if p["estado"] == "aberto" and p["conferido"]]
+    if not alvo:
+        raise Recusa("Nenhum pedido conferido e ainda aberto neste grupo.")
+    with banco.cursor() as cur:
+        for p in alvo:
+            _registrar(cur, p["id"], "aprovado", "aprovado com os conferidos", atendente_id)
+    return {"ok": True, "aprovados": [p["id"] for p in alvo]}
+
+
+def substituir(novo_id: int, anterior_id: int, atendente_id: int | None,
+               motivo: str | None = None) -> dict:
+    """🔵 Resposta 6: o anterior é SUBSTITUÍDO pelo novo -- fica no log, sai da
+    soma; se o card dele ainda está aberto, vai para *Não atendido*."""
+    if int(novo_id) == int(anterior_id):
+        raise Recusa("Um pedido não substitui a si mesmo.")
+    novo = _pedido_da_coluna(novo_id)
+    ant = _pedido_da_coluna(anterior_id)
+    with banco.cursor() as cur:
+        _registrar(cur, ant["id"], "substituido", motivo or f"substituído pelo #{novo['id']}",
+                   atendente_id, substituido_por=novo["id"])
+    if ant.get("card_id") and not ant.get("desfecho"):
+        from . import pipeline
+        pipeline.finalizar(ant["card_id"], "nao_atendido", atendente_id)
+    return {"ok": True, "substituido": ant["id"], "por": novo["id"]}
+
+
+# ------------------------------------------- o duplicado no FORMULÁRIO (6)
+# 🔵 Resposta 6 dele: *"avisa que já foi pedido com log na tela do form ... ou
+# talvez avisar que já foi e perguntar se quer substituir o primeiro pelo
+# segundo"*. O envio do formulário PÚBLICO de pagamento confere as OS antes de
+# gravar; repetindo OS de um pedido vivo, devolve a lista e a pessoa escolhe:
+# `substituir` (o anterior vira "substituído", fica no log) ou `manter` (envia
+# assim mesmo; o painel marca o duplicado). 🚨 SÓ o `pagamento-tecnicos`: os
+# outros 14 formulários nunca passam por aqui (`conferir_envio` devolve None).
+# 🔒 O formulário é público: detalhe (número, data, estado, log) só do pedido
+# do MESMO documento; de outro técnico, só "esta OS já foi pedida".
+DECISOES = ("substituir", "manter")
+ROTULO = {"aberto": "em conferência no Financeiro", "aprovado": "aprovado no Financeiro",
+          "devolvido": "devolvido para correção", "pago": "pago",
+          "descartado": "descartado", "substituido": "substituído"}
+
+
+def _quando(m) -> str:
+    if not m:
+        return ""
+    if isinstance(m, dt.datetime) and m.tzinfo:
+        m = m.astimezone(FUSO)
+    return m.strftime("%d/%m %H:%M")
+
+
+def duplicados_de(valores: dict, existentes: list[dict], estados: dict,
+                  logs: dict) -> list[dict]:
+    """Puro. `existentes` = solicitações do formulário (formato do banco)."""
+    os_novas = numeros((valores or {}).get(CAMPO["os"]))
+    if not os_novas:
+        return []
+    doc_novo = {digitos((valores or {}).get(CAMPO["cpf"])),
+                digitos((valores or {}).get(CAMPO["cnpj"]))} - {""}
+    saida = []
+    for e in existentes:
+        estado = (estados.get(e["id"]) or {}).get("estado") or "aberto"
+        if estado in FORA_DA_SOMA:
+            continue
+        v = e.get("valores") or {}
+        comuns = [x for x in os_novas if x in numeros(v.get(CAMPO["os"]))]
+        if not comuns:
+            continue
+        doc_ant = {digitos(v.get(CAMPO["cpf"])), digitos(v.get(CAMPO["cnpj"]))} - {""}
+        if not (doc_novo & doc_ant):
+            saida.append({"os": comuns, "mesmo_tecnico": False})
+            continue
+        historico = [{"quando": _quando(e.get("criada_em")), "o_que": "enviado"}]
+        historico += [{"quando": _quando(x.get("em")),
+                       "o_que": ROTULO.get(x.get("estado"), x.get("estado"))
+                       + (f" — {x['motivo']}" if x.get("motivo") else "")}
+                      for x in logs.get(e["id"], [])][-5:]
+        saida.append({"pedido_id": e["id"], "os": comuns, "mesmo_tecnico": True,
+                      "data": _data_local(e["criada_em"]).strftime("%d/%m") if e.get("criada_em") else "",
+                      "estado": ROTULO.get(estado, estado),
+                      "pode_substituir": estado in ("aberto", "devolvido"),
+                      "log": historico})
+    return saida
+
+
+def checar_duplicados(valores: dict, excluir: int | None = None) -> list[dict]:
+    existentes = banco.varios(
+        """SELECT s.id, s.criada_em, s.valores
+             FROM formulario_solicitacao s JOIN formulario f ON f.id = s.formulario_id
+            WHERE f.slug = %s AND s.id <> %s ORDER BY s.id""", (SLUG, int(excluir or 0)))
+    estados, logs = {}, {}
+    if _tem_tabela():
+        estados = {e["solicitacao_id"]: e for e in banco.varios(
+            "SELECT solicitacao_id, estado FROM pagamento_pedido")}
+        for x in banco.varios(
+                "SELECT solicitacao_id, estado, motivo, em FROM pagamento_pedido_log ORDER BY em, id"):
+            logs.setdefault(x["solicitacao_id"], []).append(x)
+    return duplicados_de(valores, existentes, estados, logs)
+
+
+def conferir_envio(slug: str, valores: dict, decisao: str | None) -> dict | None:
+    """Chamado pela rota de envio ANTES de gravar anexo ou pedido.
+    None = segue o envio; dict = o corpo do 409 para a tela perguntar."""
+    if slug != SLUG or (decisao or "") in DECISOES:
+        return None
+    dups = checar_duplicados(valores)
+    if not dups:
+        return None
+    return {"duplicados": dups,
+            "detail": "Esta solicitação repete OS que já foram pedidas. Confira antes de enviar."}
+
+
+def depois_do_envio(slug: str, novo_id: int, valores: dict, decisao: str | None) -> list[int]:
+    """Chamado pela rota DEPOIS de gravar: com `substituir`, os pedidos
+    anteriores do mesmo técnico (ainda substituíveis) viram "substituído"."""
+    if slug != SLUG or decisao != "substituir":
+        return []
+    feitos = []
+    for d in checar_duplicados(valores, excluir=novo_id):
+        if d.get("mesmo_tecnico") and d.get("pode_substituir"):
+            try:
+                substituir(novo_id, d["pedido_id"], None,
+                           motivo=f"substituído pelo #{novo_id}: o técnico confirmou no formulário")
+                feitos.append(d["pedido_id"])
+            except Recusa as e:  # o envio já foi gravado: registra e segue
+                log.warning("pedido %s: não substituí o #%s: %s", novo_id, d["pedido_id"], e)
+    return feitos
+
+
+def concluir_pagos(atendente_id: int | None) -> dict:
+    """Pedido APROVADO cujas OS estão todas em *Enviado* no Serviço dos
+    técnicos = pago: estado `pago` e o card vai para *Atendimento feito*."""
+    d = carregar()
+    art = d["artefatos"]
+    if art is None:
+        raise Recusa("O ERP não respondeu agora; tente de novo em alguns minutos.")
+    pid = etapa_id()
+    feitos = []
+    for s in d["solicitacoes"]:
+        e = d["estados"].get(s["id"]) or {}
+        if e.get("estado") != "aprovado" or s.get("etapa_id") != pid or s.get("desfecho"):
+            continue
+        os_ = numeros((s.get("valores") or {}).get(CAMPO["os"]))
+        if os_ and all((art.get(x) or {}).get("coluna") == "enviado" for x in os_):
+            with banco.cursor() as cur:
+                _registrar(cur, s["id"], "pago", "OS em Enviado no Serviço dos técnicos", atendente_id)
+            if s.get("card_id"):
+                from . import pipeline
+                pipeline.finalizar(s["card_id"], "resolvido", atendente_id)
+            feitos.append(s["id"])
+    return {"ok": True, "pagos": feitos}

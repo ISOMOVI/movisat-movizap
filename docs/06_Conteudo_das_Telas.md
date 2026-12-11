@@ -7681,9 +7681,22 @@ Diálogo **próprio**, de 900px e duas colunas:
 
 Três botões no pé:
 
-1. **Finalizar Chamado** → a pergunta **Resolvido / Não resolvido** aparece
-   **no lugar do botão**, e não num terceiro diálogo empilhado. ⚠️ O primeiro
-   clique **não grava nada**.
+1. **Finalizar Chamado** → a pergunta **Resolvido / Gerar OS / Não atendido**
+   aparece **no lugar do botão**, e não num terceiro diálogo empilhado. ⚠️ O
+   primeiro clique **não grava nada**. 🆕 10/12 (F14), dele: *"ao invés de
+   perguntar se virou OS, trazer [...] 'Gerar OS'"* — na **Operação** o antigo
+   "Não resolvido" (que só marcava `virou_os`) virou **Gerar OS**: abre o modal
+   `GerarOsDoChamado.vue` com as 4 etapas da tela Operações do FPSL (Tipo ·
+   Cliente pelo documento · Placas da base, com o recipiente de bancada nos
+   perfis que o pedem · Prévia e Gerar), só para **Manutenção com Upgrade de
+   tecnologia, com troca e no local**. O que o chamado sabe entra sozinho
+   (documento, placas citadas, contato e descrição na observação). As rotas
+   são as **mesmas do FPSL**, pela lista fechada de `chamado_gera_os.py`
+   (`/api/paineis/operacao/chamado/{id}/gerar-os[/gerar|/fpsl/...]`,
+   `rotas_chamado_os_1012.py`); a regra e a validação são as do FPSL. Nascida
+   a OS, o servidor finaliza o chamado como **Virou OS** e grava o número num
+   recado do chamado; sem OS nascida, o chamado fica aberto. Nas outras abas o
+   "Não resolvido" continua.
 2. **Abrir conversa** — empurra `/atendimento?numero=`, e a Caixa resolve o
    resto. ⚠️ **Sem telefone o botão não aparece**, em vez de oferecer um gesto
    que falha.
@@ -10258,3 +10271,92 @@ Reavaliar se: a marca mandar os códigos oficiais das cores (os 6 da logo foram
   --todos`, validado 1 antes): 4 mensagens movidas para a conversa certa e 4
   telefones corrigidos; ficam 9 sem número achado, que só se resolvem quando o
   cliente escrever de novo.
+
+## CAD_3.5 — Catálogo (Cadastro, 10/12)
+
+🔵 Dele, 10/12: *"uma base de produtos e serviços para relacionar aos contratos
+como vínculo de inventário ... como a do Harmonit, só que aqui no MoviZap"*.
+Mockup 4 aprovado no mesmo dia. **Fase 1**: o catálogo, a tela e a semente.
+
+- **Cabeçalho:** "Catálogo de produtos e serviços" e o botão **Novo item**.
+- **Filtros:** Tipo (produto, serviço, adicional), Cobrança (mensal, única,
+  por unidade, a definir), Buscar (nome, código ou código do Harmonit) e
+  **Ocultar inativos** (nasce marcado).
+- **Grade:** Código · Nome · Tipo · Cobrança · Preço padrão · Harmonit ·
+  Abrir. Preço vazio aparece "—"; produto sem preço e com valor do aparelho
+  mostra o valor com a etiqueta "patrimonial". Paginação 10/25/50/100/Todos,
+  nascendo em 10.
+- **Abrir / Novo item:** nome, tipo (só na criação: o código depende dele),
+  cobrança, unidade (na cobrança por unidade), preço padrão, valor
+  patrimonial (só produto), código no Harmonit e, na edição, a caixa **Ativo**
+  e quem criou e quem alterou por último.
+- Rotas: `GET/POST /api/catalogo`, `PUT /api/catalogo/{id}` (`rotas_catalogo_1012.py`).
+- **Fase 2** (depois): a linha do contrato aponta para o item (o inventário) e
+  a exceção de preço por cliente ou termo.
+
+## 🆕 10/12/2026 (noite) — Painel OP, chamado, técnicos (o que entrou e as regras)
+
+### PNL_1.1 — o card NASCE na etapa do mapa (D21 dele)
+- O FPSL, nos DOIS `_criar_uma_os`, lê `GET /api/ponte-fpsl/etapa-inicial` (tabela `etapa_inicial`, migração 145) e avisa `POST /api/ponte-fpsl/nascimento`. Tipo fora do mapa ou MoviZap mudo → nasce em 16487, sem parar a geração.
+- O nascimento é uma passagem sem etapa de origem (`os_passagem.nascimento`, uma por OS). Se a etapa tem disparo ligado, o aviso sai 5 s depois, no código (`movizap/nascimento_card.py`), sem confirmação; teto de 10 nascimentos com aviso por minuto (acima: "Não enviei", é do operador).
+- Semente: Contrato novo e Aditivo → 251; Substituição → 890; o resto → 16487 (a Manutenção inclusive: a 251 exige termo). Editável em Configurações › Disparos Operação ("Etapa em que o card nasce").
+- Validado de verdade em 10/12: OS 17105 (Pastelaria Velasco), etapa 1316 — aviso em 5,6 s; o segundo nascimento da mesma OS é recusado.
+
+### PNL_1.1 — Mover em grupo
+- Botão "Mover em grupo" no cabeçalho (só para quem pode mover). Filtro por número do TERMO (igual) ou CLIENTE (sem acento/caixa); cards marcados; etapa de destino; "Conferir" mostra a prévia do servidor; "Mover e avisar" ou "Mover sem avisar". Teto de 30 cards por vez (escritas em série no Harmonit). Etapas nossas não são destino. O Esc fecha (escuta no documento; a raiz não recebe foco).
+- Cada card passa pelo `passagem.mover` (trava de 60 s por OS, coluna, conflito com o ERP...); recusado fica fora com o motivo, os outros seguem.
+- UMA mensagem por cliente (agrupada pelo telefone de destino), só com as OS que andaram, pelo mesmo `enviar_preparado`; cada passagem do grupo é reservada antes e guarda o texto — nenhum card do grupo avisa sozinho depois. Variável `{{Grupo: OS e placas}}` (uma linha por OS).
+- Rotas: `POST /api/paineis/operacao/grupo/previa` e `/grupo/mover` (`rotas_grupo_1012.py`, `movizap/mover_grupo.py`). Validado de verdade em 10/12 com as OS 17105 e 16991 da Velasco.
+
+### Chamado — Finalizar com "Gerar OS"
+- Na Operação, o Finalizar oferece **Resolvido · Gerar OS · Não atendido** (o "Não atendido" fica: sem ele a coluna Não atendido, pedido dele de 02/12, é inalcançável). Nas outras abas nada muda.
+- "Gerar OS" abre o modal das 4 etapas do FPSL (Tipo · Cliente pelo documento · Placas · Prévia e Gerar) só para os 3 perfis de manutenção (com troca de tecnologia, com troca, no local), REAPROVEITANDO as rotas `/painel/api/operacoes/...` pela ponte — as regras e validações são as do FPSL. Com OS nascida, o chamado fecha como Virou OS e guarda os números num recado. `movizap/chamado_gera_os.py`, `componentes/GerarOsDoChamado.vue`.
+
+### PNL_1.6 — "Recibo", não "comprovante"
+- Dele: o documento que o técnico envia *"não é comprovante, deve ser: 'Recibo'"*. Só o TEXTO VISÍVEL mudou (selo, botões, título do diálogo, rótulos, avisos, nome do arquivo baixado); rota `/comprovante`, colunas `comprovante_*` e nomes internos ficam (são dado gravado).
+
+## 🆕 10/12/2026 (noite) — Pagamento técnicos (PNL_1.4, Financeiro) e o cabeçalho padrão dos painéis
+
+### Pagamento técnicos — as regras DELE (mockup aprovado; as 9 respostas)
+- **Coluna "Pagamento técnicos"** é a primeira do Financeiro (migração 146: etapa de ordem 0, `config.pagamento_tecnicos_etapa_id`; tabelas `pagamento_pedido` e `pagamento_pedido_log`). Recebe SÓ o formulário de pagamento dos técnicos (`formularios.destino_padrao`). Os 10 pedidos abertos de 10/12 foram levados (`scripts/pagamento_tecnicos_levar_1012.py`).
+- **Grupo = técnico (CPF/CNPJ → ficha) × SEXTA de pagamento.** Fechamento SEMANAL, pago toda sexta (ou último dia útil — não há calendário de feriados no sistema: hoje é sempre a sexta). Pedido de semana passada entra no próximo pagamento com selo "da semana de dd/mm". **"Sem técnico identificado"**: só visual, sem ação, não gera pagamento. Usuário interno e pedido de teste vão para "À parte" (usuário interno não pode ser técnico pago).
+- **Elo:** o nº do orçamento (15 de 18 pedidos medidos); orçamento da numeração antiga vale se as OS estão no Serviço dos técnicos e o valor bate com o ERP.
+- **Divergência:** sem regra de quem ganha — o grupo aberto mostra campo a campo o que diverge (pedido × orçamento × ERP) para a operadora arrumar. Ações: Aprovar, Devolver/Descartar (pedem motivo), Substituir o #N (o anterior fica no log), "Aprovar os N conferidos".
+- **Serviço dos técnicos (PNL_1.6):** o card mostra "pedido R$ X · N de M OS pedidas" e a barra de OS pedidas; o **Preparar** mostra antes o que o lote leva sem acordo — a operadora concorda ou desmarca (nunca barra calado).
+- **Formulário público** (`/f/pagamento-tecnicos`): OS já pedida → 409 ANTES de gravar anexo; modal "Esta OS já foi pedida" com o log e "Substituir o anterior" (só se o anterior está em conferência/devolvido; aprovado/pago oferece "Enviar assim mesmo"). Página pública: número/data/log só se o anterior é do MESMO CPF/CNPJ. Os outros 14 formulários não passam pela regra (teste). O formulário NÃO virou "só orçamento" (a conferência é a razão).
+- Rotas `/api/pagamento-tecnicos/*` (`rotas_pagamento_tecnicos_1012.py`, `movizap/pagamento_tecnicos.py`); a coluna pede `PNL_1.4`, o Serviço dos técnicos `PNL_1.6`.
+- Futuro (dele, não construído): painel de acesso dos técnicos para marcarem o que querem receber na semana.
+
+### O cabeçalho padrão dos painéis (`componentes/CabecalhoDoPainel.vue`)
+- Linha 1: o nome com o "?" COLADO a ele (antes o "?" caía uma linha abaixo na Operação) e as ações à direita ("Atualizar" só ícone, `aria-label`/`title`). Linha 2: filtros e contadores (só quando há). O código da tela NÃO entra no cabeçalho (fica na barra de status).
+- Em uso na Operação, nas abas (`PainelAba`) e no Serviço dos técnicos (título "Financeiro": ele é a aba 2 do Financeiro).
+- Cards: selos neutro / âmbar (parado, perto do prazo) / vermelho (atrasado, alerta — vermelho sobre branco, 4,8:1); sombra `--sombra-card`; a primeira coluna (a fila de trabalho) em azul claro (`.coluna--fila`) em TODOS os painéis. **Painéis não abrem no celular** (no celular: conversas, e-mail e agendamento).
+- Aberto: o token `--erro-texto` (#B91C1C) e tirar do `CorpoDoCard` o tipo e o cliente repetidos.
+
+## 🆕 10/12/2026 (fim da noite) — Solicitações em abas, imagens do chat interno, convite do formulário
+
+### FRM_1.1 — Solicitações em duas abas
+- Dele: *"os flags de ativo em uma aba e o relatório dos formulários em outra ... ver o ajuste e dimensionamento"*. **Relatório** abre primeiro (uso do dia a dia; o link `?solicitacao=` do painel abre nele) e **Formulários** tem os interruptores de ativo; cada aba com contador ("N nova(s)", "N de M no ar"). Mesmas rotas e permissões (`PUT /api/formularios/{codigo}/ativo`, só owner).
+- Dimensionamento: a lista ocupa a largura toda; com uma solicitação aberta divide 3/2 com a ficha (ficha ≥ 320 px; abaixo de 980 px vira uma coluna); as tabelas rolam dentro do cartão. Medido no Chromium depois do build: a página não vaza a 1440 nem a 390 px (antes: 228 px escondidos na rolagem lateral a 1440).
+
+### Chat interno — imagens sob demanda (a regra do WhatsApp)
+- A sala abre com as 60 mensagens mais recentes; as anteriores atrás de "Carregar N anteriores" (de 200 em 200), a MESMA regra e o mesmo markup (`.anteriores`) da Caixa de Entrada. Só as mensagens na janela buscam mídia; imagem chegando reserva 220×160 (a rolagem não pula); citação/busca mais antiga abre a janela até ela; a verificação de 5 s não busca mídia das ocultas. Medido: sala 875 de 39 pedidos/1,4 MB para 1/0,1 MB; sala 6786 de 60 para 8.
+
+### Formulário público — CNPJ na base = sem aviso
+- Regra dele: *"a última tela que valida deve ler a validação da primeira — se há CNPJ importado na base, por definição não há aviso"*. O convite busca a empresa ao preencher o CNPJ, e o Enviar busca o CNPJ antes de perguntar "Sem empresa vinculada" (antes, quem vinha por convite — FIRST S/A, 10/12 — ouvia o aviso com a empresa na base). Teste `src/convite_busca_empresa_1012.teste.js`.
+
+## 🆕 10/12/2026 (fechamento) — PNL_1.6: cards fechados e abertos por etapa (mockup aprovado)
+- **Causa do "feio" (medida):** o card aberto ficava em 420 px com 3.271 px de rolagem interna — a regra global `.modal__caixa { max-width: 420px }` (`estilo/componentes.css`) vencia o `min(760px, 92vw)` da tela. Agora `.modal__caixa--tecnicos` (até 1180 px) SÓ nesta aba; os outros diálogos continuam em 420.
+- **Card fechado:** técnico em preto + "X de Y artefatos"; duas caixas lado a lado "A pagar (ERP)" e "Pedido" (âmbar + selo "pedido difere do ERP" quando difere nas OS pedidas); selos neutro/âmbar/vermelho/verde; rodapé "serviços desde dd/mm · paga sexta dd/mm". "Sem técnico identificado": os nomes do ERP numa linha pequena no card fechado (regra dele de 25/11: "o card já direciona").
+- **Card aberto (todas as etapas):** tabela uma OS por linha (≥ 900 px; `display: contents` + grade, DOM igual), na ordem da data do serviço; rodapé de ação FIXO "N marcada(s) · R$ soma". Validação: "recibo em X de Y · Z fica(m) para trás" e "Montar arquivo com X"; o Recibo é botão na linha que abre o diálogo de sempre.
+- **`CorpoDoCard` (também na Operação):** sem cliente/tipo repetidos; tempo na etapa e prazo viram selos (vermelho sobre branco quando atrasado). Token novo `--erro-texto: #B91C1C`.
+- **Medido no Chromium (1440 px):** card aberto 1180 px, rolagem 1.832 px (34 OS em tabela), rodapé visível sem rolar; Operação sem linha repetida em 30 cards, sem vazar.
+- ⚠️ **"paga sexta" sumia com o dado real:** o servidor manda `dia_de_pagamento` já em dd/mm ("11/12") e a tela passava por `diaMes()` (espera ISO); o dublê do teste usava ISO — irreal. Consertado (aceita dd/mm) e o teste usa o formato real.
+
+## 🆕 10/12/2026 (último bloco do dia) — Orçamento editável, Agendar do técnico, mensagem do agendamento
+- **Editar orçamento** (`componentes/EditarOrcamento.vue`, na aba Orçamentos e no modal): mesmo NÚMERO, versão +1, PDF "Versão N - substitui a anterior" reenviado na conversa do técnico, motivo obrigatório. `PUT /api/orcamentos/{id}` e `GET /api/orcamentos/{id}/edicao` (`rotas_orcamento_1012.py`), quem pode emitir (`ATD_1.2`). **Trava do servidor:** OS fora da etapa 1 (`movimentacao`) da aba 2 do Financeiro, em lote, orçamento cancelado ou FPSL sem resposta → não edita (daria conflito com o fechamento). **Log interno sempre** (`orcamento_log`, migração 147): criado, editado, reenviado (com quem reenviou), cancelado — antes, depois e motivo. Preço com PONTO decimal (regra de sempre do orçamento).
+- **Agendar (tipo técnico):** campo próprio de KM (com a calculadora) e a lista já com os serviços da FICHA do técnico (mesmo os de valor zero) em quantidade 0 — linha com quantidade 0 não vai ao PDF; serviço sem preço na ficha segue fora (regra de 04/11). **Resumo do dia** ao escolher a data (`GET /api/agenda/do-dia` — ⚠️ não `/api/agendamentos/do-dia`, que o `/api/agendamentos/{id}` engolia): mesmo técnico a menos de 1 h fica em vermelho; só avisa.
+- **Aba "Últimos orçamentos" do técnico:** os 5 mais recentes, com editar (ou "travado" e o motivo) e "Ver todos" → Orçamentos filtrado pelo técnico.
+- **"Concluir"** depois do "Agendado para…": fecha sem parecer cancelamento.
+- **A mensagem do agendamento:** a bolha do painel desenha o bloco entre crases como o WhatsApp (monoespaçado, sem as crases à vista — vale para qualquer mensagem); continuações alinhadas na coluna do valor. A DUPLICADA de 10/12 17:24 era o "Enviar ao cliente" + o "Escrever no compositor" ainda ativo: depois de enviar, o compositor trava.
+- Validado no Chromium: 31 "editar" na aba, o diálogo abre com KM + serviços da ficha; a bolha da mensagem de teste em monoespaçado sem crases.

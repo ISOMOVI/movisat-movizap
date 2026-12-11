@@ -149,10 +149,6 @@ export function quadro(pares, { larguraMaxima = LARGURA } = {}) {
   const maior = Math.max(...pares.map(([rotulo]) => largura(rotulo)))
   const prefixo = maior + 1 + PONTOS_MINIMOS + 1
   const aoLado = Math.max(8, larguraMaxima - prefixo)
-  /* Abaixo do rótulo o valor ganha quase a linha inteira: o recuo é só o que
-     mostra que aquelas linhas pertencem ao campo de cima. */
-  const RECUO = 2
-  const embaixo = Math.max(8, larguraMaxima - RECUO)
 
   const linhas = []
   for (const [rotuloCru, valor] of pares) {
@@ -165,35 +161,22 @@ export function quadro(pares, { larguraMaxima = LARGURA } = {}) {
     const etiqueta = `${rotulo} ${pontos}`
     const texto = String(valor ?? '').normalize('NFC')
     const { partes, sep } = pedacos(texto)
-    const ladoALado = empacotar(partes, sep, aoLado)
 
-    /* 🚨 AS DUAS FORMAS, E A REGRA QUE ESCOLHE ENTRE ELAS.
-       Ao lado do rótulo sobram ~22 caracteres, e isso basta para data, hora,
-       técnico, placas -- e para o endereço CURTO do desenho dele
-       ("Rua X, 123 · Centro" + "Pres. Prudente - SP", duas linhas). Mas um
-       endereço real dos sete campos da migração 073 não cabe em 22: forçá-lo
-       ali vira salada ("Presidente Prudente -" / "SP").
-       Então: cabendo em até DUAS linhas, fica ao lado, alinhado -- que é o
-       quadro que ele desenhou. Passando disso, o valor desce para baixo do
-       rótulo com a linha quase inteira, e aí cada pedaço do endereço (rua,
-       bairro, complemento, cidade, CEP) cabe numa linha só.
-       ⚠️ A escolha é por CABER, não por nome de campo: amanhã um técnico de
-       nome comprido cai na mesma régua, sem ninguém tocar aqui. */
-    const serve = ladoALado.length <= 2
-                  && ladoALado.every((l) => largura(l) <= aoLado)
-    if (serve) {
-      const [primeira, ...resto] = ladoALado
-      linhas.push(`${etiqueta} ${primeira ?? ''}`.trimEnd())
-      for (const l of resto) linhas.push(`${' '.repeat(prefixo)}${l}`.trimEnd())
-      continue
-    }
-
-    linhas.push(etiqueta)
-    for (const parte of partes) {
-      for (const l of quebrarPorEspaco(parte, embaixo)) {
-        linhas.push(`${' '.repeat(RECUO)}${l}`.trimEnd())
-      }
-    }
+    /* 🆕 10/12, dele: "as mensagens saíram feias e sem a tabulação adequada".
+       O valor que descia para baixo do rótulo, recuado 2, era o feio: agora o
+       valor fica SEMPRE na coluna dele, e as continuações alinham nela.
+       Pedaço que não cabe na coluna quebra por espaço, DENTRO da coluna -- a
+       largura continua `LARGURA`, para o celular não quebrar por conta.
+       (Até 10/12 o endereço que não cabia em duas linhas DESCIA para baixo do
+       rótulo, recuado 2 -- foi o que ele chamou de feio.) */
+    /* ⚠️ Empacota como antes (o desenho dele de 21/10: "Rua X, 123 · Centro"
+       numa linha só, se couber); o que muda é o que NÃO cabe -- quebra por
+       espaço dentro da coluna, em vez de descer para baixo do rótulo. */
+    const blocos = empacotar(partes, sep, aoLado).flatMap((l) => (largura(l) <= aoLado
+      ? [l] : quebrarPorEspaco(l, aoLado)))
+    const [primeira, ...resto] = blocos
+    linhas.push(`${etiqueta} ${primeira ?? ''}`.trimEnd())
+    for (const l of resto) linhas.push(`${' '.repeat(prefixo)}${l}`.trimEnd())
   }
   return linhas
 }

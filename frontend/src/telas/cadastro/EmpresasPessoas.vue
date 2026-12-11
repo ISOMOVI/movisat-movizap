@@ -304,7 +304,6 @@ onMounted(() => { lerInterruptor(); carregar() })
         <AjudaDaTela>A base unificada de clientes. A ficha é do FPSL; o Harmonit é atualizado pela aba Vínculos.</AjudaDaTela>
       </div>
       <div class="linha cademp__topo">
-        <span class="chip chip--codigo chip--acento">CAD_3.2</span>
         <button type="button" class="botao botao--contorno" @click="grade?.exportar('empresas_e_pessoas')">
           <i class="bi bi-download" aria-hidden="true"></i> Exportar
         </button>
@@ -487,7 +486,7 @@ onMounted(() => { lerInterruptor(); carregar() })
   border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer;
   padding: var(--e-2) var(--e-3); font-family: inherit; font-size: var(--txt-md); color: var(--texto-fraco);
 }
-.cademp__aba--ativa { color: var(--acento-texto); border-bottom-color: var(--acento); font-weight: var(--peso-forte); }
+.cademp__aba--ativa { color: var(--acento); border-bottom-color: var(--acento); font-weight: var(--peso-forte); }
 .cademp__par { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--e-3); }
 .cademp__campo { display: flex; flex-direction: column; gap: var(--e-1); flex: 1 1 200px; }
 .cademp__rodape { margin-top: var(--e-4); }

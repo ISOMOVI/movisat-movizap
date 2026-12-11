@@ -1285,20 +1285,31 @@ def destino_padrao(painel: str | None, codigo: str | None = None) -> int | None:
     """
     if not painel:
         return None
+    # 🆕 10/12 (migração 146): a coluna "Pagamento técnicos" é SÓ do formulário
+    # de pagamento. Ela é a primeira do Financeiro (`ordem` 0), então a regra
+    # "a primeira etapa do painel" a escolheria para TODOS os formulários do
+    # Financeiro -- por isso ela sai da derivação e entra por nome aqui.
+    # Sem a migração (`etapa_id()` None) tudo segue como antes.
+    from . import pagamento_tecnicos
+    pagamento = pagamento_tecnicos.etapa_id()
+    if pagamento and (codigo or "").upper() == "PAGAMENTO_TECNICOS":
+        return pagamento
     aba = ABA_POR_FORMULARIO.get((codigo or "").upper())
     if aba:
         linha = banco.um(
             """SELECT e.id FROM pipeline_etapa e JOIN painel_aba a
                       ON a.id = e.aba_id
                 WHERE a.codigo_tela = %s AND e.ativo AND a.ativo
-                ORDER BY e.ordem, e.id LIMIT 1""", (aba,))
+                  AND e.id <> %s
+                ORDER BY e.ordem, e.id LIMIT 1""", (aba, pagamento or 0))
         if linha:
             return linha["id"]
     linha = banco.um(
         """SELECT e.id FROM pipeline_etapa e JOIN painel_aba a
                   ON a.id = e.aba_id
             WHERE a.painel = %s AND e.ativo AND a.ativo
-            ORDER BY a.ordem, a.id, e.ordem, e.id LIMIT 1""", (painel,))
+              AND e.id <> %s
+            ORDER BY a.ordem, a.id, e.ordem, e.id LIMIT 1""", (painel, pagamento or 0))
     return linha["id"] if linha else None
 
 

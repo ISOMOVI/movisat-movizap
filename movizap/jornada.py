@@ -15,6 +15,10 @@ está lendo não pode sair da fila por isso. A pausa põe o estado em `ausente`
 recebe NOVAS". Transferência à mão continua sendo escolha de quem transfere
 (o aviso "está em pausa" já existe em `presenca.MENSAGEM_AUSENTE`).
 
+🆕 10/12, dele: *"o primeiro login do dia já inicia o turno"* -- o play deixa
+de ser obrigatório para COMEÇAR o dia (`iniciar_turno_no_login`); continua
+sendo o caminho de volta da pausa.
+
 ⚠️ DEGRADA SEM A MIGRAÇÃO 142: `disponivel()` falso → ninguém é barrado pela
 jornada (fica como era), e as ações respondem que a jornada não está ativa.
 
@@ -80,6 +84,40 @@ def iniciar_turno(atendente_id: int) -> dict:
     presenca.definir_estado_manual(atendente_id, "disponivel")
     log.info("jornada: %s iniciou o turno", atendente_id)
     return situacao(atendente_id)
+
+
+def iniciar_turno_no_login(atendente_id: int) -> bool:
+    """🆕 10/12, dele: *"o primeiro login do dia já inicia o turno"*.
+
+    Chamado por `presenca.registrar_login` (senha e Google). Só o PRIMEIRO
+    login do dia conta: o `UPDATE ... WHERE turno_iniciado_em IS NULL` não
+    devolve linha quando o turno já começou, e aí nada muda -- um 2º login
+    não tira ninguém da pausa (a pausa dura até o play).
+
+    🚨 NÃO MEXE NO ESTADO. Quem põe disponível é o próprio `registrar_login`,
+    e só dentro da jornada (decisão dele, 13/11). Afastado continua fora da
+    fila pelo afastamento, não pela jornada.
+
+    No 1º login tira a pausa esquecida de ontem: o dia começa limpo.
+    Devolve True se iniciou o turno agora.
+    """
+    if not disponivel():
+        return False
+    with banco.cursor() as cur:
+        cur.execute(
+            f"""INSERT INTO atendente_dia (atendente_id, dia, turno_iniciado_em)
+                SELECT a.id, {_HOJE}, now() FROM atendente a WHERE a.id = %s
+                ON CONFLICT (atendente_id, dia)
+                DO UPDATE SET turno_iniciado_em = now()
+                 WHERE atendente_dia.turno_iniciado_em IS NULL
+                RETURNING atendente_id""", (atendente_id,))
+        iniciou = cur.fetchone() is not None
+        if iniciou:
+            cur.execute("UPDATE atendente SET pausa_desde = NULL WHERE id = %s",
+                        (atendente_id,))
+    if iniciou:
+        log.info("jornada: %s iniciou o turno pelo 1º login do dia", atendente_id)
+    return iniciou
 
 
 def pausar(atendente_id: int) -> dict:

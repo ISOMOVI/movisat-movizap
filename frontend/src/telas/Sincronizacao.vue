@@ -105,7 +105,6 @@ onMounted(carregar)
         <h1>Sincronização</h1>
         <AjudaDaTela>Leitura do Harmonit a cada 12 h (05:45 e 17:45) e sob demanda. O MoviZap só lê — cadastro criado aqui nunca sobe para lá.</AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">CFG_3.1</span>
     </header>
 
     <p v-if="aviso" class="aviso aviso--atencao tela__aviso" role="status">

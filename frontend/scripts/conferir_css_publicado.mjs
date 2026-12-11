@@ -553,6 +553,28 @@ function todaClasseCompostaUsadaTemRegra(css) {
   }
 }
 
+/* 13. 🆕 10/12: TEXTO BRANCO SÓ POR CIMA DO AZUL. `--acento-texto` é #FFFFFF,
+   feito para texto POR CIMA de `--acento`. Medido em 10/12: 13 regras o usavam
+   sobre fundo claro (`--acento-suave`) ou sem fundo -- o texto SUMIA (a aba
+   ativa de Contatos/Empresas/Interno, a categoria ativa do E-mail, o nome do
+   cliente no Financeiro...). Regra que pinta a letra com ele tem de ter, NA
+   MESMA REGRA, fundo `var(--acento)` cheio. */
+function textoBrancoSoPorCimaDoAzul(css) {
+  const ruins = []
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const corpo = m[2]
+    if (!/(^|;)\s*color:\s*var\(--acento-texto\)/.test(corpo)) continue
+    const fundo = (corpo.match(/(?:^|;)\s*background(?:-color)?:\s*([^;]+)/) || [])[1] || ''
+    if (/var\(--acento\)/.test(fundo)) continue
+    ruins.push(m[1].trim().slice(0, 80) + (fundo ? ` (fundo ${fundo.trim()})` : ' (sem fundo)'))
+  }
+  if (ruins.length) {
+    falhar(`${ruins.length} regra(s) com letra BRANCA (--acento-texto) sem fundo azul `
+           + `(--acento) -- o texto some: ${ruins.slice(0, 8).join(' · ')}. Use `
+           + 'var(--acento) na letra sobre fundo claro.')
+  }
+}
+
 const css = cssPublicado()
 if (!erros.length) {
   oDialogoDoPainelNaoHerdaOTeto(css)
@@ -567,6 +589,7 @@ if (!erros.length) {
   todoVarUsadoExiste(css)
   todaVarianteDeBotaoUsadaTemRegra(css)
   todaClasseCompostaUsadaTemRegra(css)
+  textoBrancoSoPorCimaDoAzul(css)
 }
 
 if (erros.length) {
@@ -574,7 +597,7 @@ if (erros.length) {
   erros.forEach((e, i) => console.error(`  ${i + 1}. ${e}\n`))
   process.exit(1)
 }
-console.log('CSS publicado: as 12 conferências passaram (teto do diálogo, '
+console.log('CSS publicado: as 13 conferências passaram (texto branco só sobre o azul, teto do diálogo, '
             + 'ordem da cascata, tokens no :root, empilhamento dos diálogos, '
             + 'teto e empilhamento do diálogo do chamado, camada dos controles '
             + 'de rolagem, forma do aviso da etapa, lista de etapas com largura estável, '

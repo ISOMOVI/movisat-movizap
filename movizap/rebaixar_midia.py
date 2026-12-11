@@ -44,6 +44,20 @@ def sem_arquivo(ids_externos: list[str]) -> list[dict]:
     return banco.varios(_SQL, (ids,))
 
 
+def buscar_agora(ids_externos: list[str], pedir=None) -> dict | None:
+    """🆕 10/12: chamado pelo processamento do webhook, DEPOIS do lote, com as
+    mensagens do cliente que chegaram SEM `message.base64` (medido: um PDF de
+    1,9 MB veio assim duas vezes, e o painel guardava a mensagem sem o arquivo,
+    calado). Mesmo caminho do `rebaixar`; nada a buscar = `None`."""
+    linhas = sem_arquivo(ids_externos)
+    if not linhas:
+        return None
+    contas = rebaixar(linhas, pedir=pedir)
+    if contas["recuperadas"] < contas["pedidas"]:
+        log.warning("mídia sem arquivo no webhook: %s", contas)
+    return contas
+
+
 def rebaixar(linhas: list[dict], pedir=None) -> dict:
     """Busca e guarda o arquivo de cada linha. Uma que falha não para as outras.
 

@@ -66,12 +66,16 @@ beforeEach(() => {
 })
 
 // ── REC_1.1 ────────────────────────────────────────────────────────────────
-const TOPO = {
-  executado: { competencia: '2026-11', agendado: false, linhas: 1650, total: '141274,55' },
-  agendado: { competencia: '2026-12', agendado: true, linhas: 1455, total: '123976,65' },
-  placas_cobraveis: 1650, placas_com_valor: 1650, placas_ativas_na_ctr: 2763, cobertura: 59.7,
-  espelho: { lido: true, linhas: 3070, sincronizado_em: '2026-10-30T12:17:38+00:00', rotina_ativa: false,
-             rotina_ultima_em: '2026-12-09T16:04:01+00:00', rotina_resultado: 'desligada', porque: null },
+// 🔵 10/12: os cartões passaram a ser os quatro dele (faturado do mês anterior,
+// entradas, saídas, expectativa), de `receita/cartoes`. O detalhe de cada um é
+// provado em `resumos_cartoes_1012.teste.js`; aqui fica a tela inteira de pé.
+const CARTOES = {
+  anterior: '2026-11', atual: '2026-12',
+  faturado: { competencia: '2026-11', total: '141274,55', linhas: 1650 },
+  entradas: { competencia: '2026-11', termos: 18, placas: 29, valor: null, por_tipo: [] },
+  saidas: { competencia: '2026-11', termos: 10, placas: 91, valor: null, por_tipo: [] },
+  expectativa: { competencia: '2026-12', fixo: '148969,23', placas: 1719, variavel: '21941,40', os: 2,
+                 total: '170910,63' },
 }
 const SERIE = { serie: [
   { competencia: '2026-10', agendado: false, linhas: 1600, total: '139000,10' },
@@ -81,21 +85,25 @@ const SERIE = { serie: [
 
 describe('REC_1.1 — Resumo', () => {
   it('desenha os quatro cartões, o gráfico e a série', async () => {
-    estado.respostas = [['receita/topo', TOPO], ['receita/serie', SERIE]]
+    estado.respostas = [['receita/cartoes', CARTOES], ['receita/serie', SERIE]]
     const w = mount(FinanceiroResumo, STUBS)
     await flushPromises()
-    expect(w.text()).toContain('Executado · 2026-11')
+    expect(w.text()).toContain('Faturado · 2026-11')
     expect(w.text()).toContain('R$ 141274,55')
-    expect(w.text()).toContain('59.7%')
-    expect(w.text()).toContain('1650 de 2763 ativas na CTR')
+    expect(w.text()).toContain('Expectativa · 2026-12')
     expect(w.findAll('[data-barra]')).toHaveLength(3)
     expect(w.findAll('tbody tr').length).toBeGreaterThanOrEqual(3)
-    // espelho com rotina desligada: o cartão do estado do espelho aparece
-    expect(w.text()).toContain('Sem dado de recebido')
+    // 🔵 10/12, dele (já pedido em 03/12 e 08/12): o cartão de bastidor do
+    // espelho NÃO aparece, nem com a rotina desligada -- a tela mostra o dado,
+    // não o motivo de faltar.
+    for (const lixo of ['Sem dado de recebido', 'Espelho do ERP', 'Sincronizado em',
+                        'Última passada', 'desligada']) {
+      expect(w.text()).not.toContain(lixo)
+    }
   })
 
   it('"Baixar" gera o CSV da série no navegador', async () => {
-    estado.respostas = [['receita/topo', TOPO], ['receita/serie', SERIE]]
+    estado.respostas = [['receita/cartoes', CARTOES], ['receita/serie', SERIE]]
     const w = mount(FinanceiroResumo, STUBS)
     await flushPromises()
     await botao(w, 'Baixar').trigger('click')
@@ -229,14 +237,13 @@ function respostasCar() {
 }
 
 describe('CAR_1.1 — Contas a Receber', () => {
-  it('agrupa por cliente e mostra os totais da competência', async () => {
+  it('agrupa por cliente (10/12, dele: sem o bloco de totais no topo)', async () => {
     estado.respostas = respostasCar()
     const w = mount(ContasAReceber, STUBS)
     await flushPromises()
     expect(w.text()).toContain('HORSE LOCADORA')
     expect(w.text()).toContain('1 clientes')
-    expect(w.text()).toContain('Mensalidade do contrato')
-    expect(w.text()).toContain('39%')
+    expect(w.text()).not.toContain('Mensalidade do contrato')
   })
 
   it('"Lançar preço" no contrato aberto da ficha grava o evento pela ponte', async () => {
@@ -245,8 +252,13 @@ describe('CAR_1.1 — Contas a Receber', () => {
     await flushPromises()
     await botao(w, 'Abrir').trigger('click')
     await flushPromises()
-    await botao(w.find('.gaveta-fin'), 'Contratos').trigger('click')
+    // 10/12 (C1, mockup 2 aprovado): a aba é "Termos", e "Abrir" mostra o
+    // termo na própria aba; as ações de preço ficam em "Preço e ações"
+    await botao(w.find('.gaveta-fin'), 'Termos').trigger('click')
+    await flushPromises()
     await botao(w.find('.gaveta-fin'), 'Abrir').trigger('click')
+    await flushPromises()
+    await botao(w.find('.car__termo-detalhe'), 'Preço e ações').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('Termo 765')
     await w.find('input[name="acValor"]').setValue('199,90')
@@ -311,16 +323,17 @@ function lote(vencimento, nLancamentos = 3) {
 }
 
 describe('CAR_1.2 — Gerar Contas a Receber', () => {
-  it('desenha os números do lote no rodapé, os documentos e o que ficou fora', async () => {
+  it('desenha a seleção no rodapé, os documentos e o que ficou fora', async () => {
     estado.respostas = [['car/gerar/fechamentos', { fechamentos: [] }], ['car/gerar?', lote(null)]]
     const w = mount(GerarContasAReceber, STUBS)
     await flushPromises()
-    // 09/12, dele: sem cartões no topo; os números do lote ficam no rodapé.
+    // 09/12, dele: sem cartões no topo. 10/12, dele: sem avisos de bastidor
+    // nem comentários de totais -- o rodapé diz a seleção e a soma.
     expect(w.find('.ger__cartoes').exists()).toBe(false)
-    expect(w.find('.ger__lote').text()).toContain('Total a gerar')
+    expect(w.find('.ger__rodape').text()).toContain('2 selecionados')
     expect(w.text()).toContain('ALFA')
     expect(w.text()).toContain('sem preço lançado na CAR')
-    expect(w.text()).toContain('Harmonit ainda fatura')
+    expect(w.text()).not.toContain('Harmonit ainda fatura')
   })
 
   it('🔵 os lançamentos do lote NÃO param em 200 linhas', async () => {

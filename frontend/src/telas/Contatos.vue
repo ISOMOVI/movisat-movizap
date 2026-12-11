@@ -227,7 +227,6 @@ onUnmounted(() => document.removeEventListener('click', fecharFiltroSeForaDele))
         <h1>Contatos</h1>
         <AjudaDaTela>Pessoas, seus telefones em E.164 com o bruto preservado, e seus papéis.</AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">CAD_1.2</span>
     </header>
 
     <section class="cartao">
@@ -662,7 +661,7 @@ onUnmounted(() => document.removeEventListener('click', fecharFiltroSeForaDele))
 }
 
 .cad__aba--ativa {
-  color: var(--acento-texto);
+  color: var(--acento);
   border-bottom-color: var(--acento);
   font-weight: var(--peso-medio);
 }

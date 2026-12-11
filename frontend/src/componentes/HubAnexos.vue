@@ -287,7 +287,7 @@ onUnmounted(() => {
 .hub__aba--ativa {
   border-color: var(--acento);
   background: var(--acento-suave);
-  color: var(--acento-texto);
+  color: var(--acento);
   font-weight: var(--peso-forte);
 }
 .hub__qtd { opacity: 0.8; }

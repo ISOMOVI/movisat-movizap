@@ -30,8 +30,14 @@ const props = defineProps({
   carregando: { type: Boolean, default: false },
   erro: { type: String, default: '' },
   semAbrir: { type: Boolean, default: false },
+  /* 🆕 10/12, dele: "seleção unitária e todos". Com `selecionavel`, cada linha
+     ganha a caixa e o cabeçalho a de "todos" (das linhas FILTRADAS). Quem guarda
+     a seleção é a tela: `marcado(l)` diz, `marcar`/`marcarTodos` pedem. */
+  selecionavel: { type: Boolean, default: false },
+  marcado: { type: Function, default: () => false },
+  podeMarcar: { type: Function, default: () => true },
 })
-const emit = defineEmits(['abrir', 'semResultado'])
+const emit = defineEmits(['abrir', 'semResultado', 'marcar', 'marcarTodos'])
 
 const POR_PAGINA = [10, 25, 50, 100, 0]   // 0 = todos
 
@@ -127,6 +133,10 @@ function tirar(chave) {
   pagina.value = 1
 }
 
+const marcaveis = computed(() => visiveis.value.filter((l) => props.podeMarcar(l)))
+const todosMarcados = computed(() => marcaveis.value.length > 0 && marcaveis.value.every((l) => props.marcado(l)))
+const colunasTotais = computed(() => props.colunas.length + 1 + (props.selecionavel ? 1 : 0))
+
 function celula(c, l) {
   const v = c.valor(l)
   return v === '' || v == null ? null : v
@@ -202,17 +212,28 @@ defineExpose({
         <table class="tabela">
           <thead>
             <tr>
+              <th v-if="selecionavel" class="grade-fin__marca">
+                <input type="checkbox" name="marcarTodos" aria-label="Marcar todos" :checked="todosMarcados"
+                       :disabled="!marcaveis.length" @change="emit('marcarTodos', marcaveis, $event.target.checked)" />
+              </th>
               <th v-for="c in colunas" :key="c.rotulo" :style="c.largura ? { width: c.largura } : null"
                   :class="{ 'grade-fin__num': c.num }">{{ c.rotulo }}</th>
-              <th v-if="!semAbrir" class="grade-fin__acao"><span class="so-leitor">Ação</span></th>
+              <th v-if="!semAbrir" class="grade-fin__acao">
+                <slot name="cabecalho-acao"><span class="so-leitor">Ação</span></slot>
+              </th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="carregando"><td :colspan="colunas.length + 1" class="apagado">Carregando…</td></tr>
-            <tr v-else-if="erro"><td :colspan="colunas.length + 1" class="apagado">{{ erro }}</td></tr>
-            <tr v-else-if="!daPagina.length"><td :colspan="colunas.length + 1" class="apagado">Nenhum resultado.</td></tr>
+            <tr v-if="carregando"><td :colspan="colunasTotais" class="apagado">Carregando…</td></tr>
+            <tr v-else-if="erro"><td :colspan="colunasTotais" class="apagado">{{ erro }}</td></tr>
+            <tr v-else-if="!daPagina.length"><td :colspan="colunasTotais" class="apagado">Nenhum resultado.</td></tr>
             <template v-else>
               <tr v-for="(l, i) in daPagina" :key="i">
+                <td v-if="selecionavel" class="grade-fin__marca">
+                  <input v-if="podeMarcar(l)" type="checkbox" name="marcar" aria-label="Marcar linha"
+                         :checked="marcado(l)" @change="emit('marcar', l, $event.target.checked)" />
+                  <span v-else class="apagado">—</span>
+                </td>
                 <td v-for="c in colunas" :key="c.rotulo"
                     :class="{ 'grade-fin__num': c.num, 'grade-fin__forte': c.forte }">
                   <slot name="celula" :coluna="c" :linha="l">
@@ -246,7 +267,13 @@ defineExpose({
 </template>
 
 <style scoped>
-.grade-fin { display: flex; flex-direction: column; gap: var(--e-3); }
+/* 🚨 10/12: `position: relative` SEGURA os `.so-leitor` (absolutos) dentro da
+   grade. Sem pai posicionado eles caíam no documento, que passava a rolar além
+   do <main>: a barra de status subia e sobrava espaço em branco (medido na
+   Gerar: documento com 2.393 px numa janela de 900). */
+.grade-fin { position: relative; display: flex; flex-direction: column; gap: var(--e-3); }
+.grade-fin__marca { width: 1%; text-align: center; }
+.grade-fin__marca input { width: 18px; height: 18px; cursor: pointer; }
 .grade-fin__cab { display: flex; flex-direction: column; gap: var(--e-2); }
 .grade-fin__barra { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2); }
 .grade-fin__busca {

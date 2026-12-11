@@ -191,13 +191,43 @@ describe('as mensagens', () => {
 })
 
 describe('a barra de digitação', () => {
-  it('figurinhas tem o lugar, desabilitado "em breve"', async () => {
-    const w = await montarEAbrir()
-    const f = w.find('button[aria-label^="Figurinhas"]')
-    expect(f.exists()).toBe(true)
-    expect(f.attributes('disabled')).toBeDefined()
-    expect((f.attributes('title') || '').toLowerCase()).toContain('em breve')
-    w.unmount()
+  /* 🆕 10/12, dele: *"emojis e figurinhas no chat do WhatsApp, pode compartilhar
+     a mesma base do interno"*. O "em breve" de 09/12 sai: o interno usa a MESMA
+     coleção da Caixa (`ColecaoDeFigurinhas`), e a escolhida vai como ARQUIVO
+     pela rota que o chat já tem (`/arquivo`) -- nenhuma rota nova. */
+  it('figurinhas: a coleção da Caixa, e a escolhida vai como arquivo pela rota que já existe', async () => {
+    respostas['/api/figurinhas'] = { figurinhas: [{ id: 5, midia_id: 900, da_casa: false }] }
+    const enviados = []
+    vi.stubGlobal('fetch', vi.fn(async (url, o) => {
+      enviados.push({ url, corpo: o.body })
+      return { ok: true, json: async () => ({ ok: true }) }
+    }))
+    try {
+      const w = await montarEAbrir()
+      await w.find('textarea').setValue('rascunho')
+      const f = w.find('button[aria-label="Figurinhas"]')
+      expect(f.exists(), 'o botão da coleção').toBe(true)
+      expect(f.attributes('disabled')).toBeUndefined()
+      expect(w.findAll('button[aria-label^="Figurinhas"]')
+        .some((b) => /em breve/i.test(`${b.attributes('aria-label')} ${b.attributes('title') || ''}`)),
+      'nenhum botão de figurinha "em breve"').toBe(false)
+      await f.trigger('click')
+      await flushPromises()
+      const item = document.body.querySelector('button[aria-label="Enviar figurinha 5"]')
+      expect(item, 'o painel abriu (no body)').not.toBeNull()
+      item.click()
+      await flushPromises()
+      await flushPromises()
+      expect(enviados).toHaveLength(1)
+      expect(enviados[0].url).toBe('/api/chat/salas/1/arquivo')
+      expect(enviados[0].corpo.get('arquivo').name).toMatch(/^figurinha\./)
+      expect(enviados[0].corpo.get('legenda'), 'a figurinha não leva o texto').toBe('')
+      expect(enviados[0].corpo.get('mencionados')).toBe('')
+      expect(w.find('textarea').element.value, 'o rascunho fica no campo').toBe('rascunho')
+      w.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('o seletor de emoji novo: conjunto Google servido LOCAL, busca ligada, insere no campo', async () => {

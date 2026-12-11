@@ -260,6 +260,43 @@ async function marcarVisto(a, { automatico = false } = {}) {
   }
 }
 
+/* ---- "CONCLUIR" (10/12) ---------------------------------------------------
+   🔵 Dele: *"cada card deve ter um botão de concluir tbm, que dará esse mini
+   card como concluso, é só uma anotação mesmo"*. Não muda o estado, não vai
+   ao Harmonit, não fala com o cliente. É do COMPROMISSO (a faixa é da
+   equipe), e o selo diz quem concluiu.
+   🚨 Como o visto: falhou, nada muda na tela -- a marca local só nasce da
+   resposta do servidor. */
+const concluindo = ref(null)
+
+async function concluir(a) {
+  concluindo.value = a.id
+  acaoErro.value = ''
+  try {
+    const r = await api.post(`/api/agendamentos/${a.id}/concluido`, {})
+    a.concluido_em = r.concluido_em
+    a.concluido_por_nome = r.concluido_por_nome
+  } catch (e) {
+    acaoErro.value = e?.message || 'Não deu para concluir.'
+  } finally {
+    concluindo.value = null
+  }
+}
+
+async function desfazerConcluido(a) {
+  concluindo.value = a.id
+  acaoErro.value = ''
+  try {
+    await api.del(`/api/agendamentos/${a.id}/concluido`)
+    a.concluido_em = null
+    a.concluido_por_nome = null
+  } catch (e) {
+    acaoErro.value = e?.message || 'Não deu para desfazer.'
+  } finally {
+    concluindo.value = null
+  }
+}
+
 async function desmarcarVisto(a) {
   marcandoVisto.value = a.id
   acaoErro.value = ''
@@ -526,7 +563,9 @@ function passou(a) { return a.inicio && new Date(a.inicio).getTime() < agora.val
 
 const pendencias = computed(() => {
   const itens = []
-  const lista = agendamentos.value.filter(vivo).slice()
+  /* 🆕 10/12, dele: *"botão de concluir (...) é só uma anotação mesmo"*. O
+     concluído sai da faixa e continua na agenda, com o selo. */
+  const lista = agendamentos.value.filter(vivo).filter((a) => !a.concluido_em).slice()
     .sort((x, y) => String(x.inicio || '').localeCompare(String(y.inicio || '')))
   for (const a of lista) {
     if ((a.estado === 'aguardando' || a.estado === 'rascunho') && passou(a)) {
@@ -660,7 +699,9 @@ onMounted(carregar)
                 @click="mesAberto = !mesAberto">
           <i class="bi bi-calendar3" aria-hidden="true"></i> Mês
         </button>
-        <span class="chip chip--codigo chip--acento">ATD_7.1</span>
+        <!-- 🆕 10/12, dele: o chip "ATD_7.1" saiu daqui (*"o nome da tela
+             aparece no meio do conteúdo - perto do calendário"*). O código
+             fica na barra de status do rodapé. -->
       </div>
     </header>
 
@@ -757,6 +798,11 @@ onMounted(carregar)
                 <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
               </a>
             </template>
+            <!-- 🆕 10/12: em TODO item, depois do botão que resolve. -->
+            <button class="botao botao--contorno botao--pequeno" type="button"
+                    :disabled="concluindo === p.a.id" @click="concluir(p.a)">
+              <i class="bi bi-check2" aria-hidden="true"></i> Concluir
+            </button>
           </div>
         </article>
 
@@ -852,6 +898,15 @@ onMounted(carregar)
                          && a.harmonit_erro"
                    class="agd__sem-harmonit" :title="a.harmonit_erro">
               Não foi para a OS no Harmonit
+            </small>
+            <!-- 🆕 10/12: a anotação "Concluir" da faixa, com quem e quando. -->
+            <small v-if="a.concluido_em" class="agd__concluido">
+              <i class="bi bi-check2-circle" aria-hidden="true"></i>
+              Concluído<template v-if="a.concluido_por_nome"> por {{ a.concluido_por_nome }}</template>
+              · {{ quandoCurto({ inicio: a.concluido_em }) }}
+              <button class="botao botao--fantasma" type="button"
+                      :disabled="concluindo === a.id"
+                      @click="desfazerConcluido(a)">Desfazer</button>
             </small>
 
             <!-- ⚠️ "Marcar como visto" existe NO CARTÃO FECHADO, 🔵 porque ele
@@ -1139,7 +1194,7 @@ onMounted(carregar)
 .agd__pend--aviso { background: var(--aviso-suave); border-color: var(--aviso-borda); }
 .agd__pend--aviso .agd__pend-rotulo { color: var(--aviso-texto); }
 .agd__pend--acento { background: var(--acento-suave); border-color: var(--acento-borda); }
-.agd__pend--acento .agd__pend-rotulo { color: var(--acento-texto); }
+.agd__pend--acento .agd__pend-rotulo { color: var(--acento); }
 .agd__pend-rotulo {
   font-size: var(--txt-xs);
   font-weight: var(--peso-forte);
@@ -1329,5 +1384,14 @@ onMounted(carregar)
   font-size: var(--txt-xs);
   font-weight: var(--peso-forte);
   cursor: help;
+}
+/* 🆕 10/12: a anotação "Concluir". */
+.agd__concluido {
+  display: flex;
+  align-items: center;
+  gap: var(--e-1);
+  flex-wrap: wrap;
+  color: var(--ok-texto);
+  font-size: var(--txt-xs);
 }
 </style>

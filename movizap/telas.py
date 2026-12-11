@@ -601,6 +601,21 @@ TELAS = [
         "permissao": "owner",
         "fase": 1,
     },
+    # 🆕 10/12: o CATÁLOGO de produtos e serviços (fase 1; migração 144).
+    # 🔵 Dele: *"uma base de produtos e serviços ... como a do Harmonit, só
+    # que aqui no MoviZap"*. Nasce `owner` e entra na página "Cadastro" da
+    # CFG_15.1, como as demais do grupo. Dado do MoviZap (não passa pela ponte).
+    {
+        "codigo": "CAD_3.5",
+        "titulo": "Catálogo",
+        "rota": "/cadastro/catalogo",
+        "icone": "bi-collection",
+        "descricao": "Produtos, serviços e adicionais, com preço padrão.",
+        "grupo": "Cadastro",
+        "subgrupo": "Entidades",
+        "permissao": "owner",
+        "fase": 1,
+    },
     # ---- 🆕 09/12: ESTOQUE (EST_1.x) -- dados no FPSL (`/painel/api/estoque`),
     # pela passagem `/api/fpsl/estoque`. 🔵 Dele: "seguindo a mesma lógica das
     # demais"; nascem `owner` e entram na página "Estoque" da CFG_15.1.

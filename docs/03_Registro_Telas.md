@@ -206,6 +206,7 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `CAD_3.2` | Empresas e Pessoas | `/cadastro/empresas` | `owner` | 1 |
 | `CAD_3.3` | Parceiros | `/cadastro/parceiros` | `owner` | 1 |
 | `CAD_3.4` | Interno | `/cadastro/interno` | `owner` | 1 |
+| `CAD_3.5` | Catálogo | `/cadastro/catalogo` | `owner` | 1 |
 | `EST_1.1` | Resumo (Estoque) | `/estoque/resumo` | `owner` | 1 |
 | `EST_1.2` | Compras (Estoque) | `/estoque/compras` | `owner` | 1 |
 | `EST_1.3` | Inventário (Estoque) | `/estoque/inventario` | `owner` | 1 |
@@ -331,6 +332,7 @@ O campo **`icone`** deste registro é o que o menu desenha, e ele é **a fonte
 | `CAD_3.2` Empresas e Pessoas | `bi-buildings` | menu (migrada do FPSL, 09/12) |
 | `CAD_3.3` Parceiros | `bi-person-badge` | menu (migrada do FPSL, 09/12) |
 | `CAD_3.4` Interno | `bi-house-gear` | menu (migrada do FPSL, 09/12) |
+| `CAD_3.5` Catálogo | `bi-collection` | menu (10/12, nova) |
 | `EST_1.1` Resumo (Estoque) | `bi-box-seam` | menu (09/12, nova) |
 | `EST_1.2` Compras (Estoque) | `bi-cart-plus` | menu (09/12, nova) |
 | `EST_1.3` Inventário (Estoque) | `bi-clipboard-data` | menu (09/12, nova) |

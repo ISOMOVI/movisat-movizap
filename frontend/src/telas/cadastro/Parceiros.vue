@@ -123,7 +123,6 @@ onMounted(carregar)
         <AjudaDaTela>Fornecedores, parceiros e prestadores, com o contato de cada um.</AjudaDaTela>
       </div>
       <div class="linha">
-        <span class="chip chip--codigo chip--acento">CAD_3.3</span>
         <button type="button" class="botao botao--contorno" @click="grade?.exportar('parceiros')">
           <i class="bi bi-download" aria-hidden="true"></i> Exportar
         </button>

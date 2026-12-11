@@ -46,6 +46,23 @@ const recado = ref('')
 
 const souOwner = computed(() => Boolean(sessao.usuario?.owner))
 
+/* 🆕 10/12, dele: *"pode colocar os flags de ativo em uma aba e o relatório dos
+   formulários em outra"*. O Relatório abre primeiro: é o uso do dia a dia (e o
+   link `?solicitacao=` do painel cai nele). Os interruptores ficam na aba
+   Formulários. */
+const ABAS = [
+  { chave: 'relatorio', rotulo: 'Relatório' },
+  { chave: 'formularios', rotulo: 'Formulários' },
+]
+const aba = ref('relatorio')
+const novasNoTotal = computed(() => formularios.value.reduce((n, f) => n + (Number(f.novas) || 0), 0))
+const noAr = computed(() => formularios.value.filter((f) => f.ativo).length)
+function contadorDa(chave) {
+  return chave === 'relatorio'
+    ? (novasNoTotal.value ? `${novasNoTotal.value} nova(s)` : '')
+    : `${noAr.value} de ${formularios.value.length} no ar`
+}
+
 async function carregar() {
   carregando.value = true
   erro.value = ''
@@ -149,7 +166,10 @@ const rota = useRoute()
 onMounted(async () => {
   await carregar()
   const pedida = Number(rota.query.solicitacao)
-  if (pedida) await abrir(pedida)
+  if (pedida) {
+    aba.value = 'relatorio'
+    await abrir(pedida)
+  }
 })
 </script>
 
@@ -165,11 +185,20 @@ onMounted(async () => {
       </AjudaDaTela>
     </header>
 
+    <nav class="abas-sol" role="tablist" aria-label="Solicitações">
+      <button v-for="a in ABAS" :key="a.chave" type="button" role="tab" class="abas-sol__aba"
+              :class="{ 'abas-sol__aba--ativa': aba === a.chave }" :aria-selected="aba === a.chave"
+              @click="aba = a.chave">
+        {{ a.rotulo }}
+        <span v-if="contadorDa(a.chave)" class="abas-sol__conta">{{ contadorDa(a.chave) }}</span>
+      </button>
+    </nav>
+
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
     <p v-if="recado" class="aviso aviso--ok">{{ recado }}</p>
 
-    <section class="cartao tela__bloco">
-      <div class="cartao__corpo">
+    <section v-if="aba === 'formularios'" class="cartao tela__bloco" role="tabpanel" aria-label="Formulários">
+      <div class="cartao__corpo sol__rolo">
         <table class="tabela">
           <thead>
             <tr>
@@ -205,7 +234,8 @@ onMounted(async () => {
       </div>
     </section>
 
-    <div class="colunas">
+    <div v-if="aba === 'relatorio'" class="colunas" :class="{ 'colunas--com-ficha': aberta }"
+         role="tabpanel" aria-label="Relatório">
       <section class="cartao">
         <div class="cartao__corpo pilha">
           <div class="filtros">
@@ -239,7 +269,7 @@ onMounted(async () => {
                ⚠️ A linha inteira é clicável e a célula do card NÃO é um link:
                o card vive noutra tela, com permissão própria, e um link que dá
                403 é pior que um texto que informa. -->
-          <div v-else class="rolo">
+          <div v-else class="sol__rolo">
             <table class="tabela">
               <thead>
                 <tr>
@@ -356,8 +386,29 @@ onMounted(async () => {
 .interruptor { display: flex; align-items: center; gap: var(--e-2); cursor: pointer; }
 .interruptor input { width: 18px; height: 18px; accent-color: var(--acento); }
 
-.colunas { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: var(--e-4); align-items: start; }
-@media (max-width: 860px) { .colunas { grid-template-columns: 1fr; } }
+/* 🆕 10/12: as abas (padrão das abas em pílula da `MensagensRapidas`). */
+.abas-sol { display: flex; flex-wrap: wrap; gap: var(--e-2); margin-bottom: var(--e-4); }
+.abas-sol__aba {
+  display: inline-flex; align-items: center; gap: var(--e-2);
+  min-height: var(--altura-toque); padding: 0 var(--e-4);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-full);
+  background: var(--superficie); color: inherit; font: inherit; cursor: pointer;
+}
+.abas-sol__aba--ativa { border-color: var(--acento); background: var(--acento-suave); color: var(--acento); font-weight: var(--peso-medio); }
+.abas-sol__conta { font-size: var(--txt-xs); color: var(--texto-fraco); }
+.abas-sol__aba--ativa .abas-sol__conta { color: var(--acento); }
+
+/* 🆕 10/12 — o DIMENSIONAMENTO, medido no Chromium a 1440 px: a lista vivia
+   numa coluna fixa de 380 px e a tabela dela (574 px) escondia 228 px na
+   rolagem lateral. Agora a lista ocupa a largura toda; com uma solicitação
+   aberta, divide 3/2 com a ficha. `min-width: 0` deixa a grade encolher. */
+.colunas { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e-4); align-items: start; }
+.colunas > * { min-width: 0; }
+.colunas--com-ficha { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); }
+@media (max-width: 980px) { .colunas--com-ficha { grid-template-columns: minmax(0, 1fr); } }
+.sol__rolo { overflow-x: auto; }
+.grade__linha { cursor: pointer; }
+.grade__linha--aberta td { background: var(--acento-suave); }
 
 .filtros { display: flex; flex-wrap: wrap; gap: var(--e-2); }
 .filtros select {

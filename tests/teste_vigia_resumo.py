@@ -75,14 +75,13 @@ def test_com_resumo_tudo_em_dia_fala_e_diz_numero():
 
 
 def test_o_cron_manda_resumo_uma_vez_por_dia():
-    """Duas linhas: 08:10 sem resumo, 18:10 com. Se o `--resumo` voltar para a
-    linha de dois horários, ele vira duas mensagens diárias para sempre."""
+    """🆕 10/12, dele: *"não precisa ser enviada diariamente ou periodicamente,
+    pode ser semanalmente às sextas-feiras às 09:30 somente"*. UMA linha, sexta
+    09:30, SEM `--resumo` (só fala quando há problema). As duas linhas diárias
+    antigas (08:10 e 18:10 com resumo) não podem voltar."""
     cron = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
     linhas = [l for l in cron.splitlines()
               if "agentes_mudos" in l and not l.strip().startswith("#")]
-    assert len(linhas) == 2, linhas
-    com = [l for l in linhas if "--resumo" in l]
-    assert len(com) == 1
-    assert com[0].startswith("10 18 "), com[0]
-    sem = [l for l in linhas if "--resumo" not in l][0]
-    assert sem.startswith("10 8 "), sem
+    assert len(linhas) == 1, linhas
+    assert linhas[0].startswith("30 9 * * 5 "), linhas[0]
+    assert "--resumo" not in linhas[0], linhas[0]

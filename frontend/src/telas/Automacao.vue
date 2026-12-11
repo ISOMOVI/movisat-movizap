@@ -131,7 +131,6 @@ onMounted(carregar)
         <h1>Automação por tipo</h1>
         <AjudaDaTela>O que roda sozinho quando chega mensagem. Nada aqui nasce ligado.</AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">CFG_5.1</span>
     </header>
 
     <!-- 🚨 O aviso de IA vem ANTES da lista, não escondido no fim: quem abre

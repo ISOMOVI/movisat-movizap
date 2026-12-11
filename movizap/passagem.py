@@ -80,7 +80,7 @@ def _passagem_recente(numero_os: int) -> int | None:
 
 
 def mover(numero_os: int, para_situacao: int, atendente_id: int | None,
-          situacao_esperada: int | None = None) -> dict:
+          situacao_esperada: int | None = None, preparar: bool = True) -> dict:
     """Move o card: escreve a situação no Harmonit e registra a passagem.
 
     🚨 **NÃO VALIDA TRANSIÇÃO**, por decisão dele — ver o cabeçalho. O que ela
@@ -238,7 +238,12 @@ def mover(numero_os: int, para_situacao: int, atendente_id: int | None,
     # e com `ativo = false`, então isto devolve "desligado", a tela não pergunta
     # nada e ninguém é avisado. É o tempo 1 que ele pediu.
     disparo = {"pergunta": False, "motivo": None}
-    if resposta.get("ok"):
+    # 🆕 10/12 (mover em GRUPO): o aviso do grupo é UM, montado pelo
+    # `mover_grupo` depois de todos os cards andarem -- aqui não se prepara o
+    # de cada card (seria uma leitura da ficha a mais por card, e N caixas).
+    if resposta.get("ok") and not preparar:
+        disparo = {"pergunta": False, "motivo": "grupo"}
+    elif resposta.get("ok"):
         try:
             disparo = disparo_etapa.preparar_da_etapa(numero_os, para_situacao)
             # ⚠️ "NÃO DEU PARA PREPARAR" FICA NO CARD. Aqui ninguém foi
@@ -253,6 +258,14 @@ def mover(numero_os: int, para_situacao: int, atendente_id: int | None,
                          f"[sistema] não deu para preparar o aviso desta "
                          f"etapa, e ninguém foi avisado: {disparo['motivo']}",
                          atendente_id)
+                # 🆕 10/12, dele: *"se tiver erro, saibamos já"*. Quando a
+                # causa é do Iago, ele recebe na hora (um por causa por hora).
+                # ⚠️ Aqui, e NÃO dentro do `preparar_da_etapa`, que não fala
+                # com ninguém.
+                if disparo.get("quem_resolve") == "iago":
+                    disparo["iago_avisado"] = disparo_etapa.avisar_iago(
+                        disparo.get("causa") or "?", disparo["motivo"],
+                        numero_os, para_situacao)
         except Exception:
             log.exception("OS %s: falhou ao preparar o disparo da etapa %s",
                           numero_os, para_situacao)

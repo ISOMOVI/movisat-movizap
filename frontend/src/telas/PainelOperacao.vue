@@ -33,17 +33,22 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api, ErroDeApi } from '../api/cliente.js'
-import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import CabecalhoDoPainel from '../componentes/CabecalhoDoPainel.vue'
 import BalaoDeRecado from '../componentes/BalaoDeRecado.vue'
 import { sessao } from '../estado/sessao.js'
 import DialogoDeChamado from '../componentes/DialogoDeChamado.vue'
 import BarraDeRolagem from '../componentes/BarraDeRolagem.vue'
 import CorpoDoCard from '../componentes/CorpoDoCard.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
+import MoverEmGrupo from '../componentes/MoverEmGrupo.vue'
 
 const router = useRouter()
 const route = useRoute()
 const quadro = ref(null)
+/* 🆕 10/12, dele: "Mover em grupo" (filtro por termo ou cliente, UM aviso). */
+const grupoAberto = ref(false)
+const todosOsCards = computed(() =>
+  (quadro.value?.colunas || []).flatMap(c => c.cards || []))
 const carregando = ref(true)
 const erro = ref('')
 const abertas = ref({})
@@ -147,6 +152,42 @@ const lendoPassagens = ref(false)
 const ficha = ref(null)
 const lendoFicha = ref(false)
 const erroDaFicha = ref('')
+
+/* 🆕 10/12 (preventivo 5, dele): o aviso ao cliente vai falhar? — conferido
+   ao abrir o card, ANTES de mover, contra a ficha que esta tela JÁ leu (a rota
+   não vai ao Harmonit). Falha da conferência não aparece: ela só AJUDA, e não
+   pode atrapalhar o card. E o "sem termo" do quadro, só se alguma etapa ligada
+   EXIGE o termo. */
+const avisoPrevisto = ref(null)
+const verPorqueAviso = ref(false)
+const etapasComTermo = ref([])
+const porqueTermo = ref('')
+async function conferirAviso(card, f) {
+  avisoPrevisto.value = null
+  verPorqueAviso.value = false
+  try {
+    /* GET: é LEITURA (os testes do mover contam os POSTs). */
+    const q = new URLSearchParams({ numero_os: String(card.numero_ordem) })
+    const teto = { cliente_telefone: 60, cliente_id: 40, cliente: 300, descricao: 5000, produto_descricao: 300 }
+    for (const k of Object.keys(teto)) {
+      if (f[k] != null && f[k] !== '') q.set(k, String(f[k]).slice(0, teto[k]))
+    }
+    const r = await api.get(`/api/paineis/operacao/aviso-previsto?${q}`)
+    if (cardAberto.value && cardAberto.value.numero_ordem === card.numero_ordem) {
+      avisoPrevisto.value = r && r.vai_falhar ? r : null
+    }
+  } catch { /* só ajuda; calado */ }
+}
+async function carregarEtapasComTermo() {
+  try {
+    const r = await api.get('/api/paineis/operacao/etapas-com-termo')
+    etapasComTermo.value = r.etapas || []
+    porqueTermo.value = r.porque || ''
+  } catch { etapasComTermo.value = [] }
+}
+function semTermo(card) {
+  return etapasComTermo.value.length > 0 && card.numero_ordem && !card.termo
+}
 const temaAberto = ref('descricao')
 
 async function abrirCard(card) {
@@ -156,6 +197,7 @@ async function abrirCard(card) {
   focarCaixa(caixaDoCard)
   passagens.value = []
   ficha.value = null
+  avisoPrevisto.value = null
   erroDaFicha.value = ''
   temaAberto.value = 'descricao'
   recado.value = ''
@@ -180,7 +222,7 @@ async function abrirCard(card) {
 
   const f = api.get(
     `/api/paineis/operacao/ficha?numero_os=${card.numero_ordem}`)
-    .then((r) => { ficha.value = r })
+    .then((r) => { ficha.value = r; conferirAviso(card, r || {}) })
     .catch(async (e) => {
       /* 🚨 FICHA VAZIA SERIA PIOR QUE ERRO: ela é indistinguível de uma OS sem
          dados, e o operador concluiria que não há o que ver. */
@@ -585,8 +627,61 @@ function abrirDisparo(disparo) {
 const caixaDoNaoEnviei = ref(null)
 
 function fecharNaoEnviei() {
+  if (contagemTentar) { clearInterval(contagemTentar); contagemTentar = null }
   naoEnviei.value = null
   devolverFoco()
+}
+
+/* 🆕 10/12 (preventivo 2, dele): *"respeitando tempos e com limites seguros de
+   tentativas, e então avisar-me"*. O servidor conta as tentativas e a espera
+   POR MOVIMENTO; aqui só se mostra a contagem e se obedece. Se o FPSL voltou,
+   a caixa vira a PERGUNTA de sempre (o operador decide enviar). */
+let contagemTentar = null
+function contarEspera(segundos) {
+  if (contagemTentar) clearInterval(contagemTentar)
+  if (!naoEnviei.value) return
+  naoEnviei.value.espera_s = segundos
+  if (segundos <= 0) return
+  contagemTentar = setInterval(() => {
+    if (!naoEnviei.value || naoEnviei.value.espera_s <= 1) {
+      if (naoEnviei.value) naoEnviei.value.espera_s = 0
+      clearInterval(contagemTentar); contagemTentar = null
+      return
+    }
+    naoEnviei.value.espera_s -= 1
+  }, 1000)
+}
+
+async function tentarDeNovo() {
+  const n = naoEnviei.value
+  if (!n || !n.passagem_id || n.tentando || n.espera_s > 0 || n.restam <= 0) return
+  n.tentando = true
+  try {
+    const r = await api.post('/api/paineis/operacao/disparo/tentar-de-novo',
+                             { passagem_id: n.passagem_id })
+    if (r.pergunta) {
+      const titulo = n.titulo
+      fecharNaoEnviei()
+      abrirDisparo({ passagem_id: r.passagem_id, texto: r.texto || '',
+                     telefone: r.telefone || '', destinatario: r.destinatario || '',
+                     titulo, avisos: r.avisos || [] })
+      return
+    }
+    if (!naoEnviei.value) return
+    Object.assign(naoEnviei.value, {
+      motivo: r.motivo || n.motivo, como: r.como || n.como,
+      quem: r.quem_resolve || n.quem, causa: r.causa || n.causa,
+      porque: r.porque || n.porque, restam: r.restam ?? n.restam,
+      iago_avisado: Boolean(r.iago_avisado) || n.iago_avisado,
+    })
+    contarEspera(r.espera_s || 0)
+  } catch (e) {
+    if (naoEnviei.value) {
+      naoEnviei.value.como = e instanceof ErroDeApi ? e.message : 'Não consegui tentar de novo.'
+    }
+  } finally {
+    if (naoEnviei.value) naoEnviei.value.tentando = false
+  }
 }
 
 function fecharDisparo() {
@@ -613,7 +708,12 @@ async function responderDisparo(enviar) {
        reserva e o operador pode tentar de novo. Fechar aqui esconderia o
        motivo justo de quem precisa decidir se tenta. */
     if (enviar && !r.enviou) {
-      erroDoDisparo.value = r.motivo || 'Não consegui enviar.'
+      /* 🆕 10/12: o motivo, quem resolve e se o Iago já foi avisado. */
+      erroDoDisparo.value = [
+        r.motivo || 'Não consegui enviar.',
+        r.como ? `${r.quem_resolve === 'iago' ? 'Precisa do Iago.' : 'Você pode resolver.'} ${r.como}` : '',
+        r.iago_avisado ? 'O Iago já recebeu este aviso pelo WhatsApp.' : '',
+      ].filter(Boolean).join(' — ')
       return
     }
     fecharDisparo()
@@ -1015,6 +1115,23 @@ async function mover(card, paraSituacao) {
         numero_bruto: r.disparo.numero_bruto || '',
         chaves: r.disparo.chaves_sem_valor || [],
         os: card.numero_ordem,
+        /* 🆕 10/12: quem resolve e como, do servidor (a classificação mora
+           no `disparo_etapa`). */
+        quem: r.disparo.quem_resolve || '',
+        como: r.disparo.como || '',
+        iago_avisado: Boolean(r.disparo.iago_avisado),
+        /* 🆕 10/12 (preventivos 2 e 6): o porquê (o "?") e o "Tentar de novo"
+           quando o FPSL não respondeu -- por MOVIMENTO, com limite e espera
+           que o SERVIDOR controla. */
+        causa: r.disparo.causa || '',
+        porque: r.disparo.porque || '',
+        verPorque: false,
+        passagem_id: r.passagem_id || null,
+        titulo: ((quadro.value?.colunas || []).find(
+          (c) => c.situacao_id === paraSituacao)?.titulo) || '',
+        restam: 3,
+        espera_s: 0,
+        tentando: false,
       }
     }
     }
@@ -1524,6 +1641,7 @@ onMounted(async () => {
      Invertido, o quadro viria inteiro e só então filtraria -- duas idas e um
      piscar. */
   filtroDoLink()
+  carregarEtapasComTermo()
   await carregar()
   focarDoLink()
   window.addEventListener('keydown', aoTeclar)
@@ -1551,9 +1669,13 @@ onBeforeUnmount(() => {
          `space-between`, então o navegador espalhava tudo numa linha sem grupo
          nenhum. Agora são DOIS blocos: a identidade à esquerda e os controles
          à direita, numa fileira própria que quebra junto no celular. -->
-    <header class="tela__cabecalho">
-      <div class="cabecalho__identidade">
-        <h1>Operação</h1>
+    <!-- 🆕 10/12 (F18): o CABEÇALHO PADRÃO dos painéis
+         (`componentes/CabecalhoDoPainel.vue`). 📏 Medido no ar antes: o "?"
+         caía UMA LINHA ABAIXO do título (y 64 × y 30), porque a identidade era
+         uma coluna; e no celular este topo gastava 276 px. Agora: nome e "?" na
+         mesma linha, ações à direita, busca/ordem/interruptor na 2ª linha. -->
+    <CabecalhoDoPainel titulo="Operação">
+      <template #ajuda>
         <!-- 🔵 05/11, ele: *"tire esses comentarios da tela"*. Saiu a linha de
              resumo (*"40 OS nas 17 situacoes do Harmonit, desde 24/10/2026"*).
              ⚠️ O DADO NAO SUMIU: `quadro.total` e `quadro.desde` continuam vindo
@@ -1562,16 +1684,14 @@ onBeforeUnmount(() => {
              🚨 E e a segunda vez que ele tira texto explicativo desta tela: em
              29/10 sairam outros tres. A regua e a dele --
              *"atrapalha o profissionalismo"*. -->
-        <AjudaDaTela>
-          O card é a <strong>OS</strong>, de qualquer origem — formulário, FPSL,
-          painel ou aberta à mão —, em colunas nas
-          <strong>17 situações da OS no Harmonit</strong>, na ordem do fluxo da
-          operação. Arraste o card para mudar a etapa: isso
-          <strong>escreve a situação no Harmonit</strong> e registra quem fez.
-        </AjudaDaTela>
-      </div>
+        O card é a <strong>OS</strong>, de qualquer origem — formulário, FPSL,
+        painel ou aberta à mão —, em colunas nas
+        <strong>17 situações da OS no Harmonit</strong>, na ordem do fluxo da
+        operação. Arraste o card para mudar a etapa: isso
+        <strong>escreve a situação no Harmonit</strong> e registra quem fez.
+      </template>
 
-      <div class="cabecalho__controles">
+      <template #filtros>
         <!-- 🔵 *"filtros para os cards, por cliente, OS, placa"* — UMA caixa
              para os três: quem procura tem um número ou um nome na mão e não
              quer decidir em qual caixa ele vai.
@@ -1605,12 +1725,21 @@ onBeforeUnmount(() => {
           <input type="checkbox" v-model="soAbertas" @change="carregar">
           <span>só as abertas</span>
         </label>
+      </template>
 
-        <button class="botao botao--contorno" type="button" @click="carregar">
-          Atualizar
+      <template #acoes>
+        <button v-if="quadro?.pode_mover" class="botao botao--contorno" type="button"
+                @click="grupoAberto = true">
+          Mover em grupo
         </button>
-      </div>
-    </header>
+        <!-- 🆕 10/12, dele: "Atualizar" vira só o ícone; o nome fica no
+             `aria-label` (leitor de tela) e no `title` (mouse). -->
+        <button class="botao botao--contorno botao--icone" type="button"
+                aria-label="Atualizar" title="Atualizar" @click="carregar">
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+        </button>
+      </template>
+    </CabecalhoDoPainel>
 
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
     <!-- 🔵 30/11: quando o compromisso tem várias OS, o filtro leva uma e
@@ -1722,6 +1851,7 @@ onBeforeUnmount(() => {
           :key="coluna.chave"
           class="coluna"
           :class="{ 'coluna--fechada': !abertas[coluna.chave],
+                    'coluna--fila': indice === 0,
                     'coluna--vazia': !coluna.total,
                     'coluna--alvo': colunaAlvo === coluna.chave,
                     'coluna--apontada': colunaApontada === coluna.chave }"
@@ -1794,6 +1924,12 @@ onBeforeUnmount(() => {
               <CorpoDoCard :card="card" mostrar-pendencia
                            :segundos-de-espera="segundosDeEspera(card)"
                            @abrir="cliqueNoCard" />
+              <!-- 🆕 10/12 (preventivo 5): só quando alguma etapa ligada EXIGE o
+                   termo e a OS não tem. O porquê vai no `title` aqui; no card
+                   aberto, no "?". -->
+              <span v-if="semTermo(card)" class="card__sem-termo" :title="porqueTermo">
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> sem termo
+              </span>
 
               <!-- 🔵 A CAIXA DE SELEÇÃO SAIU DAQUI, a pedido dele: *"pq ela foi
                    substituida por uma caixa de selecao?"*. Ele decidiu
@@ -1967,12 +2103,48 @@ onBeforeUnmount(() => {
           <ul v-if="naoEnviei.chaves.length" class="pequeno">
             <li v-for="c in naoEnviei.chaves" :key="c">{{ c }}</li>
           </ul>
-          <p class="pequeno fraco">
+          <!-- 🆕 10/12, dele: *"que o operador tenha informações se ele mesmo
+               pode arrumar ou me chamar"*. A frase fixa "Corrija a OS" saiu:
+               ela mentia quando a causa era canal, FPSL ou texto da etapa. -->
+          <p v-if="naoEnviei.como" class="pequeno">
+            <strong>{{ naoEnviei.quem === 'iago' ? 'Precisa do Iago.' : 'Você pode resolver.' }}</strong>
+            {{ naoEnviei.como }}
+            <!-- 🆕 10/12 (preventivo 6, dele): o "?" com o porquê, em uma ou
+                 duas frases, vindo do servidor. -->
+            <button v-if="naoEnviei.porque" type="button"
+                    class="botao botao--fantasma botao--icone botao--pequeno painel__porque"
+                    :aria-expanded="naoEnviei.verPorque"
+                    aria-label="Por que isso acontece?" title="Por que isso acontece?"
+                    @click="naoEnviei.verPorque = !naoEnviei.verPorque">
+              <i class="bi bi-question-circle" aria-hidden="true"></i>
+            </button>
+          </p>
+          <p v-if="naoEnviei.verPorque && naoEnviei.porque" class="pequeno fraco">
+            {{ naoEnviei.porque }}
+          </p>
+          <!-- ⚠️ `v-if` PRÓPRIO, e não `v-else`: o parágrafo do porquê fica
+               entre os dois, e um `v-else` grudaria nele (a frase mentirosa
+               voltava com o "?" fechado -- o teste de 10/12 pegou). -->
+          <p v-if="!naoEnviei.como" class="pequeno fraco">
             Corrija a OS e mova o card de novo, ou fale com o cliente pela
             conversa.
           </p>
+          <p v-if="naoEnviei.iago_avisado" class="pequeno fraco">
+            O Iago já recebeu este aviso pelo WhatsApp.
+          </p>
         </div>
         <div class="modal__rodape">
+          <!-- 🆕 10/12 (preventivo 2): só quando o FPSL não respondeu, e só
+               enquanto restam tentativas. A espera aparece no próprio botão. -->
+          <button v-if="naoEnviei.causa === 'ficha' && naoEnviei.passagem_id && naoEnviei.restam > 0"
+                  class="botao botao--contorno" type="button"
+                  :disabled="naoEnviei.tentando || naoEnviei.espera_s > 0"
+                  @click="tentarDeNovo">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+            {{ naoEnviei.tentando ? 'Tentando…'
+               : naoEnviei.espera_s > 0 ? `Tentar de novo (${naoEnviei.espera_s} s)`
+               : `Tentar de novo (${naoEnviei.restam})` }}
+          </button>
           <button class="botao botao--primario" type="button"
                   @click="fecharNaoEnviei">Entendi</button>
         </div>
@@ -2331,6 +2503,31 @@ onBeforeUnmount(() => {
               <p v-else-if="erroDaFicha" class="aviso aviso--erro" role="alert">
                 {{ erroDaFicha }}
               </p>
+              <!-- 🆕 10/12 (preventivos 5 e 6, dele): o aviso ao cliente vai
+                   falhar, dito ANTES de mover, com o "?" do porquê. -->
+              <div v-if="avisoPrevisto" class="aviso aviso--atencao painel__aviso-previsto"
+                   role="status">
+                <span>
+                  <strong>O aviso ao cliente não vai sair:</strong>
+                  <template v-if="avisoPrevisto.telefone">
+                    {{ avisoPrevisto.telefone.motivo }}.
+                  </template>
+                  <template v-for="e in avisoPrevisto.etapas" :key="e.situacao_id">
+                    em “{{ e.nome }}”, falta {{ e.faltando.join(', ') }}.
+                  </template>
+                  <button type="button"
+                          class="botao botao--fantasma botao--icone botao--pequeno painel__porque"
+                          :aria-expanded="verPorqueAviso"
+                          aria-label="Por que isso acontece?" title="Por que isso acontece?"
+                          @click="verPorqueAviso = !verPorqueAviso">
+                    <i class="bi bi-question-circle" aria-hidden="true"></i>
+                  </button>
+                </span>
+                <span v-if="verPorqueAviso" class="pequeno">
+                  {{ avisoPrevisto.telefone ? avisoPrevisto.telefone.porque : '' }}
+                  {{ avisoPrevisto.etapas.length ? avisoPrevisto.porque_dado : '' }}
+                </span>
+              </div>
 
               <div class="temas__abas" role="tablist">
                 <button v-for="t in temas" :key="t.chave" type="button"
@@ -2469,25 +2666,23 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
+    <MoverEmGrupo v-if="grupoAberto" :colunas="quadro?.colunas || []" :cards="todosOsCards"
+                  @fechar="grupoAberto = false" @movido="carregar" />
   </div>
 </template>
 
 <style scoped>
-/* 🔵 *"organize de forma profissional"*: DOIS blocos, e cada um com a sua
-   fileira. ⚠️ `align-items: flex-end` para o título e os controles ficarem na
-   mesma linha de base, que é o que o olho procura. */
-.tela__cabecalho {
-  display: flex; flex-wrap: wrap;
-  align-items: flex-end; justify-content: space-between;
-  gap: var(--e-3); margin-bottom: var(--e-4);
-}
-.cabecalho__identidade { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.cabecalho__controles {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2);
-}
+/* 🆕 10/12 (F18): o topo mora no `CabecalhoDoPainel`. 🚨 Saíram daqui as
+   regras de `.tela__cabecalho` (flex em LINHA, `flex-end`) e a
+   `.cabecalho__identidade` em COLUNA — esta última é que derrubava o "?" para
+   baixo do nome. E não podem voltar: o `scoped` desta tela alcança a RAIZ do
+   componente filho (o `<header class="tela__cabecalho">`), e uma linha aqui
+   juntaria de novo as duas linhas do cabeçalho. */
 .faixa__nota { font-size: var(--txt-xs); color: var(--texto-apagado); }
 .card__data { font-size: var(--txt-xs); color: var(--texto-fraco); }
-.tela__cabecalho h1 { margin: 0; font-size: var(--txt-xl); }
+@media (max-width: 600px) {
+  .painel__busca input { width: 100%; min-width: 0; }
+}
 
 
 /* 🔵 06/11: o casco das faixas de rolagem. `relative` e tudo o que ele
@@ -2528,6 +2723,11 @@ onBeforeUnmount(() => {
 /* ⚠️ Coluna sem card fica mais apagada, mas NUNCA escondida: o contador é a
    informação dela. */
 .coluna--vazia { background: var(--superficie-2); box-shadow: none; }
+/* 🆕 10/12, dele (mockup aprovado): *a coluna destacada em azul claro vale para
+   a FILA DE TRABALHO de todos os painéis* — a 1ª coluna, onde o trabalho
+   entra. ⚠️ Vem DEPOIS da `--vazia` (fila vazia continua azul) e ANTES da
+   `--alvo`, que tem de ganhar durante o arrasto. */
+.coluna--fila { background: var(--acento-suave); border-color: var(--acento-borda); }
 /* 🚨 O ALVO ACESO: sem retorno visual não há como saber se a coluna aceita o
    solto. ⚠️ E não é só cor -- a borda engrossa, para quem não distingue cor
    também ver. */
@@ -2598,6 +2798,34 @@ onBeforeUnmount(() => {
   font-weight: var(--peso-normal);
 }
 .coluna__corpo { padding: var(--e-3); display: flex; flex-direction: column; gap: var(--e-2); }
+
+/* 🆕 10/12 (F18) — O PADRÃO DO CARD do mockup aprovado (Pagamento técnicos),
+   o MESMO das abas (`PainelAba.vue`): o estado vira SELO, com cor de
+   significado fixo — neutro = informação · âmbar = atenção (parado demais,
+   prazo perto) · vermelho = passou do prazo / alerta. ⚠️ Só ESTILO, por
+   `:deep`, e só nesta tela: o `CorpoDoCard` é compartilhado com o Serviço dos
+   técnicos. 📏 `--erro` sobre `--erro-suave` dá 4,27:1 (reprova); sobre o
+   branco, 4,8:1 — por isso o selo vermelho é branco com letra e borda
+   vermelhas. */
+.coluna__corpo :deep(.card__etapa),
+.coluna__corpo :deep(.card__prazo),
+.coluna__corpo :deep(.card__alerta) {
+  display: inline-flex; align-items: center; gap: var(--e-1);
+  padding: 1px var(--e-2); border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--borda-forte);
+  background: var(--superficie); color: var(--texto-fraco);
+  font-size: var(--txt-xs); font-weight: var(--peso-forte);
+}
+.coluna__corpo :deep(.card__etapa--parado),
+.coluna__corpo :deep(.card__prazo) {
+  background: var(--aviso-suave); color: var(--aviso-texto);
+  border-color: var(--aviso-borda);
+}
+.coluna__corpo :deep(.card__prazo--atrasado),
+.coluna__corpo :deep(.card__alerta) {
+  background: var(--superficie); color: var(--erro);
+  border-color: var(--erro-borda);
+}
 /* 🚨 ALTURA É O QUE FAZ O ALVO EXISTIR. Uma linha de texto não dá onde soltar,
    e era parte de o arrasto "não ir a lugar algum". ⚠️ O tracejado diz, sem
    depender de cor, que ali se pode soltar. */
@@ -2665,7 +2893,8 @@ onBeforeUnmount(() => {
   background: var(--superficie);
   border: var(--borda-fina) solid var(--borda-forte);
   border-radius: var(--r-md);
-  box-shadow: var(--sombra-1);
+  /* 🆕 10/12, dele: *"um pouco mais de sombra nas bordas do card"*. */
+  box-shadow: var(--sombra-card);
   color: var(--texto);
   cursor: pointer;
 }
@@ -2764,7 +2993,7 @@ onBeforeUnmount(() => {
 .card__abrir { transition: box-shadow .15s ease, transform .15s ease, border-color .15s ease; }
 .card__abrir:hover {
   background: var(--superficie-2);
-  box-shadow: var(--sombra-1);
+  box-shadow: var(--sombra-2);
   transform: translateY(-1px);
 }
 .card__abrir:active { transform: translateY(0); }
@@ -3243,6 +3472,15 @@ onBeforeUnmount(() => {
    de editar a mensagem fica estreita demais para ler o que vai ao cliente.
    ⚠️ `min()` segura a tela estreita, como no diálogo do chamado. */
 .painel__dialogo--disparo { width: min(640px, 100%); max-width: 640px; }
+/* 🆕 10/12: o "?" do porquê, na mesma linha do "quem resolve". */
+.painel__porque { vertical-align: middle; margin-left: var(--e-1); }
+/* 🆕 10/12 (preventivo 5): o selo do card aberto e o "sem termo" do quadro. */
+.painel__aviso-previsto { flex-direction: column; gap: var(--e-1); }
+.card__sem-termo {
+  display: inline-flex; align-items: center; gap: var(--e-1);
+  margin: 0 var(--e-2) var(--e-2); font-size: var(--txt-xs);
+  color: var(--aviso); font-weight: var(--peso-forte); cursor: help;
+}
 .modal--disparo textarea { width: 100%; font: inherit; }
 /* 🚨 O BOTÃO ESTAVA À ESQUERDA POR CAUSA DO `space-between` DO RODAPÉ DA CASA:
    com um filho só, `space-between` encosta o único botão na borda. Centralizar

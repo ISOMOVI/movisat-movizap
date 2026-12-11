@@ -2416,6 +2416,12 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
 /* A segunda fileira (Entrada/Arquivadas/Lixeira) fica colada na primeira
    por padrão (margin-bottom: -1px do .caixas); esta reabre o respiro. */
 .caixas--secundaria { margin-top: var(--e-2); margin-bottom: 0; }
+/* 🆕 10/12 (validação mobile a 390 px): as abas das caixas passavam da borda
+   (até 433 px). No celular a faixa ROLA de lado, e cada aba fica inteira. */
+@media (max-width: 860px) {
+  .caixas { overflow-x: auto; flex-wrap: nowrap; }
+  .caixas__aba { flex: none; white-space: nowrap; }
+}
 
 .email__de-fixo {
   display: flex;
@@ -2448,7 +2454,7 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
   color: var(--texto); font-family: var(--fonte); font-size: var(--txt-sm); cursor: pointer;
 }
 .email__categoria--ativa {
-  border-color: var(--acento); background: var(--acento-suave); color: var(--acento-texto);
+  border-color: var(--acento); background: var(--acento-suave); color: var(--acento);
   font-weight: var(--peso-forte);
 }
 .email__categoria:focus-visible { outline: none; box-shadow: var(--foco); }

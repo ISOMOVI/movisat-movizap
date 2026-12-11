@@ -8,10 +8,14 @@
   somente cliente deixe no painel de disparos uma nota que nenhuma vai ao
   tecnico"*.
 
-  🚨 ESTA TELA GOVERNA A PRIMEIRA COISA DO PAINEL QUE FALA COM O CLIENTE
-  SOZINHA. Com o interruptor ligado, mover um card para a etapa **envia** --
-  sem mais nenhuma confirmação. É por isso que ela mostra o texto final de um
-  exemplo: é a última conferência que existe antes de o cliente receber.
+  🚨 ESTA TELA GOVERNA O QUE O PAINEL FALA COM O CLIENTE. Com o interruptor
+  ligado: mover um card para a etapa PERGUNTA antes de enviar (migração 111,
+  17/11); e, desde 10/12 (D21 dele), a OS que o FPSL cria JÁ NESTA ETAPA envia
+  sozinha 5 s depois (até 10 por minuto). É por isso que ela mostra o texto
+  final de um exemplo: é a última conferência antes de o cliente receber.
+
+  🆕 10/12: "Etapa em que o card nasce" — o mapa tipo de OS -> etapa que o FPSL
+  lê antes de criar a OS (`nascimento_card`, migração 145).
 
   ⚠️ O interruptor só liga com texto: o servidor recusa com frase, e o banco
   recusa de novo (CHECK da migração 102).
@@ -99,7 +103,42 @@ function inserir(e, chave) {
     `${rascunho.value[e.situacao_id] || ''}${chave}`
 }
 
-onMounted(carregar)
+/* 🆕 10/12 — a etapa em que o card nasce, por tipo de OS. Leitura própria: o
+   mapa fora do ar não pode tirar os disparos da tela. */
+const tipos = ref([])
+const etapasNascer = ref([])
+const erroNascer = ref('')
+const salvandoNascer = ref(0)
+
+async function carregarNascer() {
+  erroNascer.value = ''
+  try {
+    const r = await api.get('/api/config/etapa-inicial')
+    tipos.value = r.tipos || []
+    etapasNascer.value = r.etapas || []
+  } catch (e) {
+    erroNascer.value = e instanceof ErroDeApi
+      ? e.message : 'Não consegui ler a etapa em que cada card nasce.'
+  }
+}
+
+async function mudarNascer(t, valor) {
+  if (salvandoNascer.value) return
+  salvandoNascer.value = t.problema_id
+  erroNascer.value = ''
+  try {
+    await api.put(`/api/config/etapa-inicial/${t.problema_id}`,
+                  { situacao_id: Number(valor) })
+  } catch (e) {
+    erroNascer.value = e instanceof ErroDeApi
+      ? e.message : 'Não consegui mudar a etapa deste tipo.'
+  } finally {
+    salvandoNascer.value = 0
+    await carregarNascer()
+  }
+}
+
+onMounted(() => { carregar(); carregarNascer() })
 </script>
 
 <template>
@@ -108,7 +147,7 @@ onMounted(carregar)
       <div>
         <h1>Disparos Operação</h1>
         <AjudaDaTela>
-          A mensagem que vai ao cliente quando o card entra em cada etapa, com um interruptor por etapa. Ligado, mover o card envia sem outra confirmação. Só liga com texto.
+          A mensagem que vai ao cliente quando o card entra em cada etapa, com um interruptor por etapa. Ligado: ao mover o card, o painel pergunta antes de enviar; quando a OS já nasce na etapa, o aviso sai sozinho 5 segundos depois (até 10 por minuto). Só liga com texto.
         </AjudaDaTela>
       </div>
     </header>
@@ -183,6 +222,27 @@ onMounted(carregar)
         </div>
       </li>
     </ul>
+
+    <section class="nascer" aria-labelledby="nascer-titulo">
+      <h2 id="nascer-titulo">Etapa em que o card nasce</h2>
+      <p v-if="erroNascer" class="aviso aviso--erro" role="alert">{{ erroNascer }}</p>
+      <ul v-if="tipos.length" class="nascer__lista">
+        <li v-for="t in tipos" :key="t.problema_id" class="nascer__linha">
+          <label :for="`nascer-${t.problema_id}`" class="nascer__tipo">{{ t.tipo }}</label>
+          <select :id="`nascer-${t.problema_id}`" class="campo__entrada nascer__etapa"
+                  :value="String(t.situacao_id)"
+                  :disabled="salvandoNascer === t.problema_id"
+                  @change="mudarNascer(t, $event.target.value)">
+            <option v-for="e in etapasNascer" :key="e.situacao_id"
+                    :value="String(e.situacao_id)">{{ e.nome }}</option>
+          </select>
+          <span class="pilula"
+                :class="t.avisa_ao_nascer ? 'pilula--alerta' : 'pilula--neutra'">
+            {{ t.avisa_ao_nascer ? 'Avisa ao nascer' : 'Não avisa' }}
+          </span>
+        </li>
+      </ul>
+    </section>
   </section>
 </template>
 
@@ -220,6 +280,21 @@ onMounted(carregar)
   background: var(--superficie-2);
   white-space: pre-wrap;
 }
+
+/* 🆕 10/12 — a etapa em que o card nasce. `wrap` na linha: no celular o
+   seletor desce para baixo do nome em vez de sair da tela. */
+.nascer { display: flex; flex-direction: column; gap: var(--e-2); }
+.nascer h2 { margin: 0; font-size: var(--txt-lg); }
+.nascer__lista { list-style: none; margin: 0; padding: 0;
+                 display: flex; flex-direction: column; gap: var(--e-2); }
+.nascer__linha {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2) var(--e-3);
+  padding: var(--e-2) var(--e-4);
+  border: 1px solid var(--borda); border-radius: var(--r-md);
+  background: var(--superficie);
+}
+.nascer__tipo { flex: 1 1 180px; font-weight: var(--peso-forte); }
+.nascer__etapa { flex: 1 1 240px; max-width: 360px; min-height: var(--altura-toque); }
 
 /* 🚨 A `.pilula` É SCOPED POR COMPONENTE nesta casa -- ela não existe em
    `estilo/*.css`. O `PainelOperacao` e o `PainelAba` definem cada um a sua, e

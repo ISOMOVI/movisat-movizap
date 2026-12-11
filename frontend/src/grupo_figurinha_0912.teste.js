@@ -79,7 +79,9 @@ describe('sair do grupo', () => {
 
 describe('coleção de figurinhas', () => {
   it('abre, mostra a minha e a da casa, e o clique escolhe', async () => {
-    const t = mount(ColecaoDeFigurinhas)
+    // 10/12: o painel sai para o body (Teleport); aqui ele fica no lugar para o
+    // teste ler o que ele lista -- o teste da posição está em emoji_figurinha_1012.
+    const t = mount(ColecaoDeFigurinhas, { global: { stubs: { teleport: true } } })
     await t.find('.fig__botao').trigger('click')
     await flushPromises()
     const itens = t.findAll('.fig__item')

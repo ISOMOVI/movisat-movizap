@@ -277,11 +277,15 @@ describe('Ir para o card', () => {
 })
 
 describe('o cabeçalho no padrão da casa (G2)', () => {
-  it('tem `tela__cabecalho`, ajuda e o chip do código', async () => {
+  it('tem `tela__cabecalho` e ajuda, e NÃO mostra o código da tela no conteúdo', async () => {
+    // 🔵 10/12, dele: *"o nome da tela aparece no meio do conteúdo - perto do
+    // calendário: 'ATD_7.1'?? detalhe para remover"*. O código fica na barra
+    // de status do rodapé, que é o lugar dele.
     const tela = await montar([])
     expect(tela.find('.tela__cabecalho').exists()).toBe(true)
     expect(tela.find('.ajuda').exists()).toBe(true)
-    expect(tela.find('.chip--codigo').text()).toBe('ATD_7.1')
+    expect(tela.find('.chip--codigo').exists()).toBe(false)
+    expect(tela.find('main, .agd').text()).not.toContain('ATD_7.1')
   })
 
   it('⚠️ a cobertura NÃO se perdeu ao virar ajuda: o texto continua no DOM',

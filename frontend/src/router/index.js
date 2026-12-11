@@ -428,6 +428,13 @@ const rotas = [
     component: () => import('../telas/cadastro/Interno.vue'),
     meta: { codigo: 'CAD_3.4', titulo: 'Interno', largo: true },
   },
+  // 🆕 10/12: o Catálogo de produtos e serviços (fase 1).
+  {
+    path: '/cadastro/catalogo',
+    name: 'CAD_3.5',
+    component: () => import('../telas/Catalogo.vue'),
+    meta: { codigo: 'CAD_3.5', titulo: 'Catálogo', largo: true },
+  },
   // 🆕 09/12: Estoque (EST_1.x), telas do FPSL pela ponte.
   {
     path: '/estoque/resumo',

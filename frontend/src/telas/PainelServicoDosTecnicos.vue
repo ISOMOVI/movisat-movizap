@@ -59,7 +59,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ErroDeApi } from '../api/cliente.js'
 import { baixarArquivo } from '../util/baixar.js'
-import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import CabecalhoDoPainel from '../componentes/CabecalhoDoPainel.vue'
 import BarraDeRolagem from '../componentes/BarraDeRolagem.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
 import { sessao } from '../estado/sessao.js'
@@ -227,9 +227,77 @@ const ROTULO_ORDEM_CARDS = {
   tecnico: 'técnico (A-Z)',
 }
 
+/* 🆕 10/12 (Pagamento técnicos, mockup aprovado): o que cada técnico PEDIU
+   pelo formulário, por `tecnico_id` do ERP. Falhar aqui não esconde o quadro:
+   só some a linha "Pedido pelo técnico". */
+const pedidosPorTecnico = ref({})
+async function carregarPedidos() {
+  try {
+    const r = await api.get('/api/pagamento-tecnicos/por-tecnico')
+    pedidosPorTecnico.value = (r && r.tecnicos) || {}
+  } catch {
+    pedidosPorTecnico.value = {}
+  }
+}
+function pedidoDo(card) {
+  return card && card.tecnico_id ? pedidosPorTecnico.value[String(card.tecnico_id)] || null : null
+}
+function osPedidas(card) {
+  const p = pedidoDo(card)
+  if (!p) return 0
+  return (card.artefatos || []).filter((a) => p.os_pedidas.includes(a.numero_os)).length
+}
+function pctPedidas(card) {
+  const total = (card.artefatos || []).length
+  return total ? Math.round((osPedidas(card) / total) * 100) : 0
+}
+
+/* 🆕 10/12 (mockup aprovado) — o card fechado.
+   🚨 PEDIDO × ERP DAS OS PEDIDAS, nunca do card inteiro: o técnico pede parte
+   das OS, e comparar com o total acusaria diferença em todo pedido parcial. */
+function pedidoDifere(card) {
+  const p = pedidoDo(card)
+  if (!p || p.pedido_centavos == null) return false
+  const erp = (card.artefatos || [])
+    .filter((a) => (p.os_pedidas || []).includes(a.numero_os))
+    .reduce((s, a) => s + valorDe(a), 0)
+  return Math.round(erp * 100) !== Number(p.pedido_centavos)
+}
+function diaMes(bruto) {
+  const iso = isoDaData(bruto)
+  if (!iso) return ''
+  const [, m, d] = iso.split('-')
+  return `${d}/${m}`
+}
+/* A data do serviço mais antiga do card. ⚠️ Sem data não entra na conta:
+   "não medido" não é "o mais antigo". */
+function desdeDe(card) {
+  const datas = (card.artefatos || []).map((a) => isoDaData(a.data_os)).filter(Boolean).sort()
+  return datas.length ? diaMes(datas[0]) : ''
+}
+function diaDePagamentoDe(card) {
+  const p = pedidoDo(card)
+  /* ⚠️ O servidor JÁ manda dd/mm (`pagamento_tecnicos`: "11/12"); só ISO
+     passa por diaMes(). Medido em 10/12: com o dado real o "paga sexta" sumia. */
+  const d = p && p.dia_de_pagamento ? String(p.dia_de_pagamento) : ''
+  return /^\d{2}\/\d{2}$/.test(d) ? d : diaMes(d)
+}
+function somaDosMarcados(card) {
+  const marcados = new Set(marcadosDo(card))
+  return (card.artefatos || []).filter((a) => marcados.has(a.id))
+    .reduce((s, a) => s + valorDe(a), 0)
+}
+/* Na Validação: quantos do lote têm recibo OU dispensa — é a regra do
+   "Montar arquivo" (o que não tem fica para trás). */
+function comReciboDoLote(card) {
+  return artefatosDoLote(card)
+    .filter((a) => a.comprovante_arquivo || a.comprovante_dispensa).length
+}
+
 async function carregar() {
   carregando.value = true
   erro.value = ''
+  carregarPedidos()
   try {
     quadro.value = await api.get(BASE)
     for (const coluna of quadro.value.colunas || []) {
@@ -719,9 +787,43 @@ async function varrer() {
   }
 }
 
+/* 🆕 10/12, dele (resposta 8): *"aprova com notificação na tela se operador ler
+   e concordar ou eliminar o que não estiver de acordo"*. Antes de preparar, a
+   tela pergunta ao Pagamento técnicos o que o lote leva SEM acordo (OS que o
+   técnico não pediu, pedido que diverge, pedido não aprovado) e MOSTRA; a
+   operadora concorda ou tira do lote. Nunca barra em silêncio. */
+const avisoPreparar = ref(null)   // { card, ids, pendencias, tirar: [ids], falhou }
+
 async function preparar(card) {
   const ids = marcadosDo(card)
   if (!ids.length) return
+  let r = null
+  try {
+    r = await api.post('/api/pagamento-tecnicos/preparar/previa', { artefatos: ids })
+  } catch (e) {
+    avisoPreparar.value = { card, ids, pendencias: [], tirar: [], falhou:
+      e instanceof ErroDeApi ? e.message : 'Não consegui conferir os pedidos dos técnicos agora.' }
+    return
+  }
+  const pendencias = (r && r.pendencias) || []
+  if (!pendencias.length) return prepararDeFato(card, ids)
+  avisoPreparar.value = { card, ids, pendencias, falhou: '',
+    tirar: pendencias.filter((p) => p.trava).map((p) => p.artefato_id) }
+}
+
+function alternarTirar(id) {
+  const a = avisoPreparar.value
+  a.tirar = a.tirar.includes(id) ? a.tirar.filter((x) => x !== id) : [...a.tirar, id]
+}
+
+async function concordarEPreparar() {
+  const a = avisoPreparar.value
+  const ids = a.ids.filter((id) => !a.tirar.includes(id))
+  avisoPreparar.value = null
+  if (ids.length) await prepararDeFato(a.card, ids)
+}
+
+async function prepararDeFato(card, ids) {
   const r = await chamar('/preparar', { artefatos: ids })
   if (!r) return
   limparMarcados(card)
@@ -930,9 +1032,9 @@ async function subirComprovante(evento) {
 async function baixarComprovante(anexoId, nome) {
   erroDoAnexo.value = ''
   try {
-    await baixarArquivo(`${BASE}/anexo/${anexoId}`, nome || `comprovante-${anexoId}`)
+    await baixarArquivo(`${BASE}/anexo/${anexoId}`, nome || `recibo-${anexoId}`)
   } catch (e) {
-    erroDoAnexo.value = e?.message || 'Não consegui baixar o comprovante.'
+    erroDoAnexo.value = e?.message || 'Não consegui baixar o recibo.'
   }
 }
 
@@ -965,7 +1067,7 @@ async function salvarComprovante() {
   if (r) {
     comprovando.value = null
     const s = SEMAFORO[r.semaforo]
-    aviso.value = `OS ${c.artefato.numero_os}: comprovante registrado`
+    aviso.value = `OS ${c.artefato.numero_os}: recibo registrado`
       + (s ? ` — ${s.texto}.` : '.')
     await carregar()
   }
@@ -985,7 +1087,7 @@ async function montarArquivo(card) {
   if (r) {
     previa.value = null
     aviso.value = `Arquivo montado: ${r.avancaram} artefato(s)`
-      + (r.ficaram ? `, ${r.ficaram} ficaram sem comprovante.` : '.')
+      + (r.ficaram ? `, ${r.ficaram} ficaram sem recibo.` : '.')
     await carregar()
   }
 }
@@ -1136,20 +1238,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          se faz com ela), em dois blocos que quebram juntos no celular.
          🔵 *"faltam recursos no topo da aba1 também"* — a mesma mudança chega
          ao `PainelAba.vue`, que serve os quatro painéis de aba. -->
-    <header class="tela__cabecalho painel__topo">
-      <div class="painel__identidade">
-        <h1 class="painel__titulo">{{ tituloDoPainel }}</h1>
-        <!-- 🚨 O TEXTO NÃO SE PERDE, ELE SE RECOLHE: o balão abre no hover
-             **e** no foco, então quem usa teclado também o lê. -->
-        <AjudaDaTela>
-          Fecha o pagamento dos técnicos: a varredura das <strong>05:10</strong>
-          traz a OS com valor de serviço ou km, o card anda pelas cinco colunas
-          e o arquivo do Procfy sai da Validação.
-          <strong>Só aparece serviço de {{ dataCurta(desdeDoQuadro) }} em
-          diante</strong>, e o que é anterior segue no banco.
-        </AjudaDaTela>
-      </div>
-      <div class="painel__medidas">
+    <!-- 🆕 10/12 (F18): o CABEÇALHO PADRÃO dos painéis
+         (`componentes/CabecalhoDoPainel.vue`). 📏 Antes, aqui, o topo ocupava 3
+         linhas e o "Buscar serviços" ficava sozinho na última; agora: nome e "?"
+         na linha 1 com as ações, e busca, ordens e contadores na linha 2. -->
+    <CabecalhoDoPainel class="painel__topo" :titulo="tituloDoPainel">
+      <!-- 🚨 O TEXTO NÃO SE PERDE, ELE SE RECOLHE: o balão abre no hover
+           **e** no foco, então quem usa teclado também o lê. -->
+      <template #ajuda>
+        Fecha o pagamento dos técnicos: a varredura das <strong>05:10</strong>
+        traz a OS com valor de serviço ou km, o card anda pelas cinco colunas
+        e o arquivo do Procfy sai da Validação.
+        <strong>Só aparece serviço de {{ dataCurta(desdeDoQuadro) }} em
+        diante</strong>, e o que é anterior segue no banco.
+      </template>
+      <template #filtros>
         <label class="controles__busca">
           <span class="so-leitor">
             Procurar por cliente, número da OS, termo, orçamento ou técnico
@@ -1174,22 +1277,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
           </select>
         </label>
 
-        <span class="pilula">
+        <!-- 🆕 10/12: os contadores fecham a 2ª linha, na ponta direita. -->
+        <span class="pilula controles__conta">
           {{ artefatosNoQuadro }}
           {{ artefatosNoQuadro === 1 ? 'artefato' : 'artefatos' }}
         </span>
         <span class="pilula pilula--valor">{{ moeda(totalAPagar) }}</span>
-        <button class="botao botao--contorno" type="button"
-                :disabled="carregando" @click="carregar">
-          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-          Atualizar
-        </button>
+      </template>
+      <template #acoes>
         <button class="botao" type="button" @click="varrer">
           <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
           Buscar serviços
         </button>
-      </div>
-    </header>
+        <!-- 🆕 10/12, dele: "Atualizar" vira só o ícone; o nome fica no
+             `aria-label` (leitor de tela) e no `title` (mouse). -->
+        <button class="botao botao--contorno botao--icone" type="button"
+                aria-label="Atualizar" title="Atualizar"
+                :disabled="carregando" @click="carregar">
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+        </button>
+      </template>
+    </CabecalhoDoPainel>
 
     <!-- 🔵 A TIRA DE ABAS, igual à da aba 1. ⚠️ Com uma aba só a barra não
          aparece: uma aba sozinha não é escolha. -->
@@ -1311,6 +1419,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                 <button class="card__abrir card__abrir--botao" type="button"
                         :class="{ 'card__abrir--sem-tecnico': !card.pode_preparar }"
                         @click="abrirCardDoTecnico(card, coluna)">
+                  <!-- 🆕 10/12 — MOCKUP APROVADO (cards do Serviço dos
+                       técnicos): o técnico em preto, a contagem dizendo DO QUÊ,
+                       o dinheiro em DUAS CAIXAS, o estado em selos e, no pé,
+                       desde quando e a sexta de pagamento. -->
                   <span class="card__linha">
                     <span class="card__tecnico"
                           :title="card.tecnico_nome || ''">
@@ -1318,26 +1430,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                     </span>
                     <span class="card__direita">
                       {{ artefatosVisiveis(card).length }} de
-                      {{ (card.artefatos || []).length }}
+                      {{ (card.artefatos || []).length }} artefatos
                     </span>
                   </span>
 
-                  <!-- 🔵 25/11: QUEM FOI, no card fechado. O título do card é
-                       FIXO ("não cadastrados no Harmonit"); o nome de quem
-                       atendeu vem do NOSSO agendamento e aparece aqui, porque
-                       *"o card já direciona"* só funciona se der para ver sem
-                       abrir. ⚠️ Vários num card fixo: a lista é separada por
-                       vírgula, e por isso não vai no título. -->
-                  <span v-if="provisoriosDe(card).length"
-                        class="card__linha card__dado">
-                    <span class="selo selo--amarelo" :title="provisoriosDe(card).join(', ')">
-                      <i class="bi bi-person-exclamation" aria-hidden="true"></i>
-                      provisório: {{ provisoriosDe(card).join(', ') }}
+                  <span class="card__valores">
+                    <span class="card__valor">
+                      <span class="card__valor-rotulo">a pagar (ERP) </span>
+                      <strong class="card__valor-numero">{{ moeda(totalDe(card)) }}</strong>
+                    </span>
+                    <!-- 🆕 10/12 (Pagamento técnicos): o que o técnico PEDIU.
+                         Âmbar quando difere do ERP DAS OS PEDIDAS — comparar
+                         com o card inteiro acusaria diferença em todo pedido
+                         parcial. -->
+                    <span class="card__valor"
+                          :class="{ 'card__valor--difere': pedidoDifere(card) }">
+                      <span class="card__valor-rotulo">pedido </span>
+                      <strong class="card__valor-numero">
+                        {{ pedidoDo(card) ? pedidoDo(card).pedido : '—' }}
+                      </strong>
                     </span>
                   </span>
 
-                  <span class="card__linha card__dado">
-                    <span>a pagar <strong>{{ moeda(totalDe(card)) }}</strong></span>
+                  <span class="card__selos">
                     <!-- 🚨 O PIOR SEMÁFORO no card fechado: vermelho escondido
                          atrás de nove verdes é justamente o que faria ninguém
                          abrir o card. Ícone E texto, nunca a cor sozinha. -->
@@ -1347,24 +1462,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                          aria-hidden="true"></i>
                       {{ SEMAFORO[semaforoResumo(card)].texto }}
                     </span>
-                  </span>
-
-                  <!-- ⚠️ O filtro ATIVO é dito no card fechado, senão a
-                       contagem "4 de 39" pareceria perda de dado. -->
-                  <span v-if="filtroDo(card).de || filtroDo(card).ate"
-                        class="card__linha card__dado">
-                    <span class="card__filtrado">
+                    <span v-if="pedidoDo(card)" class="selo pedido-tec__conta">
+                      {{ osPedidas(card) }} de {{ (card.artefatos || []).length }} OS pedidas
+                    </span>
+                    <span v-if="pedidoDifere(card)" class="selo selo--amarelo">
+                      pedido difere do ERP
+                    </span>
+                    <!-- ⚠️ O filtro ATIVO é dito no card fechado, senão a
+                         contagem "4 de 39" pareceria perda de dado. -->
+                    <span v-if="filtroDo(card).de || filtroDo(card).ate"
+                          class="selo card__filtrado">
                       <i class="bi bi-funnel-fill" aria-hidden="true"></i>
                       filtrado por data
                     </span>
+                    <!-- 🚨 A trava dos SEM TÉCNICO fica no card FECHADO: ela é
+                         o motivo de o dinheiro estar parado. -->
+                    <span v-if="!card.pode_preparar" class="selo selo--vermelho card__trava">
+                      <i class="bi bi-info-circle" aria-hidden="true"></i>
+                      Sem técnico identificado: não há a quem pagar.
+                    </span>
                   </span>
 
-                  <!-- 🚨 A trava dos SEM TÉCNICO fica no card FECHADO: ela é o
-                       motivo de o dinheiro estar parado, e esconder isso atrás
-                       de um clique deixaria o valor sem explicação à vista. -->
-                  <span v-if="!card.pode_preparar" class="card__trava">
-                    <i class="bi bi-info-circle" aria-hidden="true"></i>
-                    Sem técnico identificado: não há a quem pagar.
+                  <!-- 🔵 25/11: QUEM FOI, no card fechado (*"o card já
+                       direciona"* só funciona se der para ver sem abrir). 🆕
+                       10/12 (mockup): numa linha pequena, sem pílula. -->
+                  <span v-if="provisoriosDe(card).length" class="card__nomes"
+                        :title="provisoriosDe(card).join(', ')">
+                    provisório: {{ provisoriosDe(card).join(', ') }}
+                  </span>
+
+                  <span v-if="desdeDe(card) || diaDePagamentoDe(card)" class="card__pe">
+                    <span v-if="desdeDe(card)">serviços desde {{ desdeDe(card) }}</span>
+                    <span v-if="diaDePagamentoDe(card)">paga sexta {{ diaDePagamentoDe(card) }}</span>
                   </span>
                 </button>
               </article>
@@ -1385,13 +1514,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                     </span>
                   </span>
 
-                  <span class="card__linha card__dado">
-                    <span>
-                      {{ artefatosDoLote(card).length }} artefato(s) &middot;
-                      <strong>
+                  <!-- 🆕 10/12 (mockup aprovado): o valor do lote na caixa, a
+                       contagem e o estado em selos. -->
+                  <span class="card__valores card__valores--um">
+                    <span class="card__valor">
+                      <span class="card__valor-rotulo">a pagar (ERP) </span>
+                      <strong class="card__valor-numero">
                         {{ moeda(totalDe(card, artefatosDoLote)) }}
                       </strong>
                     </span>
+                  </span>
+                  <span class="card__selos">
+                    <span class="selo">{{ artefatosDoLote(card).length }} artefato(s)</span>
                     <span v-if="semaforoResumo(card, artefatosDoLote)" class="selo"
                           :class="'selo--' + semaforoResumo(card, artefatosDoLote)">
                       <i :class="'bi ' + SEMAFORO[semaforoResumo(card, artefatosDoLote)].icone"
@@ -1418,7 +1552,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          empilhamento que a conferência de CSS publicado já guarda. -->
     <div v-if="cardAberto" class="modal" role="dialog" aria-modal="true"
          :aria-label="'Card de ' + (cardAberto.tecnico_nome || 'técnico')">
-      <div class="modal__caixa">
+      <!-- 🆕 10/12 (mockup aprovado): a caixa LARGA desta aba. 📏 Medido no ar:
+           a `.modal__caixa` da casa (`max-width: 420px`) vencia o
+           `min(760px, 92vw)` daqui — 420 px e 3.271 px de rolagem. Classe
+           própria, para os outros diálogos continuarem como estão. -->
+      <div class="modal__caixa modal__caixa--tecnicos">
         <h3 class="modal__titulo">
           {{ cardAberto.tecnico_nome || 'técnico ' + cardAberto.tecnico_id }}
           <span v-if="colunaAberta !== 'movimentacao'" class="apagado">
@@ -1494,6 +1632,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
             </div>
           </div>
 
+                  <!-- 🆕 10/12 (mockup aprovado): a lista vira TABELA — uma OS
+                       por linha, a caixa de marcar na própria linha. O
+                       cabeçalho é visual (`aria-hidden`): cada linha já diz o
+                       que é. -->
+                  <div class="artefatos__cabeca" aria-hidden="true">
+                    <span></span><span>OS</span><span>Cliente</span>
+                    <span>Serviço</span><span>Estado</span><span>ERP</span>
+                  </div>
                   <ul class="artefatos">
                     <!-- 🔵 25/11 (A23): O ARTEFATO É UM CARD INTERNO, no
                          vocabulário do `CorpoDoCard` -- o modelo da aba 1, que
@@ -1631,7 +1777,65 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                        agrupamento não é enfeite: "Excluir o card" e
                        "Atualizar" lado a lado, do mesmo tamanho, é como se
                        clica no errado. -->
-                  <div v-if="cardAberto.pode_preparar" class="acoes">
+                  <!-- 🆕 10/12 (Pagamento técnicos): pedido × ERP e quantas OS
+                       o técnico já pediu. -->
+                  <div v-if="pedidoDo(cardAberto)" class="pedido-tec">
+                    <p class="pedido-tec__linha">
+                      <span>Pedido pelo técnico</span>
+                      <strong>{{ pedidoDo(cardAberto).pedido }}</strong>
+                    </p>
+                    <p class="pedido-tec__linha">
+                      <span>Aprovado no Financeiro</span>
+                      <strong>{{ pedidoDo(cardAberto).aprovado }}</strong>
+                    </p>
+                    <div class="pedido-tec__barra" role="img"
+                         :aria-label="`${osPedidas(cardAberto)} de ${(cardAberto.artefatos || []).length} OS já pedidas`">
+                      <div class="pedido-tec__cheio" :style="{ width: pctPedidas(cardAberto) + '%' }"></div>
+                    </div>
+                    <p class="pedido-tec__conta">
+                      {{ osPedidas(cardAberto) }} de {{ (cardAberto.artefatos || []).length }} OS já pedidas
+                      · {{ (cardAberto.artefatos || []).length - osPedidas(cardAberto) }} sem pedido
+                    </p>
+                  </div>
+
+                  <!-- 🆕 10/12 (resposta 8): o que o lote levaria SEM acordo.
+                       Mostra; a operadora concorda ou tira. -->
+                  <div v-if="avisoPreparar && avisoPreparar.card.tecnico_id === cardAberto.tecnico_id"
+                       class="prep-aviso" role="alertdialog" aria-label="Conferir antes de preparar">
+                    <p class="prep-aviso__titulo">Conferir antes de preparar</p>
+                    <p v-if="avisoPreparar.falhou" class="prep-aviso__texto">
+                      {{ avisoPreparar.falhou }} Preparar assim mesmo?
+                    </p>
+                    <ul v-else class="prep-aviso__lista">
+                      <li v-for="p in avisoPreparar.pendencias" :key="p.artefato_id">
+                        <label class="prep-aviso__item">
+                          <input type="checkbox" :disabled="p.trava"
+                                 :checked="!avisoPreparar.tirar.includes(p.artefato_id)"
+                                 @change="alternarTirar(p.artefato_id)" />
+                          <span><strong>OS {{ p.numero_os || '—' }}</strong>: {{ p.texto }}</span>
+                        </label>
+                      </li>
+                    </ul>
+                    <div class="prep-aviso__acoes">
+                      <button class="botao botao--primario" type="button"
+                              :disabled="avisoPreparar.ids.length === avisoPreparar.tirar.length"
+                              @click="concordarEPreparar">
+                        Concordo, preparar
+                        ({{ avisoPreparar.ids.length - avisoPreparar.tirar.length }})
+                      </button>
+                      <button class="botao botao--fantasma" type="button"
+                              @click="avisoPreparar = null">Voltar</button>
+                    </div>
+                  </div>
+
+                  <div v-if="cardAberto.pode_preparar && !(avisoPreparar && avisoPreparar.card.tecnico_id === cardAberto.tecnico_id)" class="acoes acoes--rodape">
+                    <!-- 🆕 10/12 (mockup aprovado): o rodapé de ação é FIXO e
+                         diz o que está marcado e quanto soma — antes, "Marcar
+                         todos" e "Preparar" só apareciam depois das 34 OS. -->
+                    <p class="acoes__conta">
+                      <strong>{{ marcadosDo(cardAberto).length }} marcada(s)</strong>
+                      &middot; {{ moeda(somaDosMarcados(cardAberto)) }}
+                    </p>
                     <div class="acoes__grupo">
                       <p class="acoes__titulo">Escolher o que vai pagar</p>
                       <div class="acoes__grade">
@@ -1701,7 +1905,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <!-- ============ COLUNAS 2 a 5 — os lotes por técnico ========= -->
         <template v-else>
 
-                  <ul class="artefatos">
+                  <ul class="artefatos artefatos--lote">
                     <li v-for="a in artefatosDoLote(cardAberto)" :key="a.id"
                         class="artefato">
                       <span class="artefato__marca">
@@ -1739,7 +1943,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                         </span>
                         <span v-if="a.comprovante_arquivo" class="selo selo--verde">
                           <i class="bi bi-paperclip" aria-hidden="true"></i>
-                          comprovante
+                          recibo
                           <template v-if="a.valor_do_comprovante != null">
                             {{ moeda(a.valor_do_comprovante) }}
                           </template>
@@ -1758,7 +1962,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                                 type="button" @click="abrirComprovante(a)">
                           <i class="bi bi-paperclip" aria-hidden="true"></i>
                           {{ a.comprovante_arquivo || a.comprovante_dispensa
-                             ? 'Trocar comprovante' : 'Comprovante' }}
+                             ? 'Trocar recibo' : 'Recibo' }}
                         </button>
 
                         <!-- 🔵 25/11 (passo 5) — A CORREÇÃO DA SITUAÇÃO NO
@@ -1797,8 +2001,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
 
                   <!-- 🔵 25/11: OS QUADROS DE AÇÃO (ver o braço da
                        Movimentação). Os grupos são três: o que só LÊ, o que
-                       FECHA dinheiro e o que DESFAZ. -->
-                  <div class="acoes">
+                       FECHA dinheiro e o que DESFAZ. 🆕 10/12: rodapé fixo,
+                       e na Validação ele diz quantos têm recibo. -->
+                  <div class="acoes acoes--rodape">
+                    <p v-if="colunaAberta === 'validacao'" class="acoes__conta">
+                      <strong>recibo em {{ comReciboDoLote(cardAberto) }} de
+                        {{ artefatosDoLote(cardAberto).length }}</strong>
+                      &middot; {{ artefatosDoLote(cardAberto).length - comReciboDoLote(cardAberto) }}
+                      fica(m) para trás
+                    </p>
                     <div class="acoes__grupo">
                       <p class="acoes__titulo">Conferir — nada se move</p>
                       <div class="acoes__grade">
@@ -1863,11 +2074,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                           <span class="acao__nome">
                             <i class="bi bi-file-earmark-spreadsheet"
                                aria-hidden="true"></i>
-                            Montar arquivo
+                            Montar arquivo com {{ comReciboDoLote(cardAberto) }}
                           </span>
                           <span class="acao__nota">
                             Fecha o lote e gera a planilha do Procfy. Artefato
-                            sem comprovante nem dispensa fica para trás.
+                            sem recibo nem dispensa fica para trás.
                           </span>
                         </button>
                         <button v-if="colunaAberta === 'procfy'"
@@ -1938,7 +2149,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                   <div class="card__rodape">
                     <span class="nota pequeno">
                       <i class="bi bi-info-circle" aria-hidden="true"></i>
-                      O arquivo do Procfy só sai com comprovante ou dispensa em
+                      O arquivo do Procfy só sai com recibo ou dispensa em
                       cada artefato.
                     </span>
                     <div class="modal__acoes">
@@ -2067,7 +2278,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          Após o envio do anexo, abre o campo que pede o valor"*. -->
     <div v-if="comprovando" class="modal" role="dialog" aria-modal="true">
       <div class="modal__caixa modal__caixa--curta">
-        <h2>Comprovante da OS {{ comprovando.artefato.numero_os }}</h2>
+        <h2>Recibo da OS {{ comprovando.artefato.numero_os }}</h2>
         <p class="nota pequeno">
           A pagar {{ moeda(valorDe(comprovando.artefato)) }} —
           serviço {{ moeda(comprovando.artefato.valor_pagamento) }} e km
@@ -2096,7 +2307,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                   <i class="bi bi-paperclip" aria-hidden="true"></i>
                   {{ subindoAnexo ? 'Enviando…'
                      : comprovando.anexo ? 'Trocar o arquivo'
-                     : 'Anexar comprovante' }}
+                     : 'Anexar recibo' }}
                 </span>
                 <span class="acao__nota">
                   <template v-if="comprovando.anexo">
@@ -2128,7 +2339,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         </p>
 
         <label class="campo__rotulo">
-          Comprovante (link ou nome do arquivo)
+          Recibo (link ou nome do arquivo)
           <input v-model="comprovando.arquivo" class="campo" maxlength="400"
                  placeholder="ex.: recibo_franck_1811.pdf" />
         </label>
@@ -2145,7 +2356,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <!-- 🔵 *"avança com os que tiveram ou arquivo enviado ou justificativa
              escrita na tela de envio de anexo (pode não ter)"*. -->
         <label class="campo__rotulo">
-          Ou a justificativa de quem não tem comprovante
+          Ou a justificativa de quem não tem recibo
           <input v-model="comprovando.dispensa" class="campo" maxlength="400"
                  placeholder="ex.: pago em dinheiro, sem recibo" />
         </label>
@@ -2153,7 +2364,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <div class="card__rodape">
           <span class="nota pequeno">
             <i class="bi bi-info-circle" aria-hidden="true"></i>
-            Sem comprovante e sem justificativa não há o que registrar — e o
+            Sem recibo e sem justificativa não há o que registrar — e o
             artefato fica parado na Validação quando o arquivo for montado.
           </span>
           <div class="modal__acoes">
@@ -2341,10 +2552,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
    foi a lição do `max-width` de 05/11 e da `.pilula` de 12/11 — nome de
    classe de outra tela não alcança esta. */
 .painel { display: flex; flex-direction: column; gap: var(--e-4); }
-.painel__topo {
-  display: flex; flex-wrap: wrap; gap: var(--e-3);
-  align-items: center; justify-content: space-between;
-}
+/* 🆕 10/12 (F18): o desenho do topo mora no `CabecalhoDoPainel`. 🚨 Esta
+   regra NÃO pode voltar a ser `display: flex` em linha: o `scoped` desta tela
+   alcança a RAIZ do componente filho (o `<header>`), e uma linha aqui juntaria
+   de novo as duas linhas do cabeçalho. O nome fica: as travas da aba 2 o leem. */
+.painel__topo { min-width: 0; }
+.controles__conta { margin-left: auto; }
 .painel__titulo { margin: 0; font-size: var(--txt-lg); }
 /* 🔵 25/11 — a IDENTIDADE da tela: título e ajuda juntos, como na Operação.
    ⚠️ Nome próprio nesta tela: `cabecalho__identidade` é `scoped` dentro do
@@ -2361,7 +2574,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
    ⚠️ Herda a quebra em 2 linhas do `card__cliente`, que é de onde ele saiu. */
 .card__tecnico {
   font-weight: var(--peso-forte); font-size: var(--txt-sm);
-  color: var(--acento);
+  /* 🆕 10/12 (mockup aprovado): em preto — o card inteiro abre, o nome não
+     precisa parecer link. */
+  color: var(--texto);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -2371,6 +2586,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
    que fazem, com "Excluir o card" vizinho de "Atualizar". A grade dá largura
    IGUAL e quebra previsível; a nota diz o efeito antes do clique; o grupo
    separa o que lê, o que fecha dinheiro e o que desfaz. */
+/* 🆕 10/12 (Pagamento técnicos): pedido × ERP no card do técnico, e o aviso
+   do Preparar (resposta 8). */
+.pedido-tec { display: flex; flex-direction: column; gap: var(--e-1);
+  background: var(--acento-suave); border: var(--borda-fina) solid var(--acento-borda);
+  border-radius: var(--r-md); padding: var(--e-2) var(--e-3); }
+.pedido-tec__linha { display: flex; justify-content: space-between; gap: var(--e-2); margin: 0;
+  font-size: var(--txt-sm); white-space: nowrap; }
+.pedido-tec__barra { height: 8px; background: var(--superficie-3); border-radius: var(--r-full); overflow: hidden; }
+.pedido-tec__cheio { height: 100%; background: var(--acento); }
+.pedido-tec__conta { margin: 0; font-size: var(--txt-xs); color: var(--texto-fraco); }
+.prep-aviso { display: flex; flex-direction: column; gap: var(--e-2);
+  background: var(--aviso-suave); border: var(--borda-fina) solid var(--aviso-borda);
+  border-radius: var(--r-md); padding: var(--e-3); color: var(--aviso-texto); }
+.prep-aviso__titulo { margin: 0; font-weight: var(--peso-forte); }
+.prep-aviso__texto { margin: 0; font-size: var(--txt-sm); }
+.prep-aviso__lista { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--e-1); }
+.prep-aviso__item { display: flex; gap: var(--e-2); align-items: flex-start; font-size: var(--txt-sm); cursor: pointer; }
+.prep-aviso__acoes { display: flex; flex-wrap: wrap; gap: var(--e-2); }
 .acoes { display: flex; flex-direction: column; gap: var(--e-3);
          margin-top: var(--e-3); }
 .acoes__grupo { margin: 0; }
@@ -2535,7 +2768,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   border: var(--borda-fina) solid var(--borda-forte);
   border-left: 3px solid transparent;
   border-radius: var(--r-md);
-  box-shadow: var(--sombra-1);
+  /* 🆕 10/12, dele: mais sombra nas bordas do card (token). */
+  box-shadow: var(--sombra-card);
   text-align: left;
 }
 .card__abrir:hover { box-shadow: var(--sombra-2); }
@@ -2628,7 +2862,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
 .selo--verde { border-color: var(--ok); color: var(--ok); }
 .selo--amarelo { border-color: var(--aviso); color: var(--aviso); }
 .selo--laranja { border-color: var(--aviso); color: var(--aviso); }
-.selo--vermelho { border-color: var(--erro); color: var(--erro); }
+/* 🆕 10/12: vermelho SOBRE BRANCO com o token `--erro-texto` (#B91C1C) — o
+   `--erro` sobre fundo claro dava 4,27:1 e reprova. */
+.selo--vermelho {
+  border-color: var(--erro-borda); color: var(--erro-texto);
+  background: var(--superficie); font-weight: var(--peso-forte);
+}
 
 /* ⚠️ A `.pilula` do cabeçalho é DESTE componente, pelo mesmo motivo. */
 .pilula {
@@ -2762,6 +3001,100 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   text-transform: uppercase; letter-spacing: .04em;
 }
 .medida__valor { font-size: var(--txt-sm); font-weight: var(--peso-forte); }
+
+/* ==========================================================================
+   🆕 10/12 — MOCKUP APROVADO: os cards do Serviço dos técnicos
+   (https://claude.ai/artifact/H88WHogJJcQLYifzxnnFho). Card fechado com o
+   dinheiro em caixas; card aberto LARGO, em tabela, com as ações num rodapé
+   fixo.
+   ========================================================================== */
+.card__valores {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--e-1); width: 100%;
+}
+.card__valores--um { grid-template-columns: minmax(0, 1fr); }
+.card__valor {
+  display: flex; flex-direction: column; min-width: 0;
+  padding: var(--e-1) var(--e-2);
+  background: var(--superficie-2); border-radius: var(--r-md);
+}
+.card__valor-rotulo { font-size: var(--txt-xs); color: var(--texto-fraco); }
+.card__valor-rotulo::first-letter { text-transform: uppercase; }
+.card__valor-numero {
+  font-size: var(--txt-md); font-weight: var(--peso-forte);
+  color: var(--texto); white-space: nowrap;
+}
+.card__valor--difere { background: var(--aviso-suave); }
+.card__valor--difere .card__valor-rotulo,
+.card__valor--difere .card__valor-numero { color: var(--aviso-texto); }
+.card__selos { display: flex; flex-wrap: wrap; gap: var(--e-1); }
+.card__nomes {
+  font-size: var(--txt-xs); color: var(--texto-fraco);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.card__pe {
+  display: flex; justify-content: space-between; gap: var(--e-2); width: 100%;
+  padding-top: var(--e-1);
+  border-top: var(--borda-fina) solid var(--superficie-2);
+  font-size: var(--txt-xs); color: var(--texto-fraco);
+}
+
+/* 🚨 A CAIXA LARGA desta aba. A `.modal__caixa` da casa tem
+   `max-width: 420px` e vencia o `min(760px, 92vw)` acima. Classe própria:
+   os outros diálogos (curtos, de confirmar) continuam como estão. */
+.modal__caixa--tecnicos {
+  width: min(1180px, 94vw); max-width: none; max-height: 90vh;
+}
+
+/* O rodapé de ação FIXO: o que está marcado, quanto soma, e as ações. */
+.acoes--rodape {
+  position: sticky; bottom: 0; z-index: 1;
+  flex-direction: row; flex-wrap: wrap; align-items: flex-start;
+  padding: var(--e-3) 0 var(--e-1);
+  background: var(--superficie);
+  border-top: var(--borda-fina) solid var(--borda);
+}
+.acoes--rodape .acoes__grupo { flex: 1 1 260px; }
+.acoes__conta {
+  flex-basis: 100%; margin: 0;
+  font-size: var(--txt-sm); color: var(--texto);
+}
+
+/* A lista vira TABELA na caixa larga: uma OS por linha, a caixa de marcar na
+   própria linha. ⚠️ Mesmo DOM de antes (`display: contents` nas linhas
+   internas): os testes e o teclado continuam achando as mesmas peças. */
+.artefatos__cabeca { display: none; }
+@media (min-width: 900px) {
+  .modal__caixa--tecnicos .artefatos__cabeca,
+  .modal__caixa--tecnicos .artefato__marca {
+    display: grid;
+    grid-template-columns: 28px minmax(170px, 1.1fr) minmax(180px, 1.6fr)
+                           minmax(150px, 1.1fr) minmax(140px, 1.3fr) 110px;
+    column-gap: var(--e-3); align-items: center;
+  }
+  .modal__caixa--tecnicos .artefatos__cabeca {
+    padding: var(--e-1) 0;
+    background: var(--superficie-2); border-radius: var(--r-sm);
+    font-size: var(--txt-xs); font-weight: var(--peso-forte);
+    color: var(--texto-fraco);
+  }
+  .modal__caixa--tecnicos .artefato__corpo,
+  .modal__caixa--tecnicos .artefato__corpo > .card__linha { display: contents; }
+  .modal__caixa--tecnicos .artefato__corpo .card__ident { grid-column: 2; grid-row: 1; }
+  .modal__caixa--tecnicos .artefato__corpo .card__cliente { grid-column: 3; grid-row: 1; }
+  .modal__caixa--tecnicos .artefato__corpo .card__dado > .card__direita {
+    grid-column: 4; grid-row: 1; white-space: normal;
+  }
+  .modal__caixa--tecnicos .artefato__corpo .artefato__selos { grid-column: 5; grid-row: 1; }
+  .modal__caixa--tecnicos .artefato__corpo .card__direita--dado {
+    grid-column: 6; grid-row: 1; text-align: right;
+  }
+  .modal__caixa--tecnicos .artefatos--lote .artefato {
+    display: grid;
+    grid-template-columns: minmax(200px, 1fr) minmax(220px, 1.4fr) minmax(280px, 2fr);
+    column-gap: var(--e-3); align-items: center;
+  }
+}
 
 /* O rótulo do campo de data fica ao LADO, não em cima: numa linha de filtro,
    "de" e "até" em cima de cada campo dobram a altura da faixa. */

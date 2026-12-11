@@ -92,6 +92,22 @@
   font-size: var(--txt-lg);
 }
 .botao--icone.botao--pequeno { width: 30px; height: 30px; font-size: var(--txt-md); }
+/* 🆕 10/12 (validação mobile, medida num Chromium como iPhone): o botão
+   pequeno tem 28 px de altura -- 24 deles no E-mail e 10 nos Agendamentos,
+   pequenos demais para o dedo. SÓ em tela de toque ele cresce para 40 px; no
+   computador (mouse) nada muda. A Caixa já tinha a regra dela (44 px). */
+@media (hover: none) and (pointer: coarse) {
+  .botao--pequeno { min-height: 40px; }
+  .botao--icone.botao--pequeno { width: 40px; height: 40px; }
+  /* A segunda medida (10/12): o "?" da ajuda (22 px, em toda tela), o "×"
+     que tira alguém do "acompanhando" (11×14 px), as categorias do E-mail
+     (30 px) e a caixa de marcar (13 px). O desenho não muda; só a área de
+     toque cresce. */
+  .ajuda__gatilho { min-width: 36px; min-height: 36px; }
+  .chip__x { min-width: 32px; min-height: 32px; }
+  .email__categoria { min-height: 40px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+}
 
 /* ── modal ────────────────────────────────────────────────────────────────
    Caixa sobre a tela: confirmar algo que não se desfaz, ou escolher vários de

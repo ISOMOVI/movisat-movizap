@@ -34,6 +34,7 @@ import { api, ErroDeApi } from '../api/cliente.js'
    `util/baixar.js` existe porque o mesmo defeito apareceu em tres telas. */
 import { baixarArquivo } from '../util/baixar.js'
 import BalaoDeRecado from './BalaoDeRecado.vue'
+import GerarOsDoChamado from './GerarOsDoChamado.vue'
 import { sessao } from '../estado/sessao.js'
 
 const props = defineProps({
@@ -154,6 +155,14 @@ const lendo = ref(false)
 const erro = ref('')
 const perguntandoDesfecho = ref(false)
 const finalizando = ref(false)
+/* 🆕 10/12 (F14): o "Gerar OS" do Finalizar, na Operação. O `virou_os` é
+   gravado pelo SERVIDOR quando a OS nasce; aqui só se relê o card. */
+const gerandoOs = ref(false)
+async function aoGerarOs() {
+  perguntandoDesfecho.value = false
+  await carregarFicha()
+  emit('mudou')
+}
 const movendo = ref(false)
 const recado = ref('')
 const enviandoRecado = ref(false)
@@ -1125,11 +1134,22 @@ async function salvarRecado() {
                  ⚠️ A pergunta do Contratual (*"Há termo para gerar OS?"*) **não**
                  ganha o terceiro: lá a pergunta tem duas respostas e os dois
                  botões são o desenho dele de 23/11. -->
+            <!-- 🆕 10/12 (F14), dele: *"os itens da aba 'Chamados' depois de
+                 clicar no botão Finalizar, ao invés de perguntar se virou OS,
+                 trazer [...] 'Gerar OS'"*. SÓ NA OPERAÇÃO (`aba` vazia: é ela
+                 que monta este diálogo direto): o "Não resolvido" (que só
+                 MARCAVA `virou_os`) vira "Gerar OS", que abre o modal com as
+                 etapas do FPSL; nascida a OS, o servidor grava o `virou_os`.
+                 ⚠️ "Não atendido" fica: sem ele a coluna dele (02/12) não teria
+                 gesto que a alcançasse. Nas outras abas, nada muda. -->
             <span v-else class="desfecho__pergunta">
               <span class="desfecho__rotulo">Resolvido?</span>
               <button class="botao" type="button" :disabled="finalizando"
                       @click="finalizar('resolvido')">Resolvido</button>
-              <button class="botao botao--contorno" type="button"
+              <button v-if="!aba" class="botao botao--contorno" type="button"
+                      :disabled="finalizando"
+                      @click="gerandoOs = true">Gerar OS</button>
+              <button v-else class="botao botao--contorno" type="button"
                       :disabled="finalizando"
                       @click="finalizar('virou_os')">Não resolvido</button>
               <button class="botao botao--contorno" type="button"
@@ -1155,6 +1175,10 @@ async function salvarRecado() {
       </footer>
     </div>
   </div>
+    <!-- 🆕 10/12 (F14): o modal de gerar a OS de manutenção (Teleport para o
+         body, por cima deste card). -->
+    <GerarOsDoChamado v-if="gerandoOs" :card="card"
+                      @fechar="gerandoOs = false" @gerada="aoGerarOs" />
     <!-- ====== O MODAL DE COMPARAÇÃO DA FICHA DO TÉCNICO (04/12) ======
          🔵 *"um modal em tela pode rodar comparação no ato"*.
          🚨 ELE MOSTRA ANTES DE ESCREVER, e é o único caminho de escrita: o

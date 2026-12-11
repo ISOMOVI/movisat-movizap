@@ -152,6 +152,20 @@ const prioridadeDeExcecao = computed(() => {
 
 const ehExcecao = computed(() => paradoDemais.value || prioridadeDeExcecao.value)
 
+/* 🆕 10/12 (mockup aprovado): CADA DADO UMA VEZ.
+   · o resumo são as duas primeiras respostas do formulário, e a primeira
+     costuma ser o próprio nome da empresa -- que já está no topo do card;
+   · o chamado sem título mostra o formulário no BOTÃO, e a pílula da origem o
+     repetia logo abaixo. */
+const mesmo = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+const resumoSemCliente = computed(() => {
+  const r = props.card.resumo
+  if (!r) return ''
+  return String(r).split(' · ').filter((p) => !mesmo(p, props.card.cliente)).join(' · ')
+})
+const origemRepetida = computed(
+  () => !temOS.value && !props.card.titulo && !!props.card.formulario)
+
 const placas = computed(() => {
   const p = props.card.placas
   return Array.isArray(p) && p.length
@@ -311,7 +325,7 @@ defineExpose({ ehExcecao, temOS })
              formulário TEM OS **e** tem formulário, e o nome do formulário é
              justamente o que ela precisa mostrar. Trocar por `!temOS` escondia
              a origem exatamente no caso em que ela informa algo. -->
-        <span v-if="card.origem !== 'erp' && card.formulario"
+        <span v-if="card.origem !== 'erp' && card.formulario && !origemRepetida"
               class="pilula pilula--origem">{{ card.formulario }}</span>
 
         <span v-if="card.estado" class="etiqueta"
@@ -380,7 +394,7 @@ defineExpose({ ehExcecao, temOS })
 
     <!-- 🔵 O resumo das respostas do formulário, que é o que o card de chamado
          tem e a OS não. ⚠️ Fica no fim: é o campo mais comprido. -->
-    <p v-if="card.resumo" class="card__resumo">{{ card.resumo }}</p>
+    <p v-if="resumoSemCliente" class="card__resumo">{{ resumoSemCliente }}</p>
   </div>
 </template>
 
@@ -399,6 +413,8 @@ defineExpose({ ehExcecao, temOS })
   border-left: 3px solid transparent;
   border-radius: var(--r-md);
   background: var(--superficie);
+  /* 🆕 10/12, dele: mais sombra nas bordas do card (token `--sombra-card`). */
+  box-shadow: var(--sombra-card);
   text-align: left; cursor: pointer;
 }
 .card__abrir:hover { background: var(--superficie-2); }
@@ -447,9 +463,25 @@ defineExpose({ ehExcecao, temOS })
   color: var(--texto); white-space: nowrap; flex: none;
 }
 .card__dado { font-size: var(--txt-xs); color: var(--texto-fraco); }
-.card__etapa--parado { color: var(--aviso); font-weight: var(--peso-forte); }
-.card__prazo { display: inline-flex; align-items: center; gap: var(--e-1); }
-.card__prazo--atrasado { color: var(--erro); font-weight: var(--peso-forte); }
+/* 🆕 10/12 (mockup aprovado): o TEMPO e o PRAZO são selos, não frases
+   coloridas soltas. Neutro por padrão; âmbar parado demais; vermelho sobre
+   branco atrasado (`--erro-texto`, que passa de 4,5:1). */
+.card__etapa,
+.card__prazo {
+  display: inline-flex; align-items: center; gap: var(--e-1);
+  padding: 1px var(--e-2);
+  border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-full);
+  background: var(--superficie-2);
+}
+.card__etapa--parado {
+  color: var(--aviso-texto); font-weight: var(--peso-forte);
+  background: var(--aviso-suave); border-color: var(--aviso-borda);
+}
+.card__prazo--atrasado {
+  color: var(--erro-texto); font-weight: var(--peso-forte);
+  background: var(--superficie); border-color: var(--erro-borda);
+}
 .card__pistas { display: flex; flex-wrap: wrap; gap: var(--e-1); min-width: 0; }
 .card__alerta {
   font-size: var(--txt-xs); font-weight: var(--peso-forte); color: var(--erro);

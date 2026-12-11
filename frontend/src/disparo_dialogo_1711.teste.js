@@ -33,6 +33,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 const estado = {
   quadro: null, postado: [], respostaMover: null, respostaDisparo: null,
+  etapasTermo: null, avisoPrevisto: null, lidos: [],
 }
 
 vi.mock('../src/api/cliente.js', () => ({}))
@@ -42,6 +43,8 @@ vi.mock('./api/cliente.js', () => ({
       const c = String(caminho)
       if (c.includes('/checklist')) return { itens: [] }
       if (c.includes('/passagens')) return { passagens: [] }
+      if (c.includes('/etapas-com-termo')) return estado.etapasTermo ?? { etapas: [], porque: '' }
+      if (c.includes('/aviso-previsto')) { estado.lidos.push(c); return estado.avisoPrevisto ?? { vai_falhar: false, telefone: null, etapas: [] } }
       if (c.includes('/ficha')) {
         return { observacoes: [], prioridades: {}, campos: {},
                  campos_da_etapa: {} }
@@ -144,6 +147,9 @@ beforeEach(() => {
   estado.quadro = quadro({ 38: [card()] })
   estado.postado = []
   estado.respostaDisparo = null
+  estado.etapasTermo = null
+  estado.avisoPrevisto = null
+  estado.lidos = []
   estado.respostaMover = {
     ok: true,
     passagem_id: 55,
@@ -480,6 +486,117 @@ describe('D2 — a caixa que diz POR QUE não enviou', () => {
   })
 })
 
+/* 🆕 10/12, dele: *"o objetivo é que se tiver erro, saibamos já e que o operador
+   também tenha informações se ele mesmo pode arrumar ou me chamar"*. A caixa
+   diz QUEM resolve e COMO, com o texto do servidor (a classificação mora lá). */
+describe('quem resolve (10/12)', () => {
+  it('causa do OPERADOR: "Você pode resolver" e o como', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'a OS nao tem telefone.', causa: 'telefone',
+                 quem_resolve: 'operador', como: 'Corrija o telefone de contato na OS.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    expect(tela.text()).toContain('Você pode resolver.')
+    expect(tela.text()).toContain('Corrija o telefone de contato na OS.')
+    expect(tela.text()).not.toContain('Precisa do Iago.')
+  })
+
+  it('causa do IAGO: "Precisa do Iago" e diz se ele já foi avisado', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'nao consegui ler a OS.', causa: 'ficha',
+                 quem_resolve: 'iago', como: 'O FPSL não respondeu agora.', iago_avisado: true },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    expect(tela.text()).toContain('Precisa do Iago.')
+    expect(tela.text()).toContain('O FPSL não respondeu agora.')
+    expect(tela.text()).toContain('O Iago já recebeu este aviso pelo WhatsApp.')
+  })
+
+  it('🚨 a frase fixa "Corrija a OS" saiu: ela mentia quando a causa era do Iago', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'sem canal.', causa: 'sem_canal',
+                 quem_resolve: 'iago', como: 'Chame o Iago: o WhatsApp está desconectado.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    expect(tela.text()).not.toContain('Corrija a OS e mova o card de novo')
+  })
+})
+
+/* 🆕 10/12, preventivos 2 e 6 (dele): o "?" com o porquê, e o "Tentar de novo"
+   quando o FPSL não respondeu, com limite e espera controlados pelo servidor. */
+describe('preventivos 2 e 6 (10/12)', () => {
+  const tentar = (tela) => tela.findAll('button').find((b) => b.text().startsWith('Tentar de novo'))
+
+  it('o "?" mostra o porquê que veio do servidor', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'sem telefone.', causa: 'telefone',
+                 quem_resolve: 'operador', como: 'Corrija o telefone.',
+                 porque: 'O aviso vai para o telefone de contato da OS.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    expect(tela.text()).not.toContain('O aviso vai para o telefone de contato da OS.')
+    await tela.find('button[aria-label="Por que isso acontece?"]').trigger('click')
+    expect(tela.text()).toContain('O aviso vai para o telefone de contato da OS.')
+  })
+
+  it('"Tentar de novo" só existe quando o FPSL não respondeu', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'sem telefone.', causa: 'telefone',
+                 quem_resolve: 'operador', como: 'Corrija o telefone.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    expect(tentar(tela)).toBeFalsy()
+  })
+
+  it('o FPSL voltou: a caixa vira a PERGUNTA de sempre, sem mover de novo', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'nao li a OS.', causa: 'ficha',
+                 quem_resolve: 'iago', como: 'O FPSL não respondeu agora.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    estado.respostaDisparo = { pergunta: true, passagem_id: 55, texto: TEXTO,
+                               telefone: '+5518998116168', destinatario: 'o contato da OS' }
+    const movidosAntes = estado.postado.filter(([c]) => c.includes('/mover')).length
+    await tentar(tela).trigger('click')
+    await flushPromises()
+    expect(estado.postado.some(([c, b]) => c.endsWith('/disparo/tentar-de-novo') && b.passagem_id === 55)).toBe(true)
+    expect(estado.postado.filter(([c]) => c.includes('/mover')).length).toBe(movidosAntes)
+    expect(tela.text()).toContain('Deseja enviar aviso ao cliente?')
+    expect(tela.text()).not.toContain('Não enviei o aviso ao cliente')
+  })
+
+  it('sem tentativas: o botão some e a caixa diz que o Iago foi avisado', async () => {
+    estado.respostaMover = {
+      ok: true, passagem_id: 55,
+      disparo: { pergunta: false, motivo: 'nao li a OS.', causa: 'ficha',
+                 quem_resolve: 'iago', como: 'O FPSL não respondeu agora.' },
+    }
+    const tela = await montar()
+    await moverPeloModal(tela)
+    estado.respostaDisparo = { pergunta: false, causa: 'ficha', quem_resolve: 'iago',
+                               restam: 0, espera_s: 0, passagem_id: 55,
+                               como: 'Tentei 3 vezes e o FPSL não respondeu. Parei de tentar. Chame o Iago.',
+                               iago_avisado: true }
+    await tentar(tela).trigger('click')
+    await flushPromises()
+    expect(tentar(tela)).toBeFalsy()
+    expect(tela.text()).toContain('Parei de tentar')
+    expect(tela.text()).toContain('O Iago já recebeu este aviso pelo WhatsApp.')
+  })
+})
+
 describe('os avisos que vão JUNTO com a mensagem', () => {
   it('🚨 a mensagem sai, e a tela diz o que falta nela', async () => {
     /* ⚠️ O caso do código de transporte: a etapa usa a chave, a OS está sem
@@ -496,5 +613,48 @@ describe('os avisos que vão JUNTO com a mensagem', () => {
     expect(tela.text()).toContain('codigo de transporte')
     /* E continua podendo enviar: é aviso, não bloqueio. */
     expect(botao(tela, 'Enviar').attributes('disabled')).toBeUndefined()
+  })
+})
+
+/* 🆕 10/12, preventivo 5 (dele): o aviso ao cliente vai falhar — dito ANTES de
+   mover (card aberto) e "sem termo" no quadro, com o "?" do porquê. */
+describe('preventivo 5 (10/12)', () => {
+  it('"sem termo" no quadro só quando alguma etapa ligada EXIGE o termo', async () => {
+    estado.etapasTermo = { etapas: [251], porque: 'Algumas etapas usam o termo.' }
+    const tela = await montar()
+    expect(tela.find('.card__sem-termo').exists()).toBe(true)
+    expect(tela.find('.card__sem-termo').attributes('title')).toContain('usam o termo')
+  })
+
+  it('sem etapa que exija o termo, o quadro não acusa nada', async () => {
+    estado.etapasTermo = { etapas: [], porque: '' }
+    const tela = await montar()
+    expect(tela.find('.card__sem-termo').exists()).toBe(false)
+  })
+
+  it('o card aberto diz que o aviso NÃO vai sair, e o "?" explica', async () => {
+    estado.avisoPrevisto = { vai_falhar: true, telefone: null,
+                             etapas: [{ situacao_id: 251, nome: 'Configurar equipamentos e Sistemas',
+                                        faltando: ['{{Termo}}'] }],
+                             porque_dado: 'A mensagem desta etapa usa um dado da OS.' }
+    const tela = await montar()
+    await tela.find('.card__abrir').trigger('click')
+    await flushPromises()
+    const caixa = tela.find('.painel__aviso-previsto')
+    expect(caixa.exists()).toBe(true)
+    expect(caixa.text()).toContain('O aviso ao cliente não vai sair')
+    expect(caixa.text()).toContain('Configurar equipamentos e Sistemas')
+    expect(caixa.text()).not.toContain('A mensagem desta etapa usa um dado da OS.')
+    await caixa.find('button[aria-label="Por que isso acontece?"]').trigger('click')
+    expect(tela.find('.painel__aviso-previsto').text()).toContain('A mensagem desta etapa usa um dado da OS.')
+    expect(estado.lidos.some((c) => c.startsWith('/api/paineis/operacao/aviso-previsto?numero_os=17056'))).toBe(true)
+    expect(estado.postado.some(([c]) => c.includes('aviso-previsto'))).toBe(false)
+  })
+
+  it('aviso que vai sair: nenhum selo no card aberto', async () => {
+    const tela = await montar()
+    await tela.find('.card__abrir').trigger('click')
+    await flushPromises()
+    expect(tela.find('.painel__aviso-previsto').exists()).toBe(false)
   })
 })

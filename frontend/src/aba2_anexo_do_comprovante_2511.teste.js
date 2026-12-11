@@ -110,12 +110,12 @@ async function abrirOModalDoComprovante(tela) {
   await card.find('button.card__abrir').trigger('click')
   await flushPromises()
   const botao = tela.findAll('button').find(
-    (b) => b.text().includes('Comprovante') || b.text().includes('comprovante'))
+    (b) => b.text().includes('Recibo') || b.text().includes('recibo'))
   expect(botao, 'o botão do comprovante tem de existir no card aberto').toBeTruthy()
   await botao.trigger('click')
   await flushPromises()
   const modal = tela.findAll('.modal').find(
-    (m) => m.text().includes('Comprovante da OS'))
+    (m) => m.text().includes('Recibo da OS'))
   expect(modal, 'o modal do comprovante tem de abrir').toBeTruthy()
   return modal
 }
@@ -155,6 +155,15 @@ beforeEach(() => {
 })
 
 describe('o anexo do comprovante', () => {
+  /* 🆕 10/12, dele: o documento que o técnico envia "não é comprovante, deve
+     ser: 'Recibo'". Nenhum texto visível do modal diz comprovante. */
+  it('o modal diz Recibo, nunca comprovante', async () => {
+    const tela = await abrirATela()
+    const modal = await abrirOModalDoComprovante(tela)
+    expect(modal.text()).toContain('Recibo da OS')
+    expect(modal.text()).not.toMatch(/comprovante/i)
+  })
+
   it('o campo do valor NÃO existe antes do anexo', async () => {
     const tela = await abrirATela()
     const modal = await abrirOModalDoComprovante(tela)
@@ -195,8 +204,8 @@ describe('o anexo do comprovante', () => {
     const abriu = vi.fn()
     entrada.element.click = abriu
     const botao = modal.findAll('button').find(
-      (b) => b.text().includes('Anexar comprovante'))
-    expect(botao, 'o botão "Anexar comprovante" tem de existir').toBeTruthy()
+      (b) => b.text().includes('Anexar recibo'))
+    expect(botao, 'o botão "Anexar recibo" tem de existir').toBeTruthy()
     await botao.trigger('click')
     expect(abriu).toHaveBeenCalledTimes(1)
   })

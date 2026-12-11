@@ -182,3 +182,8 @@ disparos, 0 mensagens de etapa pendentes, 0 eventos sem processar.
   - 1 conversa mostrava `557599243794` (jid antigo, sem o 9) como nome: limpo.
   - `importar_historico.py` corrigido: `@lid` sem par não vira telefone; nome só-número não vira nome. Ao vivo: 0 casos (o webhook traz o par).
 - Avisos das respostas recusadas: enviados às 11:45 por sala direta (5 atendentes). Fila e vigia: 28 verdes.
+
+## 🆕 10/12/2026 (noite) — o aviso dizia "enviado" sem ter enviado; mídia sem arquivo
+
+- 🚨 `conversas.iniciar_conversa` RECUSA SEM LEVANTAR (`{"ok": False, ...}`: sem WhatsApp, trava de ritmo, número inválido). `disparo_etapa.enviar_preparado` não olhava o `ok` e devolvia "enviou": **4 cards disseram "aviso enviado" sem mensagem** (OS 17189, 17190, 17192 em 03/12; 17192 em 10/12 09:17). Os dublês dos testes devolviam `{"conversa_id": 1}` — o sucesso REAL é `{"ok": True, "conversa_id": ...}` —, por isso nada ficava vermelho. Agora a recusa vira `_falha_envio`: sem WhatsApp → "telefone" (operador corrige); trava de ritmo → `trava_ritmo` (operador espera e usa "Tentar de novo"); o resto → "envio". Teste `tests/teste_envio_recusado_1012.py`. Achado ao mandar de verdade para a Velasco (o telefone da ficha dela, final 8157, não tem WhatsApp).
+- A Evolution às vezes manda a mídia do cliente SEM `message.base64` (um PDF de 1,9 MB duas vezes em 10/12; 8 em 08/12) e o painel gravava a mensagem sem o arquivo, calado. Agora `conversas.processar_pendentes` anota e, DEPOIS do lote e fora da transação, chama `rebaixar_midia.buscar_agora` (`getBase64FromMediaMessage`, só leitura). As 10 foram recuperadas. Teste `tests/teste_midia_sem_base64_1012.py`; o `teste_conversas` tem dublê na borda. Conferir: mídia de entrada com `midia_id IS NULL` nos últimos 7 dias = 0.

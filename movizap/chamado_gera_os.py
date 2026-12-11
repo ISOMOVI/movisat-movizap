@@ -1,0 +1,266 @@
+"""O chamado da Operação vira OS de MANUTENÇÃO pelo próprio MoviZap (10/12/2026).
+
+🔵 Dele: *"os itens da aba 'Chamados' depois de clicar no botão Finalizar, ao
+invés de perguntar se virou OS, trazer [...] 'Gerar OS' e ao clicar, permite
+gerar as funções de 'Manutenção com troca de tecnologia', 'Manutenção com
+troca' e 'Manutenção no local' do FPSL -- o objetivo será 'converter' os dados
+possíveis à função e em um modal na tela conforme as etapas do FPSL, o operador
+criar a OS [...] ao gerar a OS, as regras são as mesmas e validações também"*.
+
+🚨 A REGRA NÃO É COPIADA: o modal fala com as MESMAS rotas que a tela
+"Operações" do FPSL usa (`/painel/api/operacoes/...`), pela ponte das telas
+(`ponte_painel_fpsl.repassar`, `X-Ponte-Key` + quem age). Clonar a geração
+seria ter duas regras que divergem na primeira mudança de uma delas -- ele
+mesmo deu a opção ("se quiser, pode aproveitar a função do FPSL").
+
+🚨 LISTA FECHADA DE ROTAS E DE PERFIS. A ponte das telas deixa as operações do
+FPSL fora de alcance de propósito; aqui entram SÓ as rotas das 4 etapas e SÓ os
+3 perfis de manutenção. Perfil de contrato (que gera FINANCEIRA) não passa, nem
+no lote nem na prévia nem na geração, nem por um lote aberto com outro perfil.
+
+⚠️ O card nasce pelo mapa da etapa inicial (F11), como qualquer OS do FPSL.
+Gerada a OS, o chamado é finalizado como "Virou OS" e o número fica num
+recado do próprio chamado.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+from . import banco, pipeline, ponte_painel_fpsl
+
+log = logging.getLogger("movizap.chamado_gera_os")
+
+ABA = pipeline.ABA_DA_OPERACAO          # "PNL_1.1": os chamados moram aqui
+PERFIS = ("manutencao_upgrade", "manutencao_troca", "manutencao_local")
+
+# (método, rota relativa a /painel/api/operacoes/) -- as 4 etapas do FPSL
+LEITURAS = {"perfis", "cliente", "placas/do-cliente", "modelos", "prioridades",
+            "servicos/buscar"}
+ESCRITAS = {"lote", "placas/uma", "os/previa"}   # "os/gerar" tem rota própria
+_LOTE = re.compile(r"^lote/[A-Za-z0-9_-]{1,80}$")
+
+
+class Fechado(Exception):
+    """Rota fora da lista: 404."""
+
+
+class Recusado(Exception):
+    """Pedido que a lista de perfis não admite, ou card que não pode: 422."""
+
+
+# ── a porta ───────────────────────────────────────────────────────────────
+def card_da_operacao(card_id: int) -> dict:
+    """O chamado, se ele pode gerar OS: da aba da Operação e sem desfecho."""
+    card = banco.um(
+        """SELECT c.id, c.aba_id, c.solicitacao_id, c.cliente_id, c.desfecho,
+                  c.titulo, a.codigo_tela
+             FROM pipeline_card c JOIN painel_aba a ON a.id = c.aba_id
+            WHERE c.id = %s""", (int(card_id),))
+    if not card:
+        raise Recusado("Este chamado não existe.")
+    if card["codigo_tela"] != ABA:
+        raise Recusado("Só os chamados da Operação geram OS por aqui.")
+    if card["desfecho"]:
+        raise Recusado("Este chamado já foi finalizado.")
+    return card
+
+
+def conferir_rota(metodo: str, sub: str) -> str:
+    sub = (sub or "").strip("/")
+    if ".." in sub:
+        raise Fechado(sub)
+    if metodo == "GET" and (sub in LEITURAS or _LOTE.match(sub)):
+        return sub
+    if metodo == "POST" and sub in ESCRITAS:
+        return sub
+    raise Fechado(sub)
+
+
+def _corpo_json(corpo: bytes) -> dict:
+    try:
+        d = json.loads(corpo or b"{}")
+    except ValueError as e:
+        raise Recusado("Pedido ilegível.") from e
+    if not isinstance(d, dict):
+        raise Recusado("Pedido ilegível.")
+    return d
+
+
+def conferir_perfil(perfil) -> None:
+    if perfil not in PERFIS:
+        raise Recusado("Por aqui só se geram as três manutenções.")
+
+
+def perfil_do_lote(usuario: dict, lote: str) -> str | None:
+    r = _fpsl(usuario, "GET", f"lote/{lote}", "", b"", None)
+    if r.status_code != 200:
+        return None
+    try:
+        return ((r.json() or {}).get("lote") or {}).get("perfil")
+    except ValueError:
+        return None
+
+
+def conferir_corpo(usuario: dict, sub: str, corpo: bytes) -> None:
+    """O que vai no corpo também passa pela lista de perfis."""
+    if sub in ("lote", "os/previa", "os/gerar"):
+        conferir_perfil(_corpo_json(corpo).get("perfil"))
+    if sub in ("placas/uma", "os/previa", "os/gerar"):
+        lote = _corpo_json(corpo).get("lote")
+        if sub != "os/previa" or lote:
+            if not lote or perfil_do_lote(usuario, str(lote)) not in PERFIS:
+                raise Recusado("Esta rodada não é de manutenção.")
+
+
+# ── a borda (o teste troca SÓ isto) ───────────────────────────────────────
+def _fpsl(usuario, metodo, sub, query, corpo, tipo):
+    return ponte_painel_fpsl.repassar(usuario, metodo, "operacoes/" + sub,
+                                      query, corpo, tipo)
+
+
+def repassar(usuario: dict, metodo: str, sub: str, query: str,
+             corpo: bytes, tipo: str | None):
+    sub = conferir_rota(metodo, sub)
+    if metodo == "POST":
+        conferir_corpo(usuario, sub, corpo)
+    r = _fpsl(usuario, metodo, sub, query, corpo, tipo)
+    if sub == "perfis" and r.status_code == 200:
+        # só os três -- a lista e a ordem vêm do FPSL, o recorte é daqui
+        d = r.json() or {}
+        return 200, {"perfis": [p for p in d.get("perfis", [])
+                                if p.get("id") in PERFIS]}
+    return r.status_code, r
+
+
+# ── a conversão do chamado ────────────────────────────────────────────────
+_PLACA = re.compile(r"\b([A-Z]{3})-?(\d[A-Z0-9]\d{2})\b")
+
+
+def _primeiro(v) -> str:
+    if isinstance(v, list):
+        v = v[0] if v else ""
+    return str(v or "").strip()
+
+
+def _so_digitos(v: str) -> str:
+    return re.sub(r"\D", "", v or "")
+
+
+def placas_do_texto(texto: str) -> list[str]:
+    vistas: list[str] = []
+    for a, b in _PLACA.findall((texto or "").upper()):
+        p = a + b
+        if p not in vistas:
+            vistas.append(p)
+    return vistas
+
+
+def converter(card: dict, cliente: dict | None, respostas: list[dict],
+              telefone: str | None = None) -> dict:
+    """O que o chamado já sabe, no formato das etapas do FPSL.
+
+    Só o que dá para converter com certeza; o resto o operador completa no
+    modal, e quem valida é o FPSL.
+    """
+    por_chave: dict[str, str] = {}
+    for r in respostas or []:
+        chave = str(r.get("nosso_nome") or r.get("nome") or "").lower()
+        valor = _primeiro(r.get("valor"))
+        if chave and valor:
+            por_chave[chave] = valor
+
+    def achar(*pedacos, evitar=()) -> str:
+        for chave, valor in por_chave.items():
+            if any(p in chave for p in pedacos) and not any(e in chave for e in evitar):
+                return valor
+        return ""
+
+    documento = _so_digitos((cliente or {}).get("documento") or "")
+    if len(documento) not in (11, 14):
+        documento = _so_digitos(achar("cnpj")) or _so_digitos(achar("cpf"))
+    placas: list[str] = []
+    for chave, valor in por_chave.items():
+        if "placa" in chave:
+            for p in placas_do_texto(valor):
+                if p not in placas:
+                    placas.append(p)
+    descricao = achar("descri", "problema", "defeito", "relato", "mensagem",
+                      "observ", "ocorr", "motivo")
+    for p in placas_do_texto(descricao):
+        if p not in placas:
+            placas.append(p)
+    contato = " ".join(x for x in (achar("nome-do-responsavel", "responsavel", evitar=("sobrenome",)),
+                                   achar("sobrenome")) if x).strip()
+    fone = telefone or achar("whatsapp", "celular", "telefone")
+    linhas = [f"Chamado #{card['id']}" + (f" — {card['titulo']}" if card.get("titulo") else "")]
+    if contato or fone:
+        linhas.append("Contato: " + " · ".join(x for x in (contato, fone) if x))
+    if descricao:
+        linhas.append(descricao)
+    return {
+        "card_id": card["id"],
+        "documento": documento,
+        "cliente_nome": (cliente or {}).get("nome") or achar("razao-social") or "",
+        "harmonit_id": (cliente or {}).get("harmonit_id"),
+        "placas": placas,
+        "observacao": "\n".join(linhas)[:1500],
+        "perfis": list(PERFIS),
+    }
+
+
+def dados_do_chamado(card_id: int) -> dict:
+    from . import formularios
+    card = card_da_operacao(card_id)
+    cliente = None
+    if card.get("cliente_id"):
+        cliente = banco.um("SELECT nome, documento, harmonit_id FROM cliente "
+                           "WHERE id = %s", (card["cliente_id"],))
+    respostas = []
+    if card.get("solicitacao_id"):
+        respostas = (formularios.uma(card["solicitacao_id"]) or {}).get("respostas") or []
+    return converter(card, cliente, respostas)
+
+
+# ── a geração ─────────────────────────────────────────────────────────────
+def gerar(card_id: int, usuario: dict, corpo: bytes) -> tuple[int, dict]:
+    """Gera as OS no FPSL e, se alguma nasceu, finaliza o chamado.
+
+    🚨 O "Virou OS" só é gravado com OS NASCIDA (ok e com número). Se todas
+    falharam, o chamado fica como estava -- o operador corrige e tenta de novo.
+    """
+    card = card_da_operacao(card_id)
+    conferir_corpo(usuario, "os/gerar", corpo)
+    r = _fpsl(usuario, "POST", "os/gerar", "", corpo, "application/json")
+    try:
+        d = r.json()
+    except ValueError:
+        d = {"detail": "O FPSL respondeu sem conteúdo legível."}
+    if r.status_code != 200:
+        return r.status_code, d
+    nascidas = [c for c in (d.get("criadas") or [])
+                if c.get("ok") and c.get("numero_ordem")]
+    d["chamado_finalizado"] = False
+    if not nascidas:
+        return 200, d
+    numeros = ", ".join(f"nº {c['numero_ordem']}" for c in nascidas)
+    rotulo = {"manutencao_upgrade": "Manutenção com Upgrade de tecnologia",
+              "manutencao_troca": "Manutenção com troca",
+              "manutencao_local": "Manutenção no local"}.get(
+                  _corpo_json(corpo).get("perfil"), "Manutenção")
+    try:
+        pipeline.finalizar(card_id, "virou_os", atendente_id=usuario.get("id"))
+        d["chamado_finalizado"] = True
+    except Exception:  # noqa: BLE001 -- a OS já nasceu; o card se resolve à mão
+        log.exception("chamado %s: OS %s nasceu e o finalizar falhou", card_id, numeros)
+    if card.get("solicitacao_id"):
+        banco.executar(
+            "INSERT INTO os_observacao (solicitacao_id, texto, atendente_id) "
+            "VALUES (%s, %s, %s)",
+            (card["solicitacao_id"], f"OS gerada por este chamado: {numeros} ({rotulo}).",
+             usuario.get("id")))
+    d["os_geradas"] = [c["numero_ordem"] for c in nascidas]
+    log.info("chamado %s virou OS %s (%s) por %s", card_id, numeros, rotulo,
+             usuario.get("nome"))
+    return 200, d

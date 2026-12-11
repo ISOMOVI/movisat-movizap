@@ -588,13 +588,16 @@ _CAMPOS = (
     "a.harmonit_erro, a.cep, a.logradouro, a.numero, a.bairro, a.cidade, "
     "a.uf, a.complemento, a.endereco_os_em, a.endereco_os_erro, "
     "c.nome AS tecnico_nome, at.nome AS criado_por_nome, "
-    "o.numero AS orcamento_numero"
+    "o.numero AS orcamento_numero, "
+    # 🆕 10/12 (migração 143): a anotação "Concluir" do "Precisa de você".
+    "a.concluido_em, ac.nome AS concluido_por_nome"
 )
 _DE = (
     "  FROM agendamento a "
     "  LEFT JOIN contato c ON c.id = a.tecnico_contato_id "
     "  LEFT JOIN atendente at ON at.id = a.criado_por "
     "  LEFT JOIN orcamento o ON o.id = a.orcamento_id "
+    "  LEFT JOIN atendente ac ON ac.id = a.concluido_por "
 )
 
 
@@ -703,6 +706,43 @@ def desmarcar_visto(agendamento_id: int, atendente_id: int) -> bool:
         "DELETE FROM agendamento_visto "
         " WHERE agendamento_id = %s AND atendente_id = %s",
         (agendamento_id, atendente_id)) > 0
+
+
+def concluir(agendamento_id: int, atendente_id: int | None) -> dict | None:
+    """🆕 10/12, dele: *"botão de concluir (...) é só uma anotação mesmo"*.
+
+    🚨 NÃO É ESTADO. Não toca em `estado`, não vai ao Harmonit e não fala com
+    o cliente: só tira o compromisso da faixa "Precisa de você".
+
+    ⚠️ DO COMPROMISSO, NÃO DA PESSOA (o oposto do "Visto"): a faixa é trabalho
+    da equipe. E a PRIMEIRA marca vale -- concluir de novo não troca quem nem
+    quando, pelo mesmo motivo do visto: o selo diz quem resolveu.
+
+    Devolve a marca que VALE, ou None se o compromisso não existe.
+    """
+    if not banco.um("SELECT id FROM agendamento WHERE id = %s",
+                    (agendamento_id,)):
+        return None
+    banco.executar(
+        "UPDATE agendamento SET concluido_em = now(), concluido_por = %s "
+        " WHERE id = %s AND concluido_em IS NULL",
+        (atendente_id, agendamento_id))
+    return _marca_de_concluido(agendamento_id)
+
+
+def desfazer_concluido(agendamento_id: int) -> bool:
+    """Volta ao "não concluído". `False` quando não havia marca -- e a rota
+    responde 200 igual: desfeito é o estado que a pessoa queria."""
+    return banco.executar(
+        "UPDATE agendamento SET concluido_em = NULL, concluido_por = NULL "
+        " WHERE id = %s AND concluido_em IS NOT NULL", (agendamento_id,)) > 0
+
+
+def _marca_de_concluido(agendamento_id: int) -> dict | None:
+    return banco.um(
+        "SELECT a.concluido_em, ac.nome AS concluido_por_nome "
+        "  FROM agendamento a LEFT JOIN atendente ac ON ac.id = a.concluido_por "
+        " WHERE a.id = %s", (agendamento_id,))
 
 
 def por_id(agendamento_id: int) -> dict | None:

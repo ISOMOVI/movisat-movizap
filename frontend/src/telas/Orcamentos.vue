@@ -33,6 +33,8 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
 import { codigosPermitidos } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import EditarOrcamento from '../componentes/EditarOrcamento.vue'
+import { useRoute } from 'vue-router'
 
 const dados = ref({ itens: [], total: 0, paginas: 1, soma: '0,00' })
 const filtros = ref({ tecnicos: [], atendentes: [] })
@@ -87,7 +89,18 @@ function buscar() {
 
 watch(pagina, carregar)
 
+/* 🆕 10/12: editar (mesmo número, versão + 1, reenvia ao técnico). A trava e o
+   histórico vêm do servidor. Quem pode: quem pode emitir (`ATD_1.2`). O modal do
+   técnico chega aqui por `?editar=<id>` e o "Ver todos" por `?tecnico_contato_id=`. */
+const route = useRoute()
+const editando = ref(null)
+function abrirEditar(o) { editando.value = o.id }
+function aoSalvar() { carregar() }
+
 onMounted(async () => {
+  const q = route?.query || {}
+  if (q.tecnico_contato_id) tecnicoId.value = String(q.tecnico_contato_id)
+  if (q.editar && Number(q.editar) > 0) editando.value = Number(q.editar)
   try {
     filtros.value = await api.get('/api/orcamentos/filtros')
   } catch {
@@ -196,16 +209,17 @@ function data(iso) {
       </div>
     </header>
 
-    <!-- 🚨 O QUE ESTA ABA NÃO FAZ, ESCRITO. Orçamento emitido não muda de
-         conteúdo, e isso é regra do documento, não falta de botão. Sem esta
-         frase, a aba parece uma tela incompleta. -->
+    <!-- 🆕 10/12: a regra mudou (dele) -- orçamento se EDITA enquanto as OS dele
+         estão na 1ª etapa do fechamento dos técnicos; depois disso, trava. A
+         frase antiga ("aqui não se edita") viraria tela que mente (`M12`). -->
     <p class="aviso aviso--info orc__regra">
       <i class="bi bi-info-circle aviso__icone" aria-hidden="true"></i>
       <span>
-        Orçamento emitido não muda de conteúdo: aqui não se edita nem se emite.
-        O que saiu errado se <strong>cancela</strong>, com motivo, e continua no
-        histórico. Para emitir, abra a conversa do técnico e use <em>Agendar</em>.
-        A numeração fica em Configuração › Orçamento.
+        <strong>Editar</strong> mantém o número, gera uma nova versão e reenvia o PDF
+        ao técnico — só enquanto as OS dele estão na 1ª etapa do fechamento dos
+        técnicos. O que saiu errado também se <strong>cancela</strong>, com motivo.
+        Tudo fica no histórico. Para emitir, abra a conversa do técnico e use
+        <em>Agendar</em>. A numeração fica em Configuração › Orçamento.
       </span>
     </p>
 
@@ -385,6 +399,14 @@ function data(iso) {
                 <span v-else class="apagado pequeno">sem PDF</span>
                 <button
                   v-if="podeCancelar && !o.cancelado_em"
+                  class="botao botao--pequeno botao--contorno orc__editar"
+                  type="button"
+                  @click="abrirEditar(o)"
+                >
+                  editar
+                </button>
+                <button
+                  v-if="podeCancelar && !o.cancelado_em"
                   class="botao botao--pequeno botao--fantasma orc__cancelar"
                   type="button"
                   @click="abrirCancelar(o)"
@@ -428,6 +450,9 @@ function data(iso) {
         </button>
       </nav>
     </section>
+
+    <EditarOrcamento v-if="editando" :orcamento-id="editando"
+                     @fechar="editando = null" @salvo="aoSalvar" />
 
     <!-- 🆕 09/12 (M9): o motivo é obrigatório; o botão só liga com texto. -->
     <div v-if="cancelando" class="orc__fundo" @click.self="fecharCancelar">
@@ -490,6 +515,7 @@ function data(iso) {
 .orc__cancelado td { opacity: .72; }
 .orc__riscado { text-decoration: line-through; }
 .orc__cancelar { margin-top: var(--e-2); }
+.orc__editar { margin-top: var(--e-2); margin-right: var(--e-1); }
 .orc__fundo {
   position: fixed; inset: 0; z-index: var(--z-flutuante);
   background: rgba(15, 23, 42, .35);

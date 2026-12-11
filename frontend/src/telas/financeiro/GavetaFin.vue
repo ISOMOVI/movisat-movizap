@@ -3,6 +3,12 @@
    A gaveta da ficha das telas do Financeiro (09/12/2026) -- o `criarGaveta` do
    `grade.js` do FPSL em Vue: abre ao lado, fecha no fundo, no × e no Esc.
    Abas opcionais (`abas` + `v-model:aba`), como o `criarAbas` de lá.
+
+   🆕 10/12, dele: *"ao clicar em abrir não dá pra voltar, só se fechar"*. Com
+   `voltar` (o rótulo de onde se veio), o topo ganha "Voltar" e a gaveta emite
+   `voltar`; quem sabe para onde volta é a tela.
+   🚨 10/12: a aba ativa usava `--acento-texto`, que é BRANCO (texto POR CIMA do
+   acento) -- sobre o fundo claro, o nome da aba de entrada sumia.
    ============================================================================ */
 import { onMounted, onUnmounted } from 'vue'
 
@@ -13,8 +19,10 @@ const props = defineProps({
   /* [{ id, rotulo }] */
   abas: { type: Array, default: () => [] },
   aba: { type: String, default: '' },
+  /* rótulo de onde se veio; vazio = sem "Voltar" */
+  voltar: { type: String, default: '' },
 })
-const emit = defineEmits(['fechar', 'update:aba'])
+const emit = defineEmits(['fechar', 'update:aba', 'voltar'])
 
 function tecla(e) { if (e.key === 'Escape' && props.aberta) emit('fechar') }
 onMounted(() => document.addEventListener('keydown', tecla))
@@ -25,7 +33,11 @@ onUnmounted(() => document.removeEventListener('keydown', tecla))
   <div v-if="aberta" class="gaveta-fin__fundo" @click="emit('fechar')"></div>
   <aside v-if="aberta" class="gaveta-fin" aria-label="Ficha">
     <header class="gaveta-fin__topo">
-      <div>
+      <button v-if="voltar" type="button" class="botao botao--contorno botao--pequeno gaveta-fin__voltar"
+              :aria-label="'Voltar para ' + voltar" @click="emit('voltar')">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar
+      </button>
+      <div class="gaveta-fin__nome">
         <h2 class="gaveta-fin__titulo">{{ titulo }}</h2>
         <div v-if="sub" class="gaveta-fin__sub">{{ sub }}</div>
       </div>
@@ -76,6 +88,8 @@ onUnmounted(() => document.removeEventListener('keydown', tecla))
   background: var(--superficie);
   border-bottom: var(--borda-fina) solid var(--borda);
 }
+.gaveta-fin__nome { flex: 1; min-width: 0; }
+.gaveta-fin__voltar { flex: none; }
 .gaveta-fin__titulo { margin: 0; font-size: var(--txt-lg); }
 .gaveta-fin__sub { color: var(--texto-fraco); font-size: var(--txt-sm); }
 .gaveta-fin__abas {
@@ -95,7 +109,7 @@ onUnmounted(() => document.removeEventListener('keydown', tecla))
   font-weight: var(--peso-medio);
   cursor: pointer;
 }
-.gaveta-fin__aba--ativa { border-bottom-color: var(--acento); color: var(--acento-texto); }
+.gaveta-fin__aba--ativa { border-bottom-color: var(--acento); color: var(--acento); }
 .gaveta-fin__corpo {
   flex: 1;
   overflow-y: auto;

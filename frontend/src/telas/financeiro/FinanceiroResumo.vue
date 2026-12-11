@@ -1,12 +1,19 @@
 <script setup>
 /* ============================================================================
    REC_1.1 — Resumo do Financeiro. Migrada do FPSL (`financeiro.html`) em
-   09/12/2026: mesmas rotas (`receita/topo`, `receita/serie`), pela passagem
+   09/12/2026: `receita/cartoes` (10/12) e `receita/serie`, pela passagem
    `/api/fpsl`. O FPSL continua dono do dado e da regra.
 
    🚨 `null` vira TRAVESSÃO, nunca R$ 0,00: zero afirmaria que ninguém pagou.
    ⚠️ O pé de cada cartão carrega CONTAGEM ou COMPETÊNCIA -- fato medido --,
    nunca juízo sobre o dado (dele, 03/12).
+
+   🔵 10/12, dele: *"Do financeiro deve ter o faturado mês anterior | Entradas
+   (as OS dos termos que geraram acréscimos fixos ou variáveis) e saídas (mesmo
+   conceito - somente OS de termos) | Expectativa do próximo mês"*. Os quatro
+   cartões vêm prontos de `receita/cartoes` (a fonte de cada número está no
+   `receita_leitura.cartoes` do FPSL). Entradas e saídas mostram "—" no valor:
+   a operação não grava o valor do termo.
    ============================================================================ */
 import { computed, onMounted, ref } from 'vue'
 
@@ -14,7 +21,7 @@ import { fpsl } from '../../api/fpsl.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import { baixarCsv, cent, dinOuNada, isoCurto, textoDoErro } from './formatos.js'
 
-const topo = ref(null)
+const dados = ref(null)
 const serie = ref([])
 const carregando = ref(true)
 const erro = ref('')
@@ -23,8 +30,8 @@ async function carregar() {
   carregando.value = true
   erro.value = ''
   try {
-    const [t, s] = await Promise.all([fpsl.get('receita/topo'), fpsl.get('receita/serie')])
-    topo.value = t
+    const [t, s] = await Promise.all([fpsl.get('receita/cartoes'), fpsl.get('receita/serie')])
+    dados.value = t
     serie.value = (s && s.serie) || []
   } catch (e) {
     erro.value = 'Erro: ' + textoDoErro(e)
@@ -34,24 +41,19 @@ async function carregar() {
 }
 
 const cartoes = computed(() => {
-  const t = topo.value
+  const t = dados.value
   if (!t) return []
-  const e = t.espelho || {}, ex = t.executado || {}, ag = t.agendado || {}
+  const f = t.faturado || {}, en = t.entradas || {}, sa = t.saidas || {}, ex = t.expectativa || {}
+  const termos = (o) => (o.termos || 0) + ' termos · ' + (o.placas || 0) + ' placas'
   return [
-    ['Executado · ' + (ex.competencia || '—'), dinOuNada(ex.total), (ex.linhas || 0) + ' linhas'],
-    ['Agendado · ' + (ag.competencia || '—'), dinOuNada(ag.total), (ag.linhas || 0) + ' linhas'],
-    ['Recebido', dinOuNada(e.recebido), e.linhas == null ? '' : e.linhas + ' linhas'],
-    ['Cobertura de preço', t.cobertura == null ? '—' : t.cobertura + '%',
-     t.placas_cobraveis + ' de ' + (t.placas_ativas_na_ctr || 0) + ' ativas na CTR'],
+    ['Faturado · ' + (f.competencia || '—'), dinOuNada(f.total), (f.linhas || 0) + ' linhas'],
+    ['Entradas · ' + (en.competencia || '—'), dinOuNada(en.valor), termos(en)],
+    ['Saídas · ' + (sa.competencia || '—'), dinOuNada(sa.valor), termos(sa)],
+    ['Expectativa · ' + (ex.competencia || '—'), dinOuNada(ex.total),
+     'fixo ' + dinOuNada(ex.fixo) + ' · variável ' + dinOuNada(ex.variavel)],
   ]
 })
 
-/* O cartão do espelho só aparece quando falta o recebido (rotina desligada ou
-   espelho não lido) -- como no HTML de origem. */
-const espelho = computed(() => {
-  const e = topo.value && topo.value.espelho
-  return e && (!e.rotina_ativa || !e.lido) ? e : null
-})
 
 const teto = computed(() => Math.max(...serie.value.map((x) => cent(x.total)), 0.01))
 function altura(x) { return Math.round(100 * cent(x.total) / teto.value) + '%' }
@@ -69,8 +71,9 @@ onMounted(carregar)
     <header class="tela__cabecalho">
       <h1>Resumo</h1>
       <AjudaDaTela>
-        A receita do contrato por competência: o executado (meses fechados) e o
-        agendado (o que a carteira já prevê), com a cobertura de preço das placas.
+        O faturado do mês anterior, as entradas e saídas por termo, a expectativa
+        do mês corrente e a receita do contrato por competência: o executado
+        (meses fechados) e o agendado (o que a carteira já prevê).
       </AjudaDaTela>
     </header>
 
@@ -84,19 +87,9 @@ onMounted(carregar)
       </div>
     </div>
 
-    <section v-if="espelho" class="cartao resumo__espelho">
-      <div class="cartao__corpo">
-        <h2 class="resumo__titulo resumo__titulo--erro">Sem dado de recebido</h2>
-        <table class="tabela">
-          <tbody>
-            <tr><td>Espelho do ERP</td><td class="resumo__num">{{ espelho.linhas == null ? '—' : espelho.linhas }} linhas</td></tr>
-            <tr><td>Sincronizado em</td><td class="resumo__num">{{ isoCurto(espelho.sincronizado_em) || '—' }}</td></tr>
-            <tr><td>Rotina</td><td class="resumo__num">{{ espelho.rotina_ativa ? 'ligada' : 'desligada' }}</td></tr>
-            <tr><td>Última passada</td><td class="resumo__num">{{ isoCurto(espelho.rotina_ultima_em) || '—' }} · {{ espelho.rotina_resultado || '—' }}</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <!-- 10/12, dele (de novo -- já pedido em 03/12 e 08/12): o cartão de bastidor
+         'Sem dado de recebido / Espelho do ERP / Sincronizado em / Rotina / Última
+         passada' SAIU. A tela mostra o dado; o motivo de faltar não é papel dela. -->
 
     <section class="cartao">
       <div class="cartao__corpo">
@@ -159,9 +152,7 @@ onMounted(carregar)
   color: var(--texto-fraco);
 }
 .resumo__valor { font-size: var(--txt-2xl); font-weight: var(--peso-forte); font-variant-numeric: tabular-nums; }
-.resumo__espelho { border-color: var(--erro-borda); }
 .resumo__titulo { margin: 0 0 var(--e-3); font-size: var(--txt-lg); }
-.resumo__titulo--erro { color: var(--erro); }
 .resumo__num { text-align: right; font-variant-numeric: tabular-nums; }
 .resumo__nota { padding: var(--e-4); margin: 0; }
 .resumo__legenda { display: flex; flex-wrap: wrap; gap: var(--e-4); margin-bottom: var(--e-3); font-size: var(--txt-sm); color: var(--texto-fraco); }

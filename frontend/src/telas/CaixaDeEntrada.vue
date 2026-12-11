@@ -25,8 +25,10 @@ import { api, pedirBlob, ErroDeApi, relatarErroDeBotao } from '../api/cliente.js
 import HubAnexos from '../componentes/HubAnexos.vue'
 import ParticipantesDoGrupo from '../componentes/ParticipantesDoGrupo.vue'
 import ColecaoDeFigurinhas from '../componentes/ColecaoDeFigurinhas.vue'
+import SeletorEmoji from '../componentes/SeletorEmoji.vue'
 import { codigosPermitidos } from '../estado/sessao.js'
 import { linkificar, marcar, partir } from '../util/destaque.js'
+import { blocosDeTexto } from '../util/blocos_mono.js'
 import { corDaInicial, iniciais } from '../util/avatar.js'
 import { corDoEstado, rotuloDoEstado } from '../util/estado.js'
 import { repetirVisivel } from '../util/visivel.js'
@@ -52,6 +54,25 @@ const acoesCelular = ref(false)
 /* 🔵 07/10: menu "Outro" do compositor (anexo, áudio, mensagens rápidas)
    recolhido atrás de um botão, no celular e no computador. */
 const outroAberto = ref(false)
+/* 🆕 10/12: o seletor de emoji do WhatsApp (o mesmo do Chat interno). Fecha
+   no clique fora dele e do botão; o seletor fica SOLTO no body (Teleport),
+   então "dentro" é o botão OU o `.seletor-emoji`. */
+const emojiAberto = ref(false)
+const botaoEmoji = ref(null)
+function fecharEmojiSeFora(evento) {
+  if (evento.target.closest('.emoji-caixa, .seletor-emoji')) return
+  fecharEmoji()
+}
+function fecharEmoji() {
+  emojiAberto.value = false
+  document.removeEventListener('pointerdown', fecharEmojiSeFora)
+}
+function alternarEmoji() {
+  if (emojiAberto.value) { fecharEmoji(); return }
+  emojiAberto.value = true
+  document.addEventListener('pointerdown', fecharEmojiSeFora)
+}
+onUnmounted(fecharEmoji)
 const balaoTocado = ref(null)
 /* Destaque transiente de "clicar na citação vai até a original" (29/09) --
    ver `irParaMensagem`. Não é `balao--atual` (preso ao estado da busca). */
@@ -3780,7 +3801,7 @@ function carregarMidiasDaConversa(c) {
                    existe. -->
               <button
                 v-if="!ehGrupo"
-                class="botao botao--pequeno"
+                class="botao botao--pequeno conversa__ficha"
                 :class="aberta.contato_id ? 'botao--contorno' : 'botao--faltando'"
                 type="button"
                 :aria-expanded="gaveta"
@@ -3800,14 +3821,19 @@ function carregarMidiasDaConversa(c) {
                      ⚠️ O que distingue os dois casos continua sendo o CONTORNO
                      âmbar e o ícone, não a palavra. Cor diz estado; a palavra
                      diz que coisa é. -->
-                <template v-if="gaveta">Fechar ficha</template>
-                <template v-else-if="aberta.empresa && aberta.empresa.cliente">
-                  Ficha · {{ aberta.empresa.cliente.nome }}
-                </template>
-                <template v-else-if="aberta.contato_nome">
-                  Ficha · {{ aberta.contato_nome }}
-                </template>
-                <template v-else>Ficha · vincular</template>
+                <!-- 🆕 10/12 (celular): o nome vai num span que CORTA com
+                     reticências -- sem isso o nome da empresa empurrava o
+                     "Ações" para cima da borda da ficha a 390 px. -->
+                <span class="conversa__ficha-texto">
+                  <template v-if="gaveta">Fechar ficha</template>
+                  <template v-else-if="aberta.empresa && aberta.empresa.cliente">
+                    Ficha · {{ aberta.empresa.cliente.nome }}
+                  </template>
+                  <template v-else-if="aberta.contato_nome">
+                    Ficha · {{ aberta.contato_nome }}
+                  </template>
+                  <template v-else>Ficha · vincular</template>
+                </span>
               </button>
               <p class="apagado pequeno mono conversa__detalhe">
                 {{ aberta.telefone_e164 }}
@@ -4686,12 +4712,19 @@ function carregarMidiasDaConversa(c) {
                         @click="alternarOriginal(m.id)">ver o que dizia</button>
               </p>
               <p v-else-if="m.conteudo" class="balao__texto">
-                <template v-for="(p, i) in marcar(m.conteudo, buscaNaConversa)" :key="i">
-                  <template v-for="(q, j) in linkificar(p.texto)" :key="`${i}-${j}`">
-                    <a v-if="q.link" :href="q.texto" target="_blank"
-                       rel="noopener noreferrer" class="balao__link"
-                       :class="{ 'achado': p.casa }">{{ q.texto }}</a>
-                    <span v-else :class="{ 'achado': p.casa }">{{ q.texto }}</span>
+                <!-- 🆕 10/12: bloco entre ``` como o WhatsApp mostra (monoespaçado,
+                     sem as crases). Só exibição; o resto do texto como sempre. -->
+                <template v-for="(b, k) in blocosDeTexto(m.conteudo)" :key="`b${k}`">
+                  <span v-if="b.mono" class="balao__mono">{{ b.texto }}</span>
+                  <template v-else>
+                    <template v-for="(p, i) in marcar(b.texto, buscaNaConversa)" :key="`${k}-${i}`">
+                      <template v-for="(q, j) in linkificar(p.texto)" :key="`${k}-${i}-${j}`">
+                        <a v-if="q.link" :href="q.texto" target="_blank"
+                           rel="noopener noreferrer" class="balao__link"
+                           :class="{ 'achado': p.casa }">{{ q.texto }}</a>
+                        <span v-else :class="{ 'achado': p.casa }">{{ q.texto }}</span>
+                      </template>
+                    </template>
                   </template>
                 </template>
               </p>
@@ -5066,6 +5099,23 @@ function carregarMidiasDaConversa(c) {
                       @click="outroAberto = !outroAberto">
                 <i class="bi" :class="outroAberto ? 'bi-x-lg' : 'bi-plus-lg'" aria-hidden="true"></i>
               </button>
+
+              <!-- 🆕 10/12, dele: *"ver emojis e figurinhas no chat do whatsapp
+                   tbm, pode compartilhar a mesma base do interno"*. O MESMO
+                   `SeletorEmoji` do Chat interno (emoji-mart, Google/Noto, servido
+                   da casa), sempre à vista: emoji é mais usado que os extras.
+                   Entra NO CURSOR (`inserirNoCampo`, o mesmo das mensagens
+                   rápidas). Solto pela tela (`ancora`): não fica atrás de nada. -->
+              <span v-if="!gravando" class="emoji-caixa">
+                <button ref="botaoEmoji" class="botao botao--contorno botao--icone"
+                        type="button" title="Emoji" aria-label="Emoji"
+                        :aria-expanded="emojiAberto"
+                        @click.prevent="alternarEmoji">
+                  <i class="bi bi-emoji-smile" aria-hidden="true"></i>
+                </button>
+                <SeletorEmoji v-if="emojiAberto" :ancora="botaoEmoji"
+                              @escolher="inserirNoCampo" />
+              </span>
 
               <span v-show="!gravando && outroAberto" class="extras">
                 <!-- 🔵 25/09: *"no canto inferior das conversas, pode ter o botão
@@ -6160,6 +6210,12 @@ function carregarMidiasDaConversa(c) {
   .conversa__detalhe > span { display: none; }
   .conversa__cabecalho .chip { display: none; }
   .conversa__voltar { flex: none; margin-left: calc(-1 * var(--e-2)); }
+  /* 🆕 10/12: a ficha cabe na coluna do nome e corta; o "Ações" não encosta
+     mais na borda dela. */
+  .conversa__ficha { max-width: 100%; min-width: 0; }
+  /* E os botões do cabeçalho ("Ações", "Assumir") NÃO encolhem: a 2ª medida
+     achou o "Ações" cortado (47 de 54 px) depois que a ficha passou a ceder. */
+  .conversa__cabecalho > .botao { flex: none; }
 
   /* A barra de ações recolhida vale em todas as larguras (regra global, acima);
      aqui não precisa repetir. */
@@ -6403,6 +6459,12 @@ function carregarMidiasDaConversa(c) {
   margin-top: 2px;
 }
 .conversa__marcas:empty { display: none; }
+/* 🆕 10/12 (validação mobile, medida a 390 px): o chip da EMPRESA não
+   encolhia ("REMOVERDE SERVICOS, COMER…") e passava por baixo do "Entrar"
+   até 722 px da borda. Agora ele cabe na coluna e corta. Vale em toda
+   largura: no computador estreito era o mesmo defeito, só menos visível. */
+.conversa__marcas .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.conversa__ficha-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversa:hover { background: rgba(128, 128, 128, .08); }
 .conversa--aberta { background: rgba(128, 128, 128, .14); }
 
@@ -6668,6 +6730,14 @@ function carregarMidiasDaConversa(c) {
 .balao--interna::before { display: none; }
 
 .balao__texto { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 🆕 10/12: o bloco ``` como no WhatsApp — monoespaçado, sem quebrar o
+   alinhamento do quadro (rola dentro do balão se a tela for estreita). */
+.balao__mono {
+  display: block; margin: var(--e-1) 0; padding: var(--e-1) var(--e-2);
+  font-family: var(--fonte-mono); font-size: var(--txt-sm);
+  white-space: pre; overflow-x: auto; overflow-wrap: normal;
+  background: var(--superficie-2); border-radius: var(--r-sm);
+}
 /* Mesmo azul de link do resto do painel (`--acento`); sublinhado porque a
    cor sozinha não basta pra quem não distingue bem cores. */
 .balao__link { color: var(--acento); text-decoration: underline; }
@@ -6911,7 +6981,7 @@ function carregarMidiasDaConversa(c) {
   cursor: pointer;
 }
 .arroba__item:hover,
-.arroba__item--aqui { background: var(--acento-suave); color: var(--acento-texto); }
+.arroba__item--aqui { background: var(--acento-suave); color: var(--acento); }
 
 .chamados { flex-wrap: wrap; gap: var(--e-1); margin: 0; }
 .chamados__chip {
@@ -6922,7 +6992,7 @@ function carregarMidiasDaConversa(c) {
   border: var(--borda-fina) solid var(--acento-borda);
   border-radius: var(--r-full);
   background: var(--acento-suave);
-  color: var(--acento-texto);
+  color: var(--acento);
   font-family: inherit;
   font-size: var(--txt-sm);
   cursor: pointer;
@@ -7320,6 +7390,8 @@ function carregarMidiasDaConversa(c) {
    faz os botões participarem da mesma linha flex quando abertos; o `v-show`
    cuida de esconder. */
 .extras { display: contents; }
+/* 🆕 10/12: o botão de emoji, sempre à vista; o seletor sai solto pela tela. */
+.emoji-caixa { display: inline-flex; }
 
 textarea.campo__entrada { resize: vertical; }
 .campo--nota { background: rgba(255, 193, 7, .10); }

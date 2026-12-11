@@ -755,6 +755,13 @@ def registrar_login(atendente_id: int | None, ip: str | None = None) -> None:
             WHERE id = %(id)s""",
         {"id": atendente_id, "agora": datetime.now(timezone.utc)})
     _marcar_dia(atendente_id, login=True, ip=ip)
+    # 🆕 10/12, dele: o 1º login do dia inicia o turno. Como o `_marcar_dia`,
+    # NUNCA derruba o login: falhou, a pessoa ainda tem o play.
+    try:
+        from . import jornada
+        jornada.iniciar_turno_no_login(atendente_id)
+    except Exception as e:   # noqa: BLE001 -- ver o comentário acima
+        log.warning("turno nao iniciou no login (atendente %s): %s", atendente_id, e)
 
 
 def logaram_hoje(ids) -> set[int]:

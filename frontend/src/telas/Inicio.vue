@@ -367,8 +367,9 @@ onUnmounted(() => {
           O que espera <b>você</b> agora: as suas conversas em que o cliente
           escreveu por último, as menções no chat interno que você ainda não
           leu e os agendamentos de hoje. Os filtros mostram quantos há de
-          cada. Sem turno iniciado, ou em pausa, você não recebe conversa da
-          fila e o painel só abre esta tela até o play.
+          cada. O turno começa sozinho no seu primeiro login do dia. Em
+          pausa, você não recebe conversa da fila e o painel só abre esta
+          tela até o play.
         </AjudaDaTela>
       </div>
       <!-- O canal Atendimento, para todo mundo (dele). -->

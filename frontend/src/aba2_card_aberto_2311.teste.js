@@ -468,7 +468,7 @@ describe('o card aberto depois de uma recarga', () => {
     novo.colunas[0].cards[0].artefatos =
       novo.colunas[0].cards[0].artefatos.slice(0, 2)
     estado.quadro = novo
-    await tela.findAll('button').find((b) => /Buscar serviços|Atualizar/.test(b.text()))
+    await tela.findAll('button').find((b) => b.attributes('aria-label') === 'Atualizar') // 10/12: só ícone
       ?.trigger('click')
     await flushPromises()
     await flushPromises()
@@ -488,7 +488,7 @@ describe('o card aberto depois de uma recarga', () => {
     const novo = quadro()
     novo.colunas[0].cards = novo.colunas[0].cards.filter((c) => c.tecnico_id !== 55)
     estado.quadro = novo
-    await tela.findAll('button').find((b) => /Buscar serviços|Atualizar/.test(b.text()))
+    await tela.findAll('button').find((b) => b.attributes('aria-label') === 'Atualizar') // 10/12: só ícone
       ?.trigger('click')
     await flushPromises()
     await flushPromises()

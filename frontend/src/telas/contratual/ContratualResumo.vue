@@ -14,6 +14,12 @@
    ⚠️ Saiu, de propósito, a frase "A rotina não roda desde então: o que está
    aqui pode já ter sido resolvido" do cartão da Auditoria: a tela não comenta
    o dado (regra dele, 03/12). A data da rodada continua à vista.
+
+   🔵 10/12, dele: *"Contratual mesmos dados [do Financeiro] mas ao invés de
+   valores, quantidades totais nos cards por item de OS"*. A primeira fileira
+   vem de `contratos/visao/cartoes` -- a MESMA leitura do Resumo do Financeiro,
+   no FPSL -- e mostra só quantidade: linhas faturadas, termos e placas por
+   tipo de OS, placas cobráveis e OS variáveis da expectativa.
    ============================================================================ */
 import { computed, onMounted, ref } from 'vue'
 
@@ -40,6 +46,8 @@ const daAcao = (a) => ACOES[a] || { rotulo: a, cor: 'aviso' }
 
 const resumo = ref(null)
 const erro = ref('')
+const cartoesQtd = ref(null)
+const erroCartoes = ref('')
 const movimento = ref(null)
 const erroMovimento = ref('')
 const carteira = ref(null)
@@ -72,6 +80,31 @@ async function carregar() {
     erro.value = 'Não deu para ler o resumo: ' + (e?.message || e)
   }
 }
+
+async function carregarCartoes() {
+  erroCartoes.value = ''
+  try {
+    cartoesQtd.value = await fpsl.get('contratos/visao/cartoes')
+  } catch (e) {
+    erroCartoes.value = 'Não deu para ler: ' + (e?.message || e)
+  }
+}
+
+/* Os quatro cartões de quantidade, na ordem dos do Financeiro. */
+const qtd = computed(() => {
+  const c = cartoesQtd.value
+  if (!c || !c.faturado) return []
+  const f = c.faturado || {}, en = c.entradas || {}, sa = c.saidas || {}, ex = c.expectativa || {}
+  const tipos = (o) => (o.por_tipo || []).map((t) => ({
+    k: t.tipo, rotulo: t.rotulo || t.tipo, pe: t.termos + ' termos · ' + t.placas + ' placas' }))
+  return [
+    { t: 'Faturado · ' + (f.competencia || '—'), v: f.linhas ?? '—', pe: 'linhas da planilha', tipos: [] },
+    { t: 'Entradas · ' + (en.competencia || '—'), v: en.termos ?? '—', pe: (en.placas || 0) + ' placas', tipos: tipos(en) },
+    { t: 'Saídas · ' + (sa.competencia || '—'), v: sa.termos ?? '—', pe: (sa.placas || 0) + ' placas', tipos: tipos(sa) },
+    { t: 'Expectativa · ' + (ex.competencia || '—'), v: ex.placas ?? '—',
+      pe: 'placas cobráveis · ' + (ex.os || 0) + ' OS', tipos: [] },
+  ]
+})
 
 async function carregarMovimento() {
   erroMovimento.value = ''
@@ -159,6 +192,7 @@ function baixarPorTipo() {
 }
 
 onMounted(() => {
+  carregarCartoes()
   carregar()
   carregarMovimento()
   carregarCarteira()
@@ -170,11 +204,24 @@ onMounted(() => {
     <header class="tela__cabecalho">
       <h1>Resumo</h1>
       <AjudaDaTela>
-        Os contratos em números: termos, placas no papel e na carteira, a última
-        rodada da auditoria e os movimentos por mês.
+        Os contratos em números: o faturado do mês anterior, as entradas e saídas
+        por tipo de termo, a expectativa do mês corrente, termos, placas no papel
+        e na carteira, a última rodada da auditoria e os movimentos por mês.
       </AjudaDaTela>
       <span v-if="resumo" class="nota">{{ resumo.termos.total }} termos · {{ resumo.clientes }} clientes</span>
     </header>
+
+    <p v-if="erroCartoes" class="aviso aviso--erro" role="alert">{{ erroCartoes }}</p>
+    <div v-if="qtd.length" class="cartoes">
+      <div v-for="c in qtd" :key="c.t" class="cartao tile qtd">
+        <div class="tile__rot">{{ c.t }}</div>
+        <div class="tile__val">{{ c.v }}</div>
+        <div class="tile__pe">{{ c.pe }}</div>
+        <ul v-if="c.tipos.length" class="qtd__tipos">
+          <li v-for="x in c.tipos" :key="x.k"><span>{{ x.rotulo }}</span><span class="qtd__n">{{ x.pe }}</span></li>
+        </ul>
+      </div>
+    </div>
 
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
 
@@ -416,6 +463,9 @@ onMounted(() => {
 .tile__rot { font-size: var(--txt-xs); font-weight: var(--peso-forte); color: var(--texto-fraco); text-transform: uppercase; letter-spacing: .04em; }
 .tile__val { font-size: var(--txt-2xl); font-weight: var(--peso-forte); margin-top: var(--e-1); font-variant-numeric: tabular-nums; }
 .tile__pe { font-size: var(--txt-sm); color: var(--texto-fraco); margin-top: var(--e-1); }
+.qtd__tipos { list-style: none; margin: var(--e-2) 0 0; padding: var(--e-2) 0 0; border-top: var(--borda-fina) solid var(--borda); display: flex; flex-direction: column; gap: var(--e-1); font-size: var(--txt-sm); }
+.qtd__tipos li { display: flex; justify-content: space-between; gap: var(--e-2); }
+.qtd__n { color: var(--texto-fraco); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cor-ok { color: var(--ok); }
 .cor-aviso { color: var(--aviso); }
 .cor-erro { color: var(--erro); }

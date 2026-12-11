@@ -132,16 +132,23 @@ describe('o quadro', () => {
     expect(linhas[1]).toMatch(/^ {14}Pres\. Prudente - SP$/)
   })
 
-  it('valor que não cabe desce para BAIXO do rótulo, com a linha quase inteira', () => {
-    /* Ao lado sobram ~22 colunas, e um endereço real não cabe: forçá-lo ali
-       daria "Presidente Prudente -" / "SP". Embaixo, cada pedaço (rua, bairro,
-       complemento, cidade, CEP) cabe numa linha só. */
+  it('🆕 10/12, dele ("feias e sem a tabulação"): valor que não cabe NÃO desce mais — continua NA COLUNA do valor', () => {
+    /* Até 10/12 o endereço longo descia para baixo do rótulo, recuado 2 --
+       foi o que ele chamou de feio. Agora cada continuação começa na coluna
+       do valor, e nada passa da largura. */
     const linhas = COMO_NA_MENSAGEM(LONGO[0].endereco)
-    expect(linhas[0]).toBe('ENDEREÇO ....')
-    expect(linhas).toContain('  Rua Joaquim Nabuco, 1234')
-    expect(linhas).toContain('  Jardim Bongiovani')
-    expect(linhas).toContain('  Presidente Prudente - SP')
-    expect(linhas).toContain('  CEP 19013180')
+    expect(linhas[0]).toMatch(/^ENDEREÇO \.+ \S/)
+    const coluna = linhas[0].search(/\.+ \S/) + linhas[0].match(/\.+ /)[0].length
+    const resto = linhas.slice(1, -1)
+    expect(resto.length).toBeGreaterThan(0)
+    for (const l of resto) {
+      expect(l.slice(0, coluna).trim()).toBe('')
+      expect(l[coluna]).not.toBe(' ')
+    }
+    const tudo = linhas.join(' ')
+    expect(tudo).toContain('Jardim Bongiovani')
+    expect(tudo).toContain('CEP 19013180')
+    expect(linhas.some((l) => /^ {2}\S/.test(l))).toBe(false)
   })
 })
 

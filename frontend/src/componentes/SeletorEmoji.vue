@@ -16,7 +16,19 @@
    ============================================================================ */
 import { onMounted, ref } from 'vue'
 
+import { posicaoFlutuante } from '../util/flutuante.js'
+
+/* 🆕 10/12: com `ancora` (o botão que abriu), o seletor SAI do contêiner
+   (Teleport) e é posto pela tela -- *"atenção as caixas aparecendo atrás de
+   abas ou páginas"*. Sem `ancora`, é como sempre foi (o Chat interno, medido
+   inteiro: 5 de 5 pontos visíveis). */
+const props = defineProps({ ancora: { type: Object, default: null } })
 const emit = defineEmits(['escolher'])
+const estilo = ref(null)
+if (props.ancora && typeof props.ancora.getBoundingClientRect === 'function') {
+  estilo.value = posicaoFlutuante(props.ancora.getBoundingClientRect(),
+                                  { largura: 352, alturaMax: 440 })
+}
 const caixa = ref(null)
 const erro = ref('')
 
@@ -52,9 +64,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div ref="caixa" class="seletor-emoji">
-    <p v-if="erro" class="seletor-emoji__erro">{{ erro }}</p>
-  </div>
+  <Teleport to="body" :disabled="!estilo">
+    <div ref="caixa" class="seletor-emoji" :class="{ 'seletor-emoji--solto': estilo }"
+         :style="estilo">
+      <p v-if="erro" class="seletor-emoji__erro">{{ erro }}</p>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -66,6 +81,9 @@ onMounted(async () => {
   box-shadow: var(--sombra-2);
   border-radius: var(--r-md);
 }
+/* 🆕 10/12: solto, a posição vem do `posicaoFlutuante` (inline). O emoji-mart
+   tem altura própria; o que sobra da tela rola. */
+.seletor-emoji--solto { bottom: auto; overflow: auto; }
 .seletor-emoji__erro {
   margin: 0;
   padding: var(--e-3);

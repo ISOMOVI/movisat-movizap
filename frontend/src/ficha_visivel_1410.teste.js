@@ -58,6 +58,9 @@ describe('o botão Ficha sobrevive a nome comprido', () => {
     /* ⚠️ Afirmação do rótulo, não do `aria-label`: foi a confusão entre os dois
        que deixou o "Criar grupo" inachável por três semanas. */
     expect(fonte).toContain('<template v-else>Ficha · vincular</template>')
-    expect(fonte).toMatch(/v-if="!ehGrupo"\s*\n\s*class="botao botao--pequeno"/)
+    // 🆕 10/12: o botão ganhou a classe `conversa__ficha` (o nome corta no
+    // celular). O que se prende continua igual: é botão, pequeno, e existe
+    // para toda conversa que não é grupo.
+    expect(fonte).toMatch(/v-if="!ehGrupo"\s*\n\s*class="botao botao--pequeno conversa__ficha"/)
   })
 })

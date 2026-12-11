@@ -18,14 +18,22 @@
    é o servidor: trocar a data recarrega, mantendo a seleção.
    🚨 O MÊS PADRÃO É O ANTERIOR: a competência do Harmonit não é o mês de
    vencimento (das 261 mensalidades baixadas em outubro, 233 eram de 09/2026).
+
+   🆕 10/12 (C2, mockup 3 aprovado): "Abrir" leva ao CLIENTE ABERTO -- a
+   mensalidade placa a placa e os serviços OS a OS, cada um com seleção e
+   "todas", "faturar junto/separado", o lançamento novo na hora e a barra fixa
+   (selecionar tudo · N de M · total · Salvar seleção · Fechar competência).
+   O que fica desmarcado e o lançamento novo valem NO LOTE (o servidor aplica
+   a mesma seleção no `/gerar`, no CSV e no fechamento).
    ============================================================================ */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 
 import { fpsl } from '../../api/fpsl.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import GavetaFin from './GavetaFin.vue'
 import GradeFin from './GradeFin.vue'
-import { competenciaAnterior, deCentavos, din, isoCurto, n, porNome, textoDoErro } from './formatos.js'
+import PlacasSemCobranca from './PlacasSemCobranca.vue'
+import { competenciaAnterior, dataBr, deCentavos, din, isoCurto, n, porNome, textoDoErro } from './formatos.js'
 
 const competencia = ref(competenciaAnterior())
 const vencimento = ref('')
@@ -78,47 +86,9 @@ function mudouVencimento() {
   if (lote.value && vencimento.value !== (lote.value.vencimento || '')) carregar(true)
 }
 
-/* ── selos e cartões ── */
-const selos = computed(() => {
-  const l = lote.value
-  if (!l) return []
-  const li = l.limites || {}, w = l.weso || {}, f = l.faturado || {}
-  const s = [
-    ['bi-ban', 'não emite boleto'],
-    ['bi-ban', 'não escreve no Harmonit'],
-    ['bi-broadcast', w.lido ? ('WESO de ' + (w.idade_h == null ? '?' : w.idade_h.toFixed(1)) + ' h') : 'WESO não consultada'],
-    ['bi-arrow-repeat', f.lido ? ('espelho lido ' + (f.lido_em || '').slice(0, 10)) : 'espelho vazio'],
-  ]
-  if (li.harmonit_continua_faturando) s.push(['bi-exclamation-triangle', 'Harmonit ainda fatura'])
-  return s
-})
-
-const cartoes = computed(() => {
-  const l = lote.value
-  if (!l) return []
-  const t = l.totais, v = (l.variavel && l.variavel.totais) || {}
-  return [
-    ['Fixo de contrato', din(t.fixo), ((l.prefatura_totais || {}).clientes || 0) + ' clientes na competência' +
-      (t.fixo == null ? ' · nenhum preço lançado na CAR' : '')],
-    ['Variável de OS', din(t.variavel), v.os_a_gerar + ' OS em “Financeiro”, finalizadas, com item a cobrar'],
-    ['Total a gerar', din(t.total), t.a_gerar + ' documentos · ' + t.lancamentos + ' linhas' +
-      (l.vencimento ? ' · vence ' + l.vencimento : ' · sem vencimento escolhido')],
-    ['Cobrado hoje no Harmonit', din(t.cobrado_hoje), 'a carteira que este lote substitui'],
-  ]
-})
-/* 🚨 O CONTADOR É `com_achado`, NÃO `com_pendencia` (03/11: 481 de 481 acusam
-   "sem preço na CAR" -- afogaria o achado de verdade). */
-const alerta = computed(() => {
-  const l = lote.value
-  if (!l) return null
-  const t = l.totais
-  return {
-    valor: t.com_achado,
-    pe: (l.fora || []).filter((f) => f.motivo !== 'sem preço lançado na CAR').slice(0, 3)
-      .map((f) => f.clientes + ' ' + f.motivo).join(' · ') || '—',
-    semPreco: t.sem_preco,
-  }
-})
+/* 🔵 10/12, dele: sem os avisos de bastidor ("não emite boleto", "não escreve
+   no Harmonit", "WESO de N h", "espelho lido", "Harmonit ainda fatura") e sem
+   os comentários de totais do rodapé. O rodapé diz a seleção e a soma. */
 
 /* ── a grade dos documentos ── */
 const documentos = computed(() => (lote.value && lote.value.documentos) || [])
@@ -128,7 +98,6 @@ const COLUNAS_DOCS = [
   { rotulo: 'Fixo', largura: '12%', num: true, valor: (d) => din(d.fixo) },
   { rotulo: 'Variável', largura: '12%', num: true, valor: (d) => din(d.variavel) },
   { rotulo: 'Total', largura: '12%', num: true, valor: (d) => din(d.total) },
-  { rotulo: 'No lote', largura: '8%', valor: (d) => (marcados.value.has(d.cnpj) ? 'Sim' : (d.geravel ? 'Não' : '—')) },
 ]
 const FILTROS_DOCS = [
   { chave: 'situacao', rotulo: 'Situação', tipo: 'select',
@@ -155,18 +124,25 @@ const rodape = computed(() => {
   const sel = selecionados.value
   const comValor = sel.filter((d) => d.total_centavos != null)
   const soma = comValor.reduce((s, d) => s + d.total_centavos, 0)
-  return { n: sel.length, soma: din(deCentavos(soma) || '0,00'), linhas: linhasSelecionadas.value.length,
-           semValor: sel.length - comValor.length }
+  return { n: sel.length, soma: din(deCentavos(soma) || '0,00') }
 })
-const podeFechar = computed(() => !!(linhasSelecionadas.value.length && lote.value && lote.value.vencimento))
+/* 🚨 10/12: o "Fechar competência" estava MORTO -- o botão só habilitava com
+   vencimento escolhido, e sem ele ficava cinza e calado (nenhum POST da tela
+   chegou ao FPSL até hoje; o caminho pela ponte responde, medido). Agora ele
+   habilita com a seleção, e sem vencimento PEDE o vencimento. */
+const podeFechar = computed(() => !!(linhasSelecionadas.value.length && lote.value))
+const campoVencimento = ref(null)
 
-function alternarMarca(cnpj) {
+/* a seleção unitária e a de "todos" (das linhas filtradas) vêm da grade */
+function marcarDoc(d, valor) {
   const m = new Set(marcados.value)
-  if (m.has(cnpj)) m.delete(cnpj); else m.add(cnpj)
+  if (valor) m.add(d.cnpj); else m.delete(d.cnpj)
   marcados.value = m
 }
-function marcarTodos(valor) {
-  marcados.value = valor ? new Set(documentos.value.filter((d) => d.geravel).map((d) => d.cnpj)) : new Set()
+function marcarVarios(lista, valor) {
+  const m = new Set(marcados.value)
+  for (const d of lista) { if (valor) m.add(d.cnpj); else m.delete(d.cnpj) }
+  marcados.value = m
 }
 function marcarSemPendencia() {
   marcados.value = new Set(documentos.value.filter((d) => d.geravel && !d.pendencias.length).map((d) => d.cnpj))
@@ -212,31 +188,163 @@ const ORDENS_FECH = [
 ]
 const textoFech = (x) => [x.por, x.vencimento, x.assinatura].join(' ')
 
-/* ── a gaveta: documento, contrato, OS ou fechamento ── */
-function abrirDocumento(d) {
-  gaveta.value = { tipo: 'documento', titulo: String(d.nome || d.cnpj).trim(), sub: d.cnpj + ' · ' + (d.situacao || ''), d }
+/* ── 🆕 10/12 (C2): o cliente aberto ── */
+const cliente = ref(null)            // a resposta de car/gerar-1012/cliente
+const docAberto = ref(null)          // a linha da grade (pendências)
+const abrindo = ref(false)
+const desm = ref(new Set())          // chaves que NÃO faturam (estado da tela)
+const modo = ref('junto')
+const salvando = ref(false)
+const lancando = ref(false)
+const campoVencimentoCliente = ref(null)
+const novo = reactive({ item: '', placa: '', quantidade: 1, valor: '', recorrencia: 'unica' })
+
+function receberCliente(d, manterLocal) {
+  cliente.value = d
+  if (!manterLocal) {
+    desm.value = new Set(itensDoCliente(d).filter((x) => x.faturavel && !x.faturar).map((x) => x.chave))
+    modo.value = d.modo || 'junto'
+  }
+}
+function itensDoCliente(d) {
+  return d ? [...(d.mensalidade || []), ...(d.servicos || []), ...(d.lancamentos || [])] : []
+}
+async function abrirCliente(d) {
+  docAberto.value = d
+  abrindo.value = true
+  cliente.value = null
+  msg.value = ''
+  try {
+    const p = new URLSearchParams({ competencia: competencia.value, cnpj: d.cnpj })
+    receberCliente(await fpsl.get('car/gerar-1012/cliente?' + p.toString()))
+  } catch (e) {
+    aviso('Não deu para abrir o cliente: ' + textoDoErro(e), true)
+    docAberto.value = null
+  } finally {
+    abrindo.value = false
+  }
+}
+/* os dois lados do mockup: mensalidade (+ lançamento mensal) e serviços (+ único) */
+const ladoMensalidade = computed(() => cliente.value ? [
+  ...cliente.value.mensalidade,
+  ...cliente.value.lancamentos.filter((l) => l.recorrencia === 'mensal')] : [])
+const ladoServicos = computed(() => cliente.value ? [
+  ...cliente.value.servicos,
+  ...cliente.value.lancamentos.filter((l) => l.recorrencia !== 'mensal')] : [])
+const faturaveis = computed(() => itensDoCliente(cliente.value).filter((x) => x.faturavel))
+const marcadosCliente = computed(() => faturaveis.value.filter((x) => !desm.value.has(x.chave)))
+const somaCliente = computed(() => din(deCentavos(marcadosCliente.value.reduce((s, x) => s + (x.valor_centavos || 0), 0))))
+const sujo = computed(() => {
+  if (!cliente.value) return false
+  const salvo = new Set(faturaveis.value.filter((x) => !x.faturar).map((x) => x.chave))
+  return modo.value !== (cliente.value.modo || 'junto') || salvo.size !== desm.value.size ||
+    [...salvo].some((k) => !desm.value.has(k))
+})
+const fatura = (x) => x.faturavel && !desm.value.has(x.chave)
+function marcarItem(x, v) {
+  const s = new Set(desm.value)
+  if (v) s.delete(x.chave); else s.add(x.chave)
+  desm.value = s
+}
+function marcarLista(lista, v) {
+  const s = new Set(desm.value)
+  for (const x of lista) if (x.faturavel) { if (v) s.delete(x.chave); else s.add(x.chave) }
+  desm.value = s
+}
+const todosDe = (lista) => lista.some((x) => x.faturavel) && lista.filter((x) => x.faturavel).every(fatura)
+
+async function salvarSelecao(calado) {
+  salvando.value = true
+  try {
+    receberCliente(await fpsl.post('car/gerar-1012/selecao', {
+      competencia: competencia.value, cnpj: cliente.value.cnpj, desmarcar: [...desm.value], modo: modo.value }))
+    if (!calado) aviso('Seleção salva.', false)
+    return true
+  } catch (e) {
+    aviso('Não deu para salvar a seleção: ' + textoDoErro(e), true)
+    return false
+  } finally {
+    salvando.value = false
+  }
+}
+async function adicionarLancamento() {
+  if (!novo.item.trim() || !String(novo.valor).trim()) {
+    aviso('Informe o item e o valor do lançamento.', true)
+    return
+  }
+  lancando.value = true
+  try {
+    receberCliente(await fpsl.post('car/gerar-1012/lancamento', {
+      competencia: competencia.value, cnpj: cliente.value.cnpj, item: novo.item, placa: novo.placa,
+      quantidade: novo.quantidade, valor: novo.valor, recorrencia: novo.recorrencia }), true)
+    Object.assign(novo, { item: '', placa: '', quantidade: 1, valor: '' })
+    aviso('Lançamento adicionado.', false)
+  } catch (e) {
+    aviso('Não deu para adicionar: ' + textoDoErro(e), true)
+  } finally {
+    lancando.value = false
+  }
+}
+async function removerLancamento(l) {
+  if (!window.confirm('Tirar o lançamento "' + l.descricao + '" (' + din(l.valor) + ')?')) return
+  try {
+    receberCliente(await fpsl.post('car/gerar-1012/lancamento/' + l.id + '/anular',
+      { competencia: competencia.value }), true)
+    const s = new Set(desm.value); s.delete(l.chave); desm.value = s
+  } catch (e) {
+    aviso('Não deu para tirar: ' + textoDoErro(e), true)
+  }
+}
+function voltarGeracao() {
+  if (sujo.value && !window.confirm('A seleção deste cliente não foi salva. Voltar mesmo assim?')) return
+  cliente.value = null
+  docAberto.value = null
+  gaveta.value = null
+  msg.value = ''
+  carregar(true)
+}
+/* Fechar a partir do cliente: salva o que mudou, refaz o lote e fecha. */
+async function fecharDoCliente() {
+  if (sujo.value && !(await salvarSelecao(true))) return
+  await carregar(true)
+  await fecharLote()
+}
+
+/* ── a gaveta: contrato, OS ou fechamento ── */
+/* 🔵 10/12: contrato ou OS aberto do cliente guarda de onde veio (`de`): a
+   gaveta mostra "Voltar" e devolve o cliente aberto. */
+function origem() {
+  const g = gaveta.value
+  if (g && g.de) return g.de
+  return cliente.value ? { tipo: 'cliente', titulo: String(cliente.value.nome || cliente.value.cnpj).trim() } : null
+}
+function voltarGaveta() {
+  const de = gaveta.value && gaveta.value.de
+  gaveta.value = de && de.tipo !== 'cliente' ? de : null
 }
 async function abrirContrato(termoId) {
-  gaveta.value = { tipo: 'carregando', titulo: 'Contrato', sub: 'carregando…' }
+  const de = origem()
+  gaveta.value = { tipo: 'carregando', titulo: 'Contrato', sub: 'carregando…', de }
   try {
     const d = await fpsl.get('car/termo/' + termoId + '?competencia=' + competencia.value)
     // 🚨 `contrato` VEM NULO quando o termo não tem placa cobrável no mês, e a
     // rota manda o porquê -- não desenhar um contrato vazio.
-    if (!d.contrato) { gaveta.value = { tipo: 'porque', titulo: 'Contrato ' + termoId, sub: '', texto: d.porque_sem_linhas || '' }; return }
+    if (!d.contrato) { gaveta.value = { tipo: 'porque', titulo: 'Contrato ' + termoId, sub: '', texto: d.porque_sem_linhas || '', de }; return }
     const ct = d.contrato
     gaveta.value = { tipo: 'contrato', titulo: 'Contrato ' + (ct.numero || termoId),
-                     sub: (ct.cliente && ct.cliente.nome) || d.cnpj || '', ct }
+                     sub: (ct.cliente && ct.cliente.nome) || d.cnpj || '', ct, de }
   } catch (e) {
-    gaveta.value = { tipo: 'erro', titulo: 'Contrato', sub: '', texto: 'Não deu para abrir: ' + textoDoErro(e) }
+    gaveta.value = { tipo: 'erro', titulo: 'Contrato', sub: '', texto: 'Não deu para abrir: ' + textoDoErro(e), de }
   }
 }
 async function abrirOS(numero) {
-  gaveta.value = { tipo: 'carregando', titulo: 'OS ' + numero, sub: 'carregando…' }
+  const de = origem()
+  gaveta.value = { tipo: 'carregando', titulo: 'OS ' + numero, sub: 'carregando…', de }
   try {
     const d = await fpsl.get('car/os/' + numero)
-    gaveta.value = { tipo: 'os', titulo: 'OS ' + numero, sub: d.cliente || ('contatoId ' + n(d.cliente_id)), d }
+    gaveta.value = { tipo: 'os', titulo: 'OS ' + numero, sub: d.cliente || ('contatoId ' + n(d.cliente_id)), d, de }
   } catch (e) {
-    gaveta.value = { tipo: 'erro', titulo: 'OS ' + numero, sub: '', texto: 'Não deu para abrir: ' + textoDoErro(e) }
+    gaveta.value = { tipo: 'erro', titulo: 'OS ' + numero, sub: '', texto: 'Não deu para abrir: ' + textoDoErro(e), de }
   }
 }
 /* 🆕 08/12, dele: o fechamento gerado permite marcar "Recebido" por cliente.
@@ -268,15 +376,20 @@ async function exportar() {
 
 async function fecharLote() {
   const l = lote.value
-  const t = l.totais
+  const venc = vencimento.value || l.vencimento || ''
+  if (!venc) {
+    aviso('Escolha o vencimento para fechar a competência.', true)
+    const campo = campoVencimentoCliente.value || campoVencimento.value
+    if (campo) campo.focus()
+    return
+  }
   const texto = 'Fechar a competência ' + l.competencia_extenso + '?\n\n' +
-    t.a_gerar + ' documento(s) · ' + t.lancamentos + ' linha(s) · R$ ' + (t.total || '0,00') +
-    '\nVencimento: ' + (l.vencimento || '(nenhum)') +
-    '\n\nIsto NÃO emite boleto e NÃO escreve no Harmonit: grava a assinatura do lote.'
+    rodape.value.n + ' cliente(s) · ' + linhasSelecionadas.value.length + ' linha(s) · ' + rodape.value.soma +
+    '\nVencimento: ' + venc
   if (!window.confirm(texto)) return
   fechando.value = true
   try {
-    const d = await fpsl.post('car/gerar/fechar', { competencia: competencia.value, vencimento: vencimento.value,
+    const d = await fpsl.post('car/gerar/fechar', { competencia: competencia.value, vencimento: venc,
                                                    cnpjs: [...marcados.value] })
     aviso('Competência fechada: ' + d.totais.lancamentos + ' linha(s), R$ ' + (d.totais.total || '0,00') +
           ' · assinatura ' + d.assinatura.slice(0, 12) + '…', false)
@@ -293,25 +406,24 @@ onMounted(() => carregar())
 
 <template>
   <div class="tela">
+    <template v-if="!docAberto">
     <header class="tela__cabecalho">
       <h1>Gerar contas a receber</h1>
       <AjudaDaTela>
         O lote da competência: o fixo dos contratos e o variável das OS em
-        "Financeiro", por cliente. Fechar grava a assinatura do lote; não emite
-        boleto e não escreve no Harmonit.
+        "Financeiro", por cliente. Fechar grava a assinatura do lote.
       </AjudaDaTela>
-      <span class="ger__selos">
-        <span v-for="s in selos" :key="s[1]" class="chip"><i class="bi" :class="s[0]" aria-hidden="true"></i>{{ s[1] }}</span>
-      </span>
       <span class="ger__espaco"></span>
       <label class="ger__campo">Competência
         <input v-model="competencia" type="month" name="competencia" @change="carregar()" /></label>
       <label class="ger__campo">Vencimento
-        <input v-model="vencimento" type="date" name="vencimento" @change="mudouVencimento" /></label>
+        <input ref="campoVencimento" v-model="vencimento" type="date" name="vencimento" @change="mudouVencimento" /></label>
       <button type="button" class="botao botao--contorno botao--pequeno" @click="exportar">
         <i class="bi bi-download" aria-hidden="true"></i> Exportar
       </button>
-      <RouterLink class="botao botao--contorno botao--pequeno" to="/financeiro/contas-a-receber">Contas a Receber</RouterLink>
+      <RouterLink class="botao botao--contorno botao--pequeno" to="/financeiro/contas-a-receber">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar para Contas a Receber
+      </RouterLink>
     </header>
 
     <p v-if="msg" class="aviso" :class="msgErro ? 'aviso--erro' : 'aviso--ok'" role="status">{{ msg }}</p>
@@ -331,7 +443,12 @@ onMounted(() => carregar())
       rotulo-total="clientes"
       :carregando="carregando"
       :erro="erroLote"
-      @abrir="abrirDocumento"
+      selecionavel
+      :marcado="(d) => marcados.has(d.cnpj)"
+      :pode-marcar="(d) => !!d.geravel"
+      @marcar="marcarDoc"
+      @marcar-todos="marcarVarios"
+      @abrir="abrirCliente"
     />
 
     <section class="cartao">
@@ -415,88 +532,168 @@ onMounted(() => carregar())
       </ul>
     </section>
 
+    <!-- 🆕 10/12: placas ativas sem cobrança (C6). -->
+    <PlacasSemCobranca />
+
     <div class="cartao ger__rodape">
       <div class="ger__conta">
-        <template v-if="lote">
-          <b>{{ rodape.n }}</b> selecionados · <b>{{ rodape.soma }}</b> · {{ rodape.linhas }} linha(s) de lançamento
-          <span v-if="rodape.semValor" class="apagado"> · {{ rodape.semValor }} sem valor conhecido</span>
-          <span v-if="!lote.vencimento" class="ger__falta"> · sem vencimento</span>
-        </template>
+        <template v-if="lote"><b>{{ rodape.n }}</b> selecionados · <b>{{ rodape.soma }}</b></template>
         <template v-else>—</template>
-        <div v-if="lote" class="ger__lote">
-          <span v-for="c in cartoes" :key="c[0]">{{ c[0] }}: <b>{{ c[1] }}</b> ({{ c[2] }})</span>
-          <span v-if="alerta" class="ger__lote-alerta">
-            Exigem conferência: <b>{{ alerta.valor }}</b> ({{ alerta.pe }}<template v-if="alerta.semPreco">; {{ alerta.semPreco }} sem preço lançado na CAR</template>)
-          </span>
-        </div>
       </div>
       <div class="ger__acoes">
         <button type="button" class="botao botao--contorno" :disabled="!lote" @click="marcarSemPendencia">Marcar sem pendência</button>
-        <button type="button" class="botao botao--contorno" :disabled="!lote" @click="marcarTodos(false)">Limpar seleção</button>
         <button type="button" class="botao botao--primario" :disabled="!podeFechar || fechando" @click="fecharLote">
           <i class="bi bi-lock" aria-hidden="true"></i> {{ fechando ? 'Fechando…' : 'Fechar competência' }}
         </button>
       </div>
     </div>
+    </template>
 
-    <GavetaFin :aberta="!!gaveta" :titulo="gaveta ? gaveta.titulo : ''" :sub="gaveta ? gaveta.sub : ''" @fechar="gaveta = null">
+    <!-- 🆕 10/12 (C2): o CLIENTE ABERTO (mockup 3) -->
+    <template v-else>
+      <div class="gcli__trilha">
+        <button type="button" class="botao botao--contorno botao--pequeno" @click="voltarGeracao">
+          <i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar à geração
+        </button>
+        <span class="apagado">Gerar contas a receber › competência {{ dataBr(competencia) }}</span>
+      </div>
+      <p v-if="msg" class="aviso" :class="msgErro ? 'aviso--erro' : 'aviso--ok'" role="status">{{ msg }}</p>
+      <p v-if="abrindo" class="apagado">Carregando…</p>
+      <template v-if="cliente">
+        <div class="gcli__topo">
+          <div>
+            <h1 class="gcli__nome">{{ String(cliente.nome || cliente.cnpj).trim() }}</h1>
+            <span class="apagado mono">{{ cliente.cnpj }}</span>
+            <span v-for="p in (docAberto.pendencias || [])" :key="p" class="chip chip--aviso gcli__pend">{{ p }}</span>
+          </div>
+          <fieldset class="gcli__modo">
+            <legend class="gcli__modo-rotulo">Faturar</legend>
+            <label class="gcli__opcao" :class="{ 'gcli__opcao--ativa': modo === 'junto' }">
+              <input v-model="modo" type="radio" name="modo" value="junto" /> Junto (1 documento)</label>
+            <label class="gcli__opcao" :class="{ 'gcli__opcao--ativa': modo === 'separado' }">
+              <input v-model="modo" type="radio" name="modo" value="separado" /> Separado</label>
+          </fieldset>
+        </div>
+
+        <div class="gcli__lados">
+          <section class="cartao gcli__lado" data-lado="mensalidade" aria-label="Mensalidade">
+            <div class="gcli__lado-topo">
+              <h2 class="gcli__titulo">Mensalidade</h2>
+              <label class="gcli__todas"><input type="checkbox" name="todasMensalidade" :checked="todosDe(ladoMensalidade)"
+                     :disabled="!ladoMensalidade.some((x) => x.faturavel)"
+                     @change="marcarLista(ladoMensalidade, $event.target.checked)" /> Todas</label>
+            </div>
+            <div class="gcli__rolo">
+              <table class="tabela">
+                <thead><tr><th>Faturar</th><th>Placa</th><th>Item</th><th>Contrato</th><th>Período</th><th class="ger__num">Valor</th></tr></thead>
+                <tbody>
+                  <tr v-for="x in ladoMensalidade" :key="x.chave">
+                    <td>
+                      <input v-if="x.faturavel" type="checkbox" name="faturar" :checked="fatura(x)"
+                             :aria-label="'Faturar ' + (x.placa || x.descricao)" @change="marcarItem(x, $event.target.checked)" />
+                    </td>
+                    <th scope="row" class="mono">{{ x.placa || '—' }}</th>
+                    <td>{{ x.id ? x.descricao : x.item }}</td>
+                    <td>
+                      <button v-if="x.termo_id" type="button" class="ger__link" @click="abrirContrato(x.termo_id)">{{ x.contrato }}</button>
+                      <span v-else>{{ x.contrato || '—' }}</span>
+                    </td>
+                    <td>{{ dataBr(x.periodo || x.competencia || competencia) }}</td>
+                    <td class="ger__num">
+                      {{ din(x.valor) }}
+                      <button v-if="x.id" type="button" class="botao botao--contorno botao--pequeno gcli__tirar"
+                              :aria-label="'Tirar o lançamento ' + x.descricao" @click="removerLancamento(x)">Tirar</button>
+                    </td>
+                  </tr>
+                  <tr v-if="!ladoMensalidade.length"><td colspan="6" class="apagado">Nenhuma placa nesta competência.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="cartao gcli__lado" data-lado="servicos" aria-label="Serviços">
+            <div class="gcli__lado-topo">
+              <h2 class="gcli__titulo">Serviços · OS finalizadas</h2>
+              <label class="gcli__todas"><input type="checkbox" name="todosServicos" :checked="todosDe(ladoServicos)"
+                     :disabled="!ladoServicos.some((x) => x.faturavel)"
+                     @change="marcarLista(ladoServicos, $event.target.checked)" /> Todos</label>
+            </div>
+            <div class="gcli__rolo">
+              <table class="tabela">
+                <thead><tr><th>Faturar</th><th>OS</th><th>Item</th><th class="ger__num">Valor</th></tr></thead>
+                <tbody>
+                  <tr v-for="x in ladoServicos" :key="x.chave">
+                    <td>
+                      <input v-if="x.faturavel" type="checkbox" name="faturar" :checked="fatura(x)"
+                             :aria-label="'Faturar ' + (x.numero_os ? 'OS ' + x.numero_os : x.descricao)"
+                             @change="marcarItem(x, $event.target.checked)" />
+                    </td>
+                    <th scope="row">
+                      <button v-if="x.numero_os" type="button" class="ger__link" @click="abrirOS(x.numero_os)">{{ x.numero_os }}</button>
+                      <span v-else>—</span>
+                    </th>
+                    <td>{{ x.id ? x.descricao : (x.item || '—') }}</td>
+                    <td class="ger__num">
+                      {{ din(x.valor) }}
+                      <button v-if="x.id" type="button" class="botao botao--contorno botao--pequeno gcli__tirar"
+                              :aria-label="'Tirar o lançamento ' + x.descricao" @click="removerLancamento(x)">Tirar</button>
+                    </td>
+                  </tr>
+                  <tr v-if="!ladoServicos.length"><td colspan="4" class="apagado">Nenhuma OS nesta competência.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <form class="cartao gcli__novo" @submit.prevent="adicionarLancamento">
+          <strong class="gcli__novo-titulo">Novo lançamento</strong>
+          <label class="gcli__campo gcli__campo--largo">Item
+            <input v-model="novo.item" name="item" list="gcli-itens" maxlength="120" required /></label>
+          <datalist id="gcli-itens">
+            <option v-for="i in cliente.itens_sugeridos || []" :key="i" :value="i" />
+          </datalist>
+          <label class="gcli__campo">Placa
+            <input v-model="novo.placa" name="placa" placeholder="opcional" maxlength="12" list="gcli-placas" /></label>
+          <datalist id="gcli-placas">
+            <option v-for="x in cliente.mensalidade.filter((m) => m.placa && m.placa !== '(em branco)')" :key="x.chave" :value="x.placa" />
+          </datalist>
+          <label class="gcli__campo gcli__campo--curto">Qtd.
+            <input v-model.number="novo.quantidade" name="quantidade" type="number" min="1" max="9999" required /></label>
+          <label class="gcli__campo">Valor
+            <input v-model="novo.valor" name="valor" inputmode="decimal" placeholder="0,00" required /></label>
+          <label class="gcli__campo">Recorrência
+            <select v-model="novo.recorrencia" name="recorrencia">
+              <option value="unica">Única</option>
+              <option value="mensal">Mensal</option>
+            </select></label>
+          <button type="submit" class="botao botao--contorno" :disabled="lancando">{{ lancando ? 'Adicionando…' : 'Adicionar' }}</button>
+        </form>
+
+        <div class="cartao ger__rodape gcli__rodape">
+          <label class="gcli__todas"><input type="checkbox" name="selecionarTudo" :checked="todosDe(faturaveis)"
+                 :disabled="!faturaveis.length" @change="marcarLista(faturaveis, $event.target.checked)" /> Selecionar tudo</label>
+          <span class="gcli__conta">{{ marcadosCliente.length }} de {{ faturaveis.length }} selecionados</span>
+          <strong class="gcli__soma">{{ somaCliente }}</strong>
+          <label class="ger__campo">Vencimento
+            <input ref="campoVencimentoCliente" v-model="vencimento" type="date" name="vencimentoCliente" /></label>
+          <div class="ger__acoes">
+            <button type="button" class="botao botao--contorno" :disabled="salvando || !sujo" @click="salvarSelecao()">
+              {{ salvando ? 'Salvando…' : 'Salvar seleção' }}</button>
+            <button type="button" class="botao botao--primario" :disabled="fechando || salvando" @click="fecharDoCliente">
+              <i class="bi bi-lock" aria-hidden="true"></i> {{ fechando ? 'Fechando…' : 'Fechar competência' }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <GavetaFin :aberta="!!gaveta" :titulo="gaveta ? gaveta.titulo : ''" :sub="gaveta ? gaveta.sub : ''"
+               :voltar="gaveta && gaveta.de ? gaveta.de.titulo : ''" @voltar="voltarGaveta" @fechar="gaveta = null">
       <template v-if="gaveta">
         <p v-if="gaveta.tipo === 'carregando'" class="apagado">Carregando…</p>
         <p v-else-if="gaveta.tipo === 'erro'" class="aviso aviso--erro">{{ gaveta.texto }}</p>
         <p v-else-if="gaveta.tipo === 'porque'" class="aviso aviso--atencao">{{ gaveta.texto }}</p>
-
-        <!-- o documento do cliente: fixo e variável LADO A LADO, nunca somados -->
-        <template v-else-if="gaveta.tipo === 'documento'">
-          <div v-if="gaveta.d.geravel">
-            <button type="button" class="botao" :class="marcados.has(gaveta.d.cnpj) ? 'botao--contorno' : 'botao--primario'"
-                    @click="alternarMarca(gaveta.d.cnpj)">
-              {{ marcados.has(gaveta.d.cnpj) ? 'Tirar do lote' : 'Incluir no lote' }}
-            </button>
-          </div>
-          <p v-for="p in gaveta.d.pendencias" :key="p" class="aviso aviso--atencao">{{ p }}</p>
-          <div class="ger__lado">
-            <section class="cartao ger__rolo">
-              <div class="ger__bloco-topo"><h3 class="ger__titulo">Fixo · mensalidade por contrato</h3><b class="ger__num">{{ din(gaveta.d.fixo) }}</b></div>
-              <table v-if="(gaveta.d.fixo_linhas || []).length" class="tabela">
-                <thead>
-                  <tr><th>Contrato</th><th class="ger__num">Placas</th><th class="ger__num">Em uso</th><th>Preço</th>
-                      <th class="ger__num">Valor</th><th class="ger__num">Cobrado hoje</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-for="c in gaveta.d.fixo_linhas" :key="c.termo_id">
-                    <td>
-                      <button type="button" class="ger__link" @click="abrirContrato(c.termo_id)">Contrato {{ c.numero || c.termo_id }}</button>
-                      <div class="apagado pequeno">{{ c.assinado ? 'assinado' : 'sem assinatura' }}<template v-if="c.divergencia"> · {{ c.divergencia }}</template></div>
-                    </td>
-                    <td class="ger__num">{{ n(c.placas) }}</td>
-                    <td class="ger__num">{{ n(c.em_uso) }}</td>
-                    <td class="apagado">{{ c.fonte_do_valor || 'sem preço lançado' }}</td>
-                    <td class="ger__num"><b>{{ din(c.valor) }}</b></td>
-                    <td class="ger__num apagado">{{ din(c.cobrado_hoje) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <p v-else class="apagado ger__nota">Nenhum contrato com placa cobrável nesta competência.</p>
-            </section>
-            <section class="cartao ger__rolo">
-              <div class="ger__bloco-topo"><h3 class="ger__titulo">Variável · serviços de OS</h3><b class="ger__num">{{ din(gaveta.d.variavel) }}</b></div>
-              <table v-if="(gaveta.d.variavel_linhas || []).length" class="tabela">
-                <thead><tr><th>OS</th><th>Itens marcados para cobrar</th><th class="ger__num">Valor</th></tr></thead>
-                <tbody>
-                  <tr v-for="o in gaveta.d.variavel_linhas" :key="o.numero_os">
-                    <td>
-                      <button type="button" class="ger__link" @click="abrirOS(o.numero_os)">OS {{ o.numero_os }}</button>
-                      <div class="apagado pequeno">{{ o.data_previsao || '—' }} · {{ o.status || '—' }}</div>
-                    </td>
-                    <td class="apagado">{{ (o.itens || []).map((i) => i.descricao).join(' · ') }}</td>
-                    <td class="ger__num"><b>{{ din(o.total) }}</b></td>
-                  </tr>
-                </tbody>
-              </table>
-              <p v-else class="apagado ger__nota">Sem OS em “Financeiro” com item a cobrar nesta competência.</p>
-            </section>
-          </div>
-        </template>
 
         <template v-else-if="gaveta.tipo === 'contrato'">
           <div class="ger__cartoes">
@@ -600,8 +797,6 @@ onMounted(() => carregar())
 .tela { display: flex; flex-direction: column; gap: var(--e-4); padding-bottom: var(--e-8); }
 .tela__cabecalho { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2); }
 .tela__cabecalho h1 { margin: 0; font-size: var(--txt-xl); }
-.ger__selos { display: flex; flex-wrap: wrap; gap: var(--e-1); }
-.ger__selos .chip { gap: var(--e-1); }
 .ger__espaco { flex: 1; }
 .ger__campo { display: flex; align-items: center; gap: var(--e-2); font-size: var(--txt-sm); color: var(--texto-fraco); }
 .ger__campo input {
@@ -622,15 +817,11 @@ onMounted(() => carregar())
 .ger__bloco { display: flex; flex-direction: column; }
 .ger__num { text-align: right; font-variant-numeric: tabular-nums; }
 .ger__rolo { overflow-x: auto; }
-.ger__nota { padding: var(--e-4); margin: 0; }
-.ger__lado { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: var(--e-3); }
-.ger__bloco-topo { display: flex; justify-content: space-between; align-items: baseline; gap: var(--e-2); padding: var(--e-3) var(--e-4) 0; }
-.ger__bloco-topo .ger__titulo { font-size: var(--txt-md); }
 .ger__link {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--acento-texto);
+  color: var(--acento);
   font-weight: var(--peso-forte);
   text-decoration: underline;
   cursor: pointer;
@@ -660,9 +851,50 @@ onMounted(() => carregar())
   box-shadow: var(--sombra-2);
 }
 .ger__conta { font-size: var(--txt-sm); }
-.ger__falta { color: var(--aviso); }
-/* 09/12: os números do lote, em texto no rodapé (saíram os cartões do topo). */
-.ger__lote { display: flex; flex-wrap: wrap; gap: var(--e-1) var(--e-3); margin-top: var(--e-1); color: var(--texto-fraco); font-size: var(--txt-xs); }
-.ger__lote-alerta { color: var(--aviso); }
 .ger__acoes { display: flex; flex-wrap: wrap; gap: var(--e-2); }
+
+/* 🆕 10/12 (C2): o cliente aberto (mockup 3) */
+.gcli__trilha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-3); font-size: var(--txt-sm); }
+.gcli__topo { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--e-3); }
+.gcli__nome { margin: 0 0 var(--e-1); font-size: var(--txt-xl); overflow-wrap: anywhere; }
+.gcli__pend { margin-left: var(--e-2); }
+.gcli__modo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2); margin: 0; padding: 0; border: 0; }
+.gcli__modo-rotulo { float: left; margin-right: var(--e-2); padding: 0; color: var(--texto-fraco); font-size: var(--txt-sm); }
+.gcli__opcao {
+  display: flex; align-items: center; gap: var(--e-2);
+  min-height: var(--altura-toque); padding: 0 var(--e-3);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md);
+  background: var(--superficie); cursor: pointer;
+}
+.gcli__opcao--ativa { border-color: var(--acento); background: var(--acento-suave); color: var(--acento); font-weight: var(--peso-forte); }
+.gcli__lados { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e-4); }
+.gcli__lado { flex: 3 1 520px; min-width: 0; overflow: clip; }
+.gcli__lado[data-lado="servicos"] { flex: 2 1 360px; }
+.gcli__lado-topo {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--e-2);
+  padding: var(--e-3) var(--e-4); border-bottom: var(--borda-fina) solid var(--borda);
+}
+.gcli__titulo { margin: 0; font-size: var(--txt-md); }
+.gcli__todas { display: flex; align-items: center; gap: var(--e-2); font-size: var(--txt-sm); cursor: pointer; }
+.gcli__rolo { max-height: 420px; overflow: auto; }
+.gcli__tirar { margin-left: var(--e-2); }
+.gcli__novo {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e-3);
+  padding: var(--e-4); border-style: dashed; border-color: var(--acento-borda);
+}
+.gcli__novo-titulo { width: 100%; font-size: var(--txt-md); }
+.gcli__campo {
+  display: flex; flex-direction: column; gap: var(--e-1); flex: 1 1 130px;
+  font-size: var(--txt-xs); color: var(--texto-fraco);
+}
+.gcli__campo--largo { flex: 2 1 240px; }
+.gcli__campo--curto { flex: 0 1 90px; }
+.gcli__campo input, .gcli__campo select {
+  min-height: var(--altura-toque); padding: 0 var(--e-2);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md);
+  background: var(--superficie); color: var(--texto); font-size: var(--txt-campo);
+}
+.gcli__rodape { justify-content: flex-start; }
+.gcli__conta { font-size: var(--txt-sm); color: var(--texto-fraco); }
+.gcli__soma { margin-left: auto; font-size: var(--txt-lg); font-variant-numeric: tabular-nums; }
 </style>

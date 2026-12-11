@@ -59,6 +59,15 @@ def entre_testes():
     limpar()
 
 
+@pytest.fixture(autouse=True)
+def sem_evolution_de_verdade(monkeypatch):
+    """🆕 10/12: mídia sem `base64` agora é buscada na Evolution depois do lote
+    (`rebaixar_midia.buscar_agora`). Os payloads de mídia daqui vêm sem arquivo:
+    sem este dublê na borda, o teste chamaria a Evolution de verdade."""
+    from movizap import rebaixar_midia
+    monkeypatch.setattr(rebaixar_midia, "buscar_agora", lambda ids, pedir=None: None)
+
+
 def canal_id():
     linha = banco.um("SELECT id FROM canal WHERE instancia = 'atendimento'")
     if not linha:

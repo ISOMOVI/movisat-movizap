@@ -1152,9 +1152,16 @@ def quadro_da_aba(codigo_tela: str,
         except Exception as e:  # noqa: BLE001
             log.warning('aba %s: a ponte nao respondeu ao semear: %s',
                         codigo_tela, e)
+    # 🆕 10/12 (migração 146): a coluna "Pagamento técnicos" do Financeiro diz
+    # `agrupa`, e a tela desenha nela os GRUPOS por técnico, não card a card.
+    from . import pagamento_tecnicos
+    etapa_pagamento = pagamento_tecnicos.etapa_id()
     colunas = [{'chave': f"e{e['id']}", 'titulo': e['titulo'],
                 'situacao_id': None, 'etapa_id': e['id'],
-                'final': e['final'], 'nota': None, 'cards': []}
+                'final': e['final'], 'nota': None, 'cards': [],
+                'agrupa': ('pagamento_tecnicos'
+                           if etapa_pagamento and e['id'] == etapa_pagamento
+                           else None)}
                for e in etapas]
     por_etapa = {c['etapa_id']: c for c in colunas}
 

@@ -28,8 +28,9 @@ import { useRoute } from 'vue-router'
 import { api, ErroDeApi } from '../api/cliente.js'
 import BarraDeRolagem from '../componentes/BarraDeRolagem.vue'
 import DialogoDeChamado from '../componentes/DialogoDeChamado.vue'
-import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import CabecalhoDoPainel from '../componentes/CabecalhoDoPainel.vue'
 import CorpoDoCard from '../componentes/CorpoDoCard.vue'
+import PagamentoTecnicos from '../componentes/PagamentoTecnicos.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
 import { sessao } from '../estado/sessao.js'
 
@@ -284,6 +285,13 @@ async function soltarNaColuna(coluna) {
     return
   }
   if (card.etapa_id === coluna.etapa_id) return
+  /* 🆕 10/12: a coluna "Pagamento técnicos" mostra os pedidos AGRUPADOS por
+     técnico; um card de outro formulário solto ali sumiria da vista. */
+  if (coluna.agrupa === 'pagamento_tecnicos') {
+    erroDeMover.value = 'A coluna Pagamento técnicos recebe só os pedidos do '
+      + 'formulário de pagamento dos técnicos.'
+    return
+  }
   erroDeMover.value = ''
   try {
     await api.post(`/api/paineis/operacao/chamado/${card.id}/mover`,
@@ -298,7 +306,10 @@ async function soltarNaColuna(coluna) {
 
 <template>
   <section class="painel escala-operacao">
-    <header class="tela__cabecalho painel__topo">
+    <!-- 🆕 10/12 (F18): o CABEÇALHO PADRÃO dos painéis — nome limpo com o "?"
+         colado nele, ações à direita, filtros na 2ª linha
+         (`componentes/CabecalhoDoPainel.vue`). -->
+    <CabecalhoDoPainel class="painel__topo" :titulo="tituloDoPainel">
       <!-- 🚨 O TÍTULO VEM DA ROTA, NUNCA ESCRITO À MÃO. Este componente serve
            os quatro painéis de aba (Pós-venda, Financeiro, Contratual e os que
            vierem), porque as colunas vivem no banco -- então um título literal
@@ -311,8 +322,7 @@ async function soltarNaColuna(coluna) {
            serve quatro, e escrever "Financeiro" aqui faria o Pós-venda dizer
            Financeiro -- o mesmo defeito do `h1` literal que ele achou em
            06/11. -->
-      <div class="painel__identidade">
-        <h1 class="painel__titulo">{{ tituloDoPainel }}</h1>
+      <template #ajuda>
         <!-- 🔵 27/11, ele: *"Sim, texto por painel"*.
              🚨 **O `M12` COBROU AQUI: varrer o que a tela diz de si.** Este
              balão é o MESMO nas cinco telas que esta `PainelAba` serve, e
@@ -332,23 +342,23 @@ async function soltarNaColuna(coluna) {
              em 25/11 mudou quatro painéis dele sem pedir.
              ⚠️ `codigo` já existe neste arquivo (`rota.meta.aba`) -- não entra
              prop nova, e o roteador não ganha cópia de texto de tela. -->
-        <AjudaDaTela v-if="codigo === 'PNL_1.7'">
+        <template v-if="codigo === 'PNL_1.7'">
           As <strong>sugestões de compra</strong> que chegam pelo botão
           <strong>Solicitar</strong> do chat interno — <strong>sem OS</strong>,
           e por isso o card não vai para o ERP. <strong>Arraste o card</strong>
           para mudar de coluna: isso grava no nosso banco e registra quem fez.
           Clique nele para ver a justificativa, o valor estimado, os anexos e
           as observações.
-        </AjudaDaTela>
-        <AjudaDaTela v-else>
+        </template>
+        <template v-else>
           Os cards deste painel em colunas, pelas <strong>etapas
           nossas</strong> — as que a Movisat definiu, e não as situações do
           Harmonit. <strong>Arraste o card</strong> para mudar de etapa: isso
           grava no nosso banco e registra quem fez. Clique nele para abrir a
           ficha, os recados e o checklist.
-        </AjudaDaTela>
-      </div>
-      <div class="painel__medidas">
+        </template>
+      </template>
+      <template #filtros>
         <!-- 🔵 *"faltam recursos no topo da aba1 tbm"* (25/11): a busca e o
              ordenador que a Operação tem. ⚠️ UMA caixa para todos os campos:
              quem procura tem um número ou um nome na mão e não quer decidir
@@ -384,17 +394,22 @@ async function soltarNaColuna(coluna) {
 
         <!-- 🚨 Com a busca ativa a pílula diz "x de y": contagem que cai sem
              explicação é a tela mentindo por omissão (`M12`). -->
-        <span class="pilula">
+        <!-- 🆕 10/12: o contador fecha a 2ª linha, na ponta direita. -->
+        <span class="pilula controles__conta">
           <template v-if="buscando">{{ totalVisivel }} de </template>{{ total }}
           {{ total === 1 && !buscando ? 'card' : 'cards' }}
         </span>
-        <button class="botao botao--contorno" type="button"
+      </template>
+      <template #acoes>
+        <!-- 🆕 10/12, dele: "Atualizar" vira só o ícone; o nome fica no
+             `aria-label` (leitor de tela) e no `title` (mouse). -->
+        <button class="botao botao--contorno botao--icone" type="button"
+                aria-label="Atualizar" title="Atualizar"
                 :disabled="carregando" @click="carregar">
           <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-          Atualizar
         </button>
-      </div>
-    </header>
+      </template>
+    </CabecalhoDoPainel>
 
     <!-- 🔵 AS ABAS: *"abas de pipeline: Treinamento / Pos venda"*.
          ⚠️ Com uma aba so, a barra nao aparece: uma aba sozinha nao e
@@ -438,7 +453,9 @@ async function soltarNaColuna(coluna) {
       <div ref="rolo" class="painel__quadro">
       <div v-for="(coluna, indice) in quadro.colunas" :key="coluna.chave"
            class="coluna"
-           :class="{ 'coluna--vazia': !coluna.total,
+           :class="{ 'coluna--fila': indice === 0
+                                       || coluna.agrupa === 'pagamento_tecnicos',
+                     'coluna--vazia': !coluna.total,
                      'coluna--alvo': colunaAlvo === coluna.chave }"
            :style="{ borderTopColor: corDaEtapa(indice) }"
            :aria-label="coluna.titulo"
@@ -461,7 +478,14 @@ async function soltarNaColuna(coluna) {
           </button>
         </h2>
 
-        <div v-if="abertas[coluna.chave]" class="coluna__corpo">
+        <!-- 🆕 10/12 (mockup aprovado): na coluna "Pagamento técnicos" os
+             pedidos do formulário aparecem AGRUPADOS por técnico e dia de
+             pagamento, com a conferência e as ações no grupo aberto. -->
+        <div v-if="abertas[coluna.chave] && coluna.agrupa === 'pagamento_tecnicos'"
+             class="coluna__corpo">
+          <PagamentoTecnicos />
+        </div>
+        <div v-else-if="abertas[coluna.chave]" class="coluna__corpo">
           <article v-for="card in cardsDa(coluna)" :key="card.id" class="card"
                    :draggable="!card.desfecho"
                    @dragstart="comecarArrasto(card, $event)"
@@ -512,11 +536,16 @@ async function soltarNaColuna(coluna) {
 
 <style scoped>
 .painel { display: flex; flex-direction: column; gap: var(--e-4); }
-.painel__topo {
-  display: flex; flex-wrap: wrap; gap: var(--e-3);
-  align-items: center; justify-content: space-between;
+/* 🆕 10/12 (F18): o desenho do topo mora no `CabecalhoDoPainel`. 🚨 Esta
+   regra NÃO pode voltar a ser `display: flex` em linha: o `scoped` desta tela
+   alcança a RAIZ do componente filho (o `<header>`), e uma linha aqui juntaria
+   de novo as duas linhas do cabeçalho numa só. O nome fica porque as travas
+   das abas leem `.painel__topo`. */
+.painel__topo { min-width: 0; }
+.controles__conta { margin-left: auto; }
+@media (max-width: 600px) {
+  .controles__busca input { width: 100%; min-width: 0; }
 }
-.painel__titulo { margin: 0; font-size: var(--txt-lg); }
 
 /* 🚨 `relative` E A CONDICAO da faixa de rolagem da borda: ela e
    `position: absolute` e, sem um ancestral posicionado, ancoraria no elemento
@@ -586,8 +615,13 @@ async function soltarNaColuna(coluna) {
   border-radius: var(--r-md);
   padding: var(--e-3);
 }
-.coluna--alvo { background: var(--superficie-2); }
 .coluna--vazia { opacity: .8; }
+/* 🆕 10/12, dele (mockup aprovado): a coluna destacada em azul claro é a FILA
+   DE TRABALHO de todos os painéis — a 1ª coluna; no Financeiro, a "Pagamento
+   técnicos". UMA regra só: a `.coluna--pagamento` da F17 era esta mesma regra
+   com outro nome. ⚠️ Antes da `--alvo`, que ganha durante o arrasto. */
+.coluna--fila { background: var(--acento-suave); border-color: var(--acento-borda); opacity: 1; }
+.coluna--alvo { background: var(--superficie-2); }
 .coluna__titulo { margin: 0; font-size: var(--txt-sm); }
 .coluna__botao {
   width: 100%; display: flex; align-items: center; justify-content: space-between;
@@ -599,7 +633,10 @@ async function soltarNaColuna(coluna) {
 .coluna__conta {
   flex: 0 0 auto; min-width: 22px; text-align: center;
   padding: 0 var(--e-1); border-radius: var(--r-full);
-  background: var(--acento); color: #FFFFFF;
+  /* 🆕 10/12 (F18): a MESMA convenção da Operação — cheio (escuro) = tem
+     card; contornado (`--zero`) = vazia. O azul cheio fica para o que é ação. */
+  background: var(--texto); color: var(--superficie);
+  border: var(--borda-fina) solid var(--texto);
   font-size: var(--txt-xs); font-weight: var(--peso-forte);
 }
 .coluna__conta--zero {
@@ -620,12 +657,41 @@ async function soltarNaColuna(coluna) {
   background: var(--superficie);
   border: var(--borda-fina) solid var(--borda-forte);
   border-radius: var(--r-md);
-  box-shadow: var(--sombra-1);
+  /* 🆕 10/12, dele: mais sombra nas bordas do card (token). */
+  box-shadow: var(--sombra-card);
   cursor: pointer;
 }
 .card__abrir:hover { box-shadow: var(--sombra-2); }
 .card__abrir--arquivado { opacity: .62; }
 .card__abrir--arquivado:hover { opacity: 1; }
+
+/* 🆕 10/12 (F18) — O PADRÃO DO CARD do mockup aprovado (Pagamento técnicos):
+   o estado vira SELO, e a cor tem significado fixo em todos os painéis —
+   neutro = informação · âmbar = atenção (parado demais, prazo perto) ·
+   vermelho = passou do prazo / alerta. ⚠️ Só ESTILO, por `:deep`, e só nesta
+   tela: o `CorpoDoCard` é compartilhado com o Serviço dos técnicos.
+   📏 Contraste: `--erro` sobre `--erro-suave` dá 4,27:1 (reprova); sobre o
+   branco, 4,8:1 — por isso o selo vermelho é branco com letra e borda
+   vermelhas. */
+.coluna__corpo :deep(.card__etapa),
+.coluna__corpo :deep(.card__prazo),
+.coluna__corpo :deep(.card__alerta) {
+  display: inline-flex; align-items: center; gap: var(--e-1);
+  padding: 1px var(--e-2); border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--borda-forte);
+  background: var(--superficie); color: var(--texto-fraco);
+  font-size: var(--txt-xs); font-weight: var(--peso-forte);
+}
+.coluna__corpo :deep(.card__etapa--parado),
+.coluna__corpo :deep(.card__prazo) {
+  background: var(--aviso-suave); color: var(--aviso-texto);
+  border-color: var(--aviso-borda);
+}
+.coluna__corpo :deep(.card__prazo--atrasado),
+.coluna__corpo :deep(.card__alerta) {
+  background: var(--superficie); color: var(--erro);
+  border-color: var(--erro-borda);
+}
 
 /* ⚠️ O NOME CORTA EM 2 LINHAS e o inteiro fica no `title`: 11 dos 15 nomes de
    cliente do quadro passam de 24 caracteres (mediana 28, o maior 56). */

@@ -23,6 +23,7 @@ import { api } from '../api/cliente.js'
 import { agrupar, dataBr, horaBr, textosDoGrupo } from '../util/mensagem_agendamento.js'
 import CalendarioMes from './CalendarioMes.vue'
 import ModalKm from './ModalKm.vue'
+import EditarOrcamento from './EditarOrcamento.vue'
 /* 🚨 26/11: a conversão de pt-BR saiu de dentro deste arquivo (estava inline,
    em seis lugares, com três formas diferentes) e virou `util/dinheiro.js`, a
    mesma que a ficha do técnico já usava. O defeito que isso corrige: emitir
@@ -99,6 +100,8 @@ const abas = computed(() => {
   if (ehTecnico.value) return [
     { id: 'orcamento', rotulo: 'Orçamento' },
     { id: 'agendar', rotulo: 'Agendar' },
+    // 🆕 10/12, dele: "outra aba para o técnico contendo os últimos 5 orçamentos dele".
+    { id: 'ultimos', rotulo: 'Últimos orçamentos' },
   ]
   if (ehCliente.value) return [{ id: 'confirmar', rotulo: 'Confirmar' }]
   return []
@@ -237,10 +240,29 @@ function precoValido(valor) {
   return c !== null && c !== undefined
 }
 
+/* 🆕 10/12, dele: "para as demais linhas, na lista, os serviços que vêm da ficha
+   deles, mesmo que com valor zerado". A lista NASCE com o KM e todos os serviços
+   da ficha, quantidade 0; o operador põe a quantidade no que vai fazer.
+   🚨 QUANTIDADE 0 = LINHA QUE NÃO VAI: não entra no PDF nem na conta (o servidor
+   recusa quantidade 0, e com razão). As outras continuam com a mesma régua. */
+function linhasIniciais() {
+  const km = catalogo.value.find((c) => c.unidade === 'km') || catalogo.value[0]
+  const daFicha = catalogo.value.filter((c) => c.da_ficha === true)
+  const base = km ? [{ servico: km.servico, preco_unit: km.preco_unit || '',
+                       quantidade: '0', unidade: km.unidade, daFicha: km.da_ficha === true }] : []
+  return base.concat(daFicha.map((c) => ({ servico: c.servico, preco_unit: c.preco_unit || '',
+                                            quantidade: '0', unidade: c.unidade, daFicha: true })))
+}
+const ehZero = (l) => comoNumero(l.quantidade) === 0
+const linhasQueVao = computed(() => linhas.value.filter((l) => !ehZero(l)))
+/* O KM tem CAMPO PRÓPRIO no topo: é a primeira linha por km. As outras por km
+   (raras) continuam na tabela. */
+const linhaDoKm = computed(() => linhas.value.find((l) => l.unidade === 'km') || null)
+
 const podeEmitir = computed(() =>
-  linhas.value.length > 0 &&
-  linhas.value.every((l) => l.servico && precoValido(l.preco_unit)
-                            && comoNumero(l.quantidade) > 0))
+  linhasQueVao.value.length > 0 &&
+  linhasQueVao.value.every((l) => l.servico && precoValido(l.preco_unit)
+                                  && comoNumero(l.quantidade) > 0))
 
 async function emitirOrcamento() {
   ocupado.value = true
@@ -262,6 +284,7 @@ async function emitirOrcamento() {
        descartava — mandá-los dava a impressão falsa de que contavam. */
     const itens = []
     for (const [i, l] of linhas.value.entries()) {
+      if (ehZero(l)) continue   // 🆕 10/12: quantidade 0 = não vai
       const preco_unit = paraCanonico(l.preco_unit)
       const quantidade = paraCanonico(l.quantidade)
       if (preco_unit === undefined) {
@@ -371,6 +394,58 @@ const jaAgendadas = ref([])
 const osEscolhidas = ref([])
 const endereco = ref('')
 const agendado = ref(null)
+
+/* 🆕 10/12, dele: "a aba agendar, aparece um breve resumo dos agendamentos no
+   período escolhido daquele dia, para o operador ver o que tem a fazer e não
+   colidir". O dia inteiro, de todos os técnicos; o do MESMO técnico a menos de
+   1 h do horário escolhido fica marcado. 🚨 AVISA, NÃO IMPEDE: quem decide é o
+   operador. O técnico é descoberto pelo SERVIDOR a partir da conversa. */
+const doDia = ref({ carregando: false, lista: [], erro: '' })
+watch(diaEscolhido, async (dia) => {
+  if (!dia) { doDia.value = { carregando: false, lista: [], erro: '' }; return }
+  doDia.value = { ...doDia.value, carregando: true, erro: '' }
+  try {
+    const r = await api.get(`/api/agenda/do-dia?data=${dia}&conversa_id=${props.conversaId}`)
+    doDia.value = { carregando: false, lista: r.agendamentos || [], erro: '' }
+  } catch (e) {
+    doDia.value = { carregando: false, lista: [],
+                    erro: e?.message || 'Não consegui ler os agendamentos do dia.' }
+  }
+})
+function minutosDe(iso) { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes() }
+function choca(a) {
+  if (!a.mesmo_tecnico || !horaEscolhida.value) return false
+  const [h, m] = horaEscolhida.value.split(':').map(Number)
+  return Math.abs(minutosDe(a.inicio) - (h * 60 + m)) < 60
+}
+
+/* 🆕 10/12, dele: "outra aba para o técnico contendo os últimos 5 orçamentos dele
+   apenas, para ver mais link para aba de orçamento, botão editar pode ter link
+   daqui também e já abre a função nova de editar". A MESMA edição da tela de
+   Orçamentos (`EditarOrcamento`), com a mesma trava do servidor. */
+const ultimos = ref({ carregado: false, lista: [], tecnico: null, erro: '' })
+async function carregarUltimos() {
+  try {
+    const r = await api.get(`/api/orcamento/ultimos?conversa_id=${props.conversaId}`)
+    ultimos.value = { carregado: true, lista: r.orcamentos || [], tecnico: r.tecnico_contato_id, erro: '' }
+  } catch (e) {
+    ultimos.value = { carregado: true, lista: [], tecnico: null,
+                      erro: e?.message || 'Não consegui ler os orçamentos deste técnico.' }
+  }
+}
+watch(aba, (a) => { if (a === 'ultimos' && !ultimos.value.carregado) carregarUltimos() })
+const editandoOrcamento = ref(null)
+function aoEditarOrcamento() { ultimos.value.carregado = false; carregarUltimos() }
+function verTodosOsOrcamentos() {
+  emit('fechar')
+  router.push(ultimos.value.tecnico
+    ? `/orcamentos?tecnico_contato_id=${ultimos.value.tecnico}` : '/orcamentos')
+}
+
+/* 🆕 10/12, dele: "ter um botão de concluir, pois a única saída é fechar e dá
+   errada impressão de cancelamento de orçamento". Concluir só FECHA -- nada se
+   desfaz; o agendamento e o orçamento ficam como estão. */
+function concluirAgendamento() { emit('fechar') }
 
 /* ---- O ENDERECO EM CAMPOS SEPARADOS (🔵 pedido dele, 21/10) --------------
    *"a tela 3 precisa ter o campo com os dados de endereço separados, para
@@ -746,7 +821,7 @@ onMounted(() => {
     api.get(`/api/orcamento/catalogo?conversa_id=${props.conversaId}`).then((r) => {
       catalogo.value = r.catalogo || []
       proximoNumero.value = r.proximo_numero
-      if (!linhas.value.length) linhas.value = [linhaNova()]
+      if (!linhas.value.length) linhas.value = linhasIniciais()
     }).catch((e) => { erro.value = e?.message || 'Não deu para ler o catálogo.' })
     carregarClientes()
   }
@@ -779,6 +854,10 @@ onMounted(() => {
         @usar="aplicarKm"
         @fechar="kmDaLinha = null"
       />
+
+      <!-- 🆕 10/12: a MESMA edição da tela de Orçamentos, aberta daqui. -->
+      <EditarOrcamento v-if="editandoOrcamento" :orcamento-id="editandoOrcamento"
+                       @fechar="editandoOrcamento = null" @salvo="aoEditarOrcamento" />
 
       <!-- O rascunho do colega que seria substituído ao abrir a conversa do
            técnico (26/10). 🚨 MOSTRA O QUE SERIA PERDIDO: o `window.confirm`
@@ -909,12 +988,36 @@ onMounted(() => {
                      placeholder="17015, 17016" />
             </label>
 
+            <!-- 🆕 10/12, dele: "um campo para o KM". A primeira linha por km
+                 ganha campo próprio, com a calculadora de sempre. -->
+            <div v-if="linhaDoKm" class="agm__km">
+              <label class="agm__campo agm__km-campo">
+                <span>KM do deslocamento</span>
+                <input v-model="linhaDoKm.quantidade" class="campo__entrada agm__num"
+                       inputmode="decimal" aria-label="KM do deslocamento" />
+              </label>
+              <label class="agm__campo agm__km-campo">
+                <span>R$ por km</span>
+                <input v-model="linhaDoKm.preco_unit" class="campo__entrada agm__num"
+                       inputmode="decimal" placeholder="0,00" aria-label="Preço por km" />
+              </label>
+              <button type="button" class="botao botao--pequeno botao--contorno"
+                      title="Calcular o KM do deslocamento"
+                      @click="abrirCalculadoraDeKm(linhaDoKm)">
+                <i class="bi bi-signpost-2" aria-hidden="true"></i> calcular
+              </button>
+              <b class="agm__km-valor">R$ {{ emReais(centavosDaLinha(linhaDoKm)) }}</b>
+            </div>
+            <p class="agm__dica">Os serviços da ficha do técnico já estão na lista:
+              ponha a quantidade no que vai fazer. Quantidade 0 não vai no PDF.</p>
+
             <table class="tabela agm__itens">
               <thead>
                 <tr><th>Serviço</th><th>Preço unit.</th><th>Qtde.</th><th>Un.</th><th>Valor</th><th></th></tr>
               </thead>
               <tbody>
-                <tr v-for="(l, i) in linhas" :key="i">
+                <template v-for="(l, i) in linhas" :key="i">
+                <tr v-if="l !== linhaDoKm" :class="{ 'agm__linha--zero': ehZero(l) }">
                   <td>
                     <select v-model="l.servico" class="campo__entrada"
                             @change="trocarServico(l)">
@@ -962,6 +1065,7 @@ onMounted(() => {
                     </button>
                   </td>
                 </tr>
+                </template>
               </tbody>
             </table>
 
@@ -978,6 +1082,36 @@ onMounted(() => {
               </button>
             </div>
           </template>
+        </div>
+
+        <!-- ------------------------------------- aba Últimos orçamentos (🆕 10/12) -->
+        <div v-else-if="aba === 'ultimos'" class="agm__corpo">
+          <p v-if="!ultimos.carregado" class="agm__dica">Lendo os orçamentos deste técnico…</p>
+          <p v-else-if="ultimos.erro" class="aviso aviso--erro">{{ ultimos.erro }}</p>
+          <p v-else-if="!ultimos.lista.length" class="agm__dica">Nenhum orçamento deste técnico ainda.</p>
+          <table v-else class="tabela agm__ultimos">
+            <thead><tr><th>Nº</th><th>Data</th><th>OS</th><th>Total</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="o in ultimos.lista" :key="o.id" :class="{ 'agm__ultimo--cancelado': o.cancelado_em }">
+                <td>{{ o.numero }}<span v-if="o.versao > 1" class="agm__versao"> v{{ o.versao }}</span></td>
+                <td>{{ dataBr(o.criado_em) }}</td>
+                <td>{{ (o.ordens_os || []).join(', ') || '—' }}</td>
+                <td>R$ {{ emReais(o.total_centavos) }}</td>
+                <td>
+                  <button v-if="o.editavel" class="botao botao--pequeno botao--contorno" type="button"
+                          @click="editandoOrcamento = o.id">Editar</button>
+                  <span v-else class="agm__travado" :title="o.trava">
+                    <i class="bi bi-lock" aria-hidden="true"></i> travado
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="agm__linha">
+            <button class="botao botao--fantasma" type="button" @click="verTodosOsOrcamentos">
+              Ver todos em Orçamentos <i class="bi bi-arrow-right" aria-hidden="true"></i>
+            </button>
+          </div>
         </div>
 
         <!-- --------------------------------------------------- aba Agendar -->
@@ -1001,6 +1135,11 @@ onMounted(() => {
               O compromisso vale aqui, mas <b>não foi agendado no Harmonit</b>:
               {{ agendado.harmonit.erro }}
             </p>
+            <!-- 🆕 10/12, dele: Concluir, porque o × dava a impressão de cancelar. -->
+            <div class="agm__acoes">
+              <button class="botao botao--primario" type="button"
+                      @click="concluirAgendamento">Concluir</button>
+            </div>
           </template>
 
           <template v-else>
@@ -1040,6 +1179,22 @@ onMounted(() => {
                 <span>Ou digite dia e hora (aceita fora do expediente)</span>
                 <input v-model="quando" type="datetime-local" class="campo__entrada" />
               </label>
+              <!-- 🆕 10/12, dele: o resumo do dia escolhido, para não colidir. -->
+              <div v-if="diaEscolhido" class="agm__dodia">
+                <b class="agm__dodia-titulo">Neste dia, {{ dataBr(diaEscolhido + 'T12:00') }}</b>
+                <p v-if="doDia.carregando" class="agm__dica">Lendo…</p>
+                <p v-else-if="doDia.erro" class="aviso aviso--erro">{{ doDia.erro }}</p>
+                <p v-else-if="!doDia.lista.length" class="agm__dica">Nenhum agendamento neste dia.</p>
+                <ul v-else class="agm__dodia-lista">
+                  <li v-for="a in doDia.lista" :key="a.id"
+                      :class="{ 'agm__dodia--choque': choca(a), 'agm__dodia--meu': a.mesmo_tecnico }">
+                    <b>{{ horaBr(a.inicio) }}</b>
+                    <span>{{ a.tecnico_nome || '—' }} · {{ a.cliente_nome || '—' }}<template v-if="a.ordens && a.ordens.length"> · OS {{ a.ordens.join(', ') }}</template></span>
+                    <span v-if="choca(a)" class="agm__dodia-selo">mesmo técnico, perto deste horário</span>
+                    <span v-else class="agm__dodia-estado">{{ a.estado }}</span>
+                  </li>
+                </ul>
+              </div>
               <div class="agm__acoes">
                 <button class="botao botao--primario" type="button"
                         :disabled="!quando" @click="passo = 2">Continuar</button>
@@ -1276,7 +1431,11 @@ onMounted(() => {
                         @click="enviarAoCliente(m)">
                   {{ m.enviado ? 'Enviado' : (m.enviando ? 'Enviando…' : 'Enviar ao cliente') }}
                 </button>
+                <!-- 🆕 10/12: enviado um, o outro trava -- em 10/12 o mesmo
+                     texto saiu duas vezes (17:24:13 pelo botão, 17:24:17 pelo
+                     compositor), na mesma conversa. -->
                 <button class="botao botao--contorno" type="button"
+                        :disabled="m.enviado || m.enviando"
                         @click="usar(m.doCliente)">Escrever no compositor</button>
               </div>
               <p v-if="m.enviado" class="agm__dica">
@@ -1451,6 +1610,29 @@ onMounted(() => {
 .agm__linha { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); }
 .agm__total { font-size: var(--txt-md); }
 .agm__acoes { display: flex; gap: var(--e-2); justify-content: flex-end; flex-wrap: wrap; }
+/* 🆕 10/12 — KM com campo próprio, linhas da ficha, resumo do dia, últimos orçamentos */
+.agm__km { display: flex; align-items: flex-end; gap: var(--e-2); flex-wrap: wrap;
+  padding: var(--e-2) var(--e-3); border: 1px solid var(--borda); border-radius: var(--r-md);
+  background: var(--superficie-2); }
+.agm__km-campo { flex: 0 0 auto; }
+.agm__km-valor { margin-left: auto; white-space: nowrap; }
+.agm__linha--zero td { color: var(--texto-apagado); }
+.agm__ultimos td { vertical-align: middle; }
+.agm__ultimo--cancelado td { color: var(--texto-apagado); text-decoration: line-through; }
+.agm__versao { font-size: var(--txt-xs); color: var(--texto-fraco); }
+.agm__travado { font-size: var(--txt-xs); color: var(--texto-fraco); white-space: nowrap; }
+.agm__dodia { margin-top: var(--e-3); border-top: 1px solid var(--borda); padding-top: var(--e-2); }
+.agm__dodia-titulo { font-size: var(--txt-sm); }
+.agm__dodia-lista { list-style: none; margin: var(--e-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--e-1); }
+.agm__dodia-lista li { display: grid; grid-template-columns: 4em minmax(0, 1fr) auto; gap: var(--e-2);
+  align-items: center; font-size: var(--txt-sm); padding: var(--e-1) var(--e-2);
+  border-left: 3px solid var(--borda); }
+.agm__dodia--meu { background: var(--superficie-2); }
+.agm__dodia--choque { border-left-color: var(--erro); background: var(--erro-suave); }
+.agm__dodia-selo { font-size: var(--txt-xs); font-weight: var(--peso-forte); color: var(--erro-texto);
+  background: var(--superficie); border: 1px solid var(--erro-borda); border-radius: var(--r-full);
+  padding: 1px var(--e-2); white-space: nowrap; }
+.agm__dodia-estado { font-size: var(--txt-xs); color: var(--texto-fraco); white-space: nowrap; }
 .agm__passos { display: flex; gap: var(--e-3); margin: 0; padding: 0; list-style: none; font-size: var(--txt-sm); color: var(--texto-fraco); }
 .agm__passo--ativo { color: var(--acento); font-weight: var(--peso-forte); }
 .agm__lista { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }

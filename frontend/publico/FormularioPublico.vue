@@ -76,6 +76,20 @@ const veioDeConvite = ref(false)
    dispara a caixa de diálogo antes de enviar (pedido dele, 29/10). */
 const clienteAchado = ref('')
 const perguntarSemEmpresa = ref(false)
+/* 🆕 10/12, dele (resposta 6): no formulário de PAGAMENTO dos técnicos, a OS que
+   já foi pedida é AVISADA antes de gravar -- com o pedido anterior e o que
+   aconteceu com ele -- e a pessoa escolhe substituir o anterior por este. 🚨 Só
+   este formulário: os outros 14 nunca recebem o aviso (o servidor nem confere). */
+const ehPagamento = slug === 'pagamento-tecnicos'
+const duplicados = ref([])
+const decisao = ref('')
+const podeSubstituir = computed(() => duplicados.value.some((d) => d.pode_substituir))
+
+function decidirDuplicado(escolha) {
+  decisao.value = escolha
+  duplicados.value = []
+  enviar()
+}
 
 const ehNovo = computed(() => def.value?.formato === 'novo')
 const etapas = computed(() => (ehNovo.value && def.value?.etapas) || [])
@@ -141,6 +155,16 @@ async function preencherDoConvite() {
       valores[nome] = valor
     }
     veioDeConvite.value = Object.keys(c.valores || {}).length > 0
+    /* 🆕 10/12: o CNPJ que o convite trouxe é BUSCADO, como se a pessoa
+       clicasse em Buscar. Sem isto a empresa nunca ficava vinculada e o Enviar
+       perguntava "Sem empresa vinculada" a cliente de verdade (FIRST S/A,
+       Substituição de veículos, 10/12). Só onde há base para vincular. */
+    if (ehNovo.value && def.value?.busca_cliente === true) {
+      for (const campo of def.value.campos || []) {
+        if (campo.validacao !== 'cnpj' || !valores[campo.nome]) continue
+        await buscarCliente(campo.nome, valores[campo.nome])
+      }
+    }
   } catch {
     /* ver o comentário acima: silêncio é o desenho */
   }
@@ -265,10 +289,20 @@ function voltar() {
    cliente na nossa base não tem empresa para vincular -- logo não há o que
    confirmar. O texto não muda uma palavra: é dele, de 29/10, e o Suporte
    continua com o aviso. */
-function podeEnviarSemEmpresa() {
+async function podeEnviarSemEmpresa() {
   if (!ehNovo.value) return true
   if (def.value?.busca_cliente !== true) return true
   if (clienteAchado.value) return true
+  /* 🆕 10/12, dele: *"a última tela que valida deve ler a validação da
+     primeira, se há CNPJ importado na base, por definição não há aviso"*.
+     Antes de perguntar, BUSCA o CNPJ que está no formulário -- quem veio por
+     convite, ou digitou e não clicou em Buscar, tem a empresa na base e não
+     pode ouvir "Sem empresa vinculada". */
+  for (const campo of def.value.campos || []) {
+    if (campo.validacao !== 'cnpj' || !valores[campo.nome]) continue
+    await buscarCliente(campo.nome, valores[campo.nome])
+    if (clienteAchado.value) return true
+  }
   perguntarSemEmpresa.value = true
   return false
 }
@@ -301,7 +335,7 @@ async function conferirPlaca(valor) {
 
 async function enviar() {
   if (temEtapas.value && !conferirEtapa()) return
-  if (!podeEnviarSemEmpresa()) return
+  if (!(await podeEnviarSemEmpresa())) return
   erro.value = ''
   enviando.value = true
   try {
@@ -311,6 +345,7 @@ async function enviar() {
        valor nenhum dele no envio. */
     if (bilheteDoConvite) corpo.append('convite', bilheteDoConvite)
     corpo.append('abertura', def.value.abertura)
+    if (ehPagamento && decisao.value) corpo.append('duplicado', decisao.value)
     corpo.append('isca', document.getElementById('isca')?.value || '')
     if (desafio.value) {
       corpo.append('desafio_token', desafio.value.token)
@@ -327,6 +362,10 @@ async function enviar() {
     const r = await fetch(`/api/publico/formulario/${encodeURIComponent(slug)}`,
                           { method: 'POST', body: corpo })
     const dados = await r.json().catch(() => ({}))
+    if (ehPagamento && r.status === 409 && Array.isArray(dados.duplicados)) {
+      duplicados.value = dados.duplicados
+      return
+    }
     if (!r.ok) {
       erro.value = dados.detail || 'Não consegui enviar. Confira os dados.'
       /* Conta errada ou expirada: pede outra, senão a pessoa fica presa na
@@ -443,6 +482,49 @@ onMounted(carregar)
     </form>
 
     <p v-else-if="erro" class="cartao apoio">{{ erro }}</p>
+
+    <!-- 🆕 10/12 (resposta 6): OS já pedida no formulário de pagamento. -->
+    <div v-if="duplicados.length" class="sombra">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="t-dup">
+        <h2 id="t-dup" class="titulo">Esta OS já foi pedida</h2>
+        <ul class="duplicados">
+          <li v-for="(d, i) in duplicados" :key="i">
+            <template v-if="d.mesmo_tecnico">
+              <strong>OS {{ d.os.join(', ') }}</strong>: já pedida em {{ d.data }}
+              (pedido #{{ d.pedido_id }}), {{ d.estado }}.
+              <ul class="duplicados__log">
+                <li v-for="(l, j) in d.log" :key="j">{{ l.quando }} — {{ l.o_que }}</li>
+              </ul>
+            </template>
+            <template v-else>
+              <strong>OS {{ d.os.join(', ') }}</strong>: já pedida por outro técnico.
+            </template>
+          </li>
+        </ul>
+        <p class="apoio">
+          <template v-if="podeSubstituir">
+            Quer substituir o pedido anterior por este? O anterior fica registrado
+            como substituído.
+          </template>
+          <template v-else>
+            O pedido anterior não pode ser substituído. Se enviar assim mesmo, o
+            Financeiro confere os dois.
+          </template>
+        </p>
+        <div class="acoes">
+          <button v-if="podeSubstituir" type="button" class="botao"
+                  @click="decidirDuplicado('substituir')">
+            Substituir o anterior
+          </button>
+          <button v-else type="button" class="botao" @click="decidirDuplicado('manter')">
+            Enviar assim mesmo
+          </button>
+          <button type="button" class="botao botao--calado" @click="duplicados = []">
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- 🔵 A confirmação de "sem empresa vinculada". Modal próprio, porque as
          palavras dos botões são dele: *cancelar / continuar*. -->
@@ -598,6 +680,9 @@ onMounted(carregar)
   background: var(--superficie);
   border-radius: var(--r-md);
 }
+
+.duplicados { margin: 0; padding-left: var(--e-5); display: flex; flex-direction: column; gap: var(--e-2); }
+.duplicados__log { margin: var(--e-1) 0 0; padding-left: var(--e-4); color: var(--texto-fraco); font-size: var(--txt-sm); }
 
 /* A isca sai da tela sem `display:none` -- robô ignora campo oculto por
    display, mas preenche o que existe no DOM. */

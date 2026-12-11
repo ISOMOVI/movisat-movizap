@@ -227,7 +227,6 @@ onMounted(carregar)
         <AjudaDaTela>Os colaboradores: conta do FPSL, atendente do MoviZap, ou os dois. As permissões se concedem em Configurações.</AjudaDaTela>
       </div>
       <div class="linha">
-        <span class="chip chip--codigo chip--acento">CAD_3.4</span>
         <button type="button" class="botao botao--contorno" @click="grade?.exportar('interno')">
           <i class="bi bi-download" aria-hidden="true"></i> Exportar
         </button>
@@ -404,7 +403,7 @@ onMounted(carregar)
   border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer;
   padding: var(--e-2) var(--e-3); font-family: inherit; font-size: var(--txt-md); color: var(--texto-fraco);
 }
-.cadint__aba--ativa { color: var(--acento-texto); border-bottom-color: var(--acento); font-weight: var(--peso-forte); }
+.cadint__aba--ativa { color: var(--acento); border-bottom-color: var(--acento); font-weight: var(--peso-forte); }
 .cadint__dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--e-3); margin: 0; }
 .cadint__dados dt { font-size: var(--txt-xs); color: var(--texto-fraco); text-transform: uppercase; letter-spacing: .04em; }
 .cadint__dados dd { margin: 0; }

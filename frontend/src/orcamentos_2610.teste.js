@@ -151,7 +151,9 @@ describe('A aba Orçamentos', () => {
   it('diz o que não se faz aqui, e diz ONDE se emite', async () => {
     const tela = await montar()
     const texto = tela.text()
-    expect(texto).toContain('não se edita nem se emite')
+    // 🆕 10/12: a regra mudou -- edita-se enquanto a OS está na 1ª etapa
+    expect(texto).toContain('mantém o número')
+    expect(texto).not.toContain('não se edita')
     expect(texto).toContain('conversa do técnico')
   })
 

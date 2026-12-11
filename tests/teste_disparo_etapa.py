@@ -313,7 +313,9 @@ class TestResolver:
         assert "{{Veículo e Placa}}" in disparo_etapa.VARIAVEIS
         # 🆕 09/12: a 7ª, com a grafia que ele já usava no texto da avaliação.
         assert "{{Tipo de Solicitação}}" in disparo_etapa.VARIAVEIS
-        assert len(disparo_etapa.VARIAVEIS) == 7
+        # 🆕 10/12 (mover em grupo, dele): a 8ª -- as OS e placas do movimento.
+        assert "{{Grupo: OS e placas}}" in disparo_etapa.VARIAVEIS
+        assert len(disparo_etapa.VARIAVEIS) == 8
 
 
 class TestOCumprimento:
@@ -369,12 +371,25 @@ class TestChaveSemValorBarraOEnvio:
         assert faltando == []
 
     def test_o_rastreio_vazio_NAO_barra(self):
-        """🚨 Etapa que ainda não despachou não TEM código de transporte."""
+        """🚨 Etapa que ainda não despachou não TEM código de transporte.
+
+        🆕 10/12: o primeiro nome entra na lista -- a decisão dele de 04/12 termina
+        em *"senão sem nome"*, e barrar o envio contrariava essa ponta."""
         _, faltando = disparo_etapa._resolver(
             "código {{Código de envio/acompanhamento transporte}}", {})
         assert faltando == []
         assert disparo_etapa.VARIAVEIS_OPCIONAIS == {
-            "{{Código de envio/acompanhamento transporte}}"}
+            "{{Código de envio/acompanhamento transporte}}",
+            "{{Contato: Primeiro nome}}"}
+
+    def test_SEM_NOME_NENHUM_a_saudacao_sai_sem_nome_e_NAO_barra(self):
+        """🆕 10/12, o relato da Erika: 31 de 37 avisos barrados desde 07/12 por
+        falta do primeiro nome. 🔵 Dele, 04/12: *"Fantasia, senão razão, senão
+        sem nome"* -- sem nome é para SAIR, como "Olá, tudo bem?"."""
+        texto, faltando = disparo_etapa._resolver(
+            "Olá {{Contato: Primeiro nome}}, tudo bem?", {})
+        assert faltando == []
+        assert texto == "Olá, tudo bem?"
 
     def test_chave_inventada_tambem_barra(self):
         _, faltando = disparo_etapa._resolver("oi {{Inventada}} tchau", {})
@@ -472,9 +487,16 @@ class TestOPreparar:
                              "texto": texto})
             if estoura:
                 raise RuntimeError("whatsapp fora do ar")
-            return {"conversa_id": 1}
+            return {"ok": True, "conversa_id": 1}  # 10/12: o formato REAL
 
         monkeypatch.setattr(conversas, "iniciar_conversa", falso_iniciar)
+        # 🆕 10/12 (preventivo 3): a nova tentativa confere a CONEXÃO no
+        # Evolution e espera alguns segundos. Os dois são a borda: dublados
+        # aqui, para nenhum teste falar com o Evolution de verdade nem esperar.
+        from movizap import evolution
+        monkeypatch.setattr(evolution, "estado", lambda inst: "open")
+        monkeypatch.setattr(disparo_etapa.time, "sleep", lambda s: None)
+        disparo_etapa._FALHAS_DE_ENVIO.clear()
         monkeypatch.setattr(
             fpsl_ponte, "ficha_da_os",
             lambda n: ficha if ficha is not None else {
@@ -517,6 +539,38 @@ class TestOPreparar:
         assert "8952" in r["texto"]
         assert "TJN 0B09" in r["texto"]
 
+    def test_FICHA_REAL_sem_razao_usa_a_razao_DO_CADASTRO(self, monkeypatch):
+        """🆕 10/12: a ficha do FPSL (`os_ponte`) NUNCA trouxe `cliente`, só
+        `cliente_id` -- o dublê acima trazia, e por isso a suíte não viu que o
+        "senão razão" de 04/12 nunca funcionou. A razão está no NOSSO cadastro
+        (`cliente.nome`), ao lado da fantasia."""
+        hid = "zz_disparo_1012"
+        banco.executar("DELETE FROM cliente WHERE harmonit_id = %s", (hid,))
+        banco.executar(
+            "INSERT INTO cliente (nome, origem, harmonit_id) "
+            "VALUES ('INTERIOR LITORAL TRANSPORTES LTDA', 'movizap', %s)", (hid,))
+        try:
+            self._dublar(monkeypatch, ficha={
+                "cliente_id": hid, "cliente_telefone": "+5518998116168",
+                "descricao": DESC_RETIRADA})
+            disparo_etapa.definir(
+                ETAPA, "Olá {{Contato: Primeiro nome}}, tudo bem?", True)
+            r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+            assert r["pergunta"] is True, r
+            assert r["texto"] == "Olá INTERIOR, tudo bem?"
+        finally:
+            banco.executar("DELETE FROM cliente WHERE harmonit_id = %s", (hid,))
+
+    def test_FICHA_REAL_sem_cliente_no_cadastro_PERGUNTA_sem_nome(self, monkeypatch):
+        self._dublar(monkeypatch, ficha={
+            "cliente_id": "zz_nao_existe_1012",
+            "cliente_telefone": "+5518998116168", "descricao": DESC_RETIRADA})
+        disparo_etapa.definir(
+            ETAPA, "Olá {{Contato: Primeiro nome}}, tudo bem?", True)
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert r["pergunta"] is True, r
+        assert r["texto"] == "Olá, tudo bem?"
+
     def test_diz_PARA_QUEM_vai(self, monkeypatch):
         """Quem envia precisa ver para quem."""
         self._dublar(monkeypatch)
@@ -555,6 +609,135 @@ class TestOPreparar:
         assert "não consegui ler a OS" in r["motivo"]
 
 
+class TestQuemResolve:
+    """🆕 10/12, dele: *"o objetivo é que se tiver erro, saibamos já e que o
+    operador também tenha informações se ele mesmo pode arrumar ou me chamar"*.
+    Cada saída sem pergunta traz `causa`, `quem_resolve` e `como`."""
+
+    def _dublar(self, monkeypatch, ficha):
+        from movizap import fpsl_ponte
+        monkeypatch.setattr(fpsl_ponte, "ficha_da_os", lambda n: ficha)
+
+    def test_SEM_TELEFONE_quem_resolve_e_o_OPERADOR(self, monkeypatch):
+        self._dublar(monkeypatch, {"cliente_telefone": "", "cliente_id": None})
+        disparo_etapa.definir(ETAPA, "Oi", True)
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert (r["causa"], r["quem_resolve"]) == ("telefone", "operador")
+        assert "telefone" in r["como"]
+
+    def test_FICHA_QUE_NAO_RESPONDE_e_do_IAGO(self, monkeypatch):
+        from movizap import fpsl_ponte
+
+        def estoura(n):
+            raise RuntimeError("o Harmonit nao respondeu")
+        monkeypatch.setattr(fpsl_ponte, "ficha_da_os", estoura)
+        disparo_etapa.definir(ETAPA, "Oi", True)
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert (r["causa"], r["quem_resolve"]) == ("ficha", "iago")
+
+    def test_DADO_DA_OS_que_falta_e_do_OPERADOR_e_diz_qual(self, monkeypatch):
+        self._dublar(monkeypatch, {"cliente_telefone": "+5518998116168",
+                                   "descricao": "sem padrao"})
+        disparo_etapa.definir(ETAPA, "Termo {{Termo}}", True)
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert (r["causa"], r["quem_resolve"]) == ("dado_da_os", "operador")
+        assert "{{Termo}}" in r["como"]
+
+    def test_VARIAVEL_QUE_NAO_EXISTE_no_texto_e_do_IAGO(self, monkeypatch):
+        self._dublar(monkeypatch, {"cliente_telefone": "+5518998116168",
+                                   "descricao": DESC_RETIRADA})
+        # ⚠️ Desde o preventivo 1 (10/12) o `definir` RECUSA variável que não
+        # existe; o caso que sobra é o TEXTO ANTIGO, gravado antes da regra --
+        # por isso o UPDATE direto, que é exatamente esse texto.
+        banco.executar("UPDATE etapa_mensagem SET texto = %s, ativo = true "
+                       "WHERE situacao_id = %s", ("Oi {{Inventada}}", ETAPA))
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert (r["causa"], r["quem_resolve"]) == ("texto_da_etapa", "iago")
+
+    def test_DESLIGADO_nao_e_erro_de_ninguem(self, monkeypatch):
+        disparo_etapa.definir(ETAPA, "Oi", False)
+        r = disparo_etapa.preparar_da_etapa(OS_TESTE, ETAPA)
+        assert r["motivo"] == "desligado"
+        assert r.get("quem_resolve") is None
+
+    def test_TODA_causa_tem_o_PORQUE_do_ponto_de_interrogacao(self):
+        """🆕 10/12 (preventivo 6): *"ícone de interrogação com breves
+        comentários explicando ao operador"*. Causa sem explicação seria um "?"
+        vazio."""
+        for causa in list(disparo_etapa._COMO) + ["dado_da_os", "operador_texto",
+                                                  "desligado_agora"]:
+            assert disparo_etapa._PORQUE.get(causa), f"falta o porquê de {causa}"
+
+    def test_PREPARAR_continua_sem_falar_com_ninguem(self):
+        """🚨 A trava mais importante do arquivo vale também para o aviso ao
+        Iago: quem avisa é quem chama o preparar, nunca ele."""
+        nomes = disparo_etapa.preparar_da_etapa.__code__.co_names
+        assert "avisar_iago" not in nomes and "enviar_texto" not in nomes
+
+
+class TestTextoComVariavelQueNaoExiste:
+    """🆕 10/12 (preventivo 1, aprovado por ele): o texto com variável que não
+    existe é RECUSADO AO SALVAR -- o erro "texto da etapa" deixa de existir em
+    vez de aparecer para o operador na hora de mover."""
+
+    def test_variavel_que_NAO_EXISTE_e_recusada_e_nomeada(self):
+        with pytest.raises(DadoInvalido) as e:
+            disparo_etapa.definir(ETAPA, "Oi {{Inventada}}, tudo bem?", False)
+        assert "{{Inventada}}" in str(e.value)
+
+    def test_as_variaveis_que_existem_passam(self):
+        r = disparo_etapa.definir(
+            ETAPA, "Olá {{Contato: Primeiro nome}}, OS {{Nome}}, {{Termo}}", False)
+        assert "{{Nome}}" in r["texto"]
+
+    def test_texto_sem_variavel_passa(self):
+        assert disparo_etapa.definir(ETAPA, "Bom dia", False)["texto"] == "Bom dia"
+
+
+class TestAvisarIago:
+    """O alerta no WhatsApp do número de aviso: na hora, mas UM por causa por
+    hora, e nunca quando a causa é o próprio canal (não chegaria)."""
+
+    def _dublar(self, monkeypatch):
+        from movizap import evolution
+        enviados = []
+        monkeypatch.setattr(evolution, "enviar_texto",
+                            lambda inst, num, txt: enviados.append(txt))
+        monkeypatch.setattr(disparo_etapa.settings, "canal_aviso_numero",
+                            "+5518998116168", raising=False)
+        banco.executar("DELETE FROM config WHERE chave LIKE %s",
+                       (disparo_etapa.PREFIXO_AVISO_IAGO + "%",))
+        return enviados
+
+    def test_avisa_e_diz_a_OS_e_o_motivo(self, monkeypatch):
+        enviados = self._dublar(monkeypatch)
+        assert disparo_etapa.avisar_iago("ficha", "não consegui ler a OS: x",
+                                         OS_TESTE, ETAPA) is True
+        assert len(enviados) == 1
+        assert str(OS_TESTE) in enviados[0] and "não consegui ler a OS" in enviados[0]
+
+    def test_UM_POR_CAUSA_POR_HORA(self, monkeypatch):
+        enviados = self._dublar(monkeypatch)
+        disparo_etapa.avisar_iago("ficha", "m", OS_TESTE, ETAPA)
+        assert disparo_etapa.avisar_iago("ficha", "m", OS_TESTE, ETAPA) is False
+        assert disparo_etapa.avisar_iago("texto_da_etapa", "m", OS_TESTE, ETAPA) is True
+        assert len(enviados) == 2
+
+    def test_CANAL_CAIDO_nao_tenta_avisar_pelo_canal_caido(self, monkeypatch):
+        enviados = self._dublar(monkeypatch)
+        assert disparo_etapa.avisar_iago("sem_canal", "m", OS_TESTE, ETAPA) is False
+        assert enviados == []
+
+    def test_FALHA_NO_AVISO_nao_levanta(self, monkeypatch):
+        from movizap import evolution
+        self._dublar(monkeypatch)
+
+        def estoura(*a):
+            raise RuntimeError("whatsapp fora")
+        monkeypatch.setattr(evolution, "enviar_texto", estoura)
+        assert disparo_etapa.avisar_iago("ficha", "m", OS_TESTE, ETAPA) is False
+
+
 class TestOEnvioConfirmado:
     """🆕 17/11: envia o texto que o operador confirmou. 🚨 NADA ENVIA DE
     VERDADE: o `conversas.iniciar_conversa` é dublado e as chamadas contadas."""
@@ -568,9 +751,16 @@ class TestOEnvioConfirmado:
                              "texto": texto})
             if estoura:
                 raise RuntimeError("whatsapp fora do ar")
-            return {"conversa_id": 1}
+            return {"ok": True, "conversa_id": 1}  # 10/12: o formato REAL
 
         monkeypatch.setattr(conversas, "iniciar_conversa", falso_iniciar)
+        # 🆕 10/12 (preventivo 3): a nova tentativa confere a CONEXÃO no
+        # Evolution e espera alguns segundos. Os dois são a borda: dublados
+        # aqui, para nenhum teste falar com o Evolution de verdade nem esperar.
+        from movizap import evolution
+        monkeypatch.setattr(evolution, "estado", lambda inst: "open")
+        monkeypatch.setattr(disparo_etapa.time, "sleep", lambda s: None)
+        disparo_etapa._FALHAS_DE_ENVIO.clear()
         monkeypatch.setattr(
             fpsl_ponte, "ficha_da_os",
             lambda n: ficha if ficha is not None else {
@@ -653,6 +843,66 @@ class TestOEnvioConfirmado:
             linha = banco.um("SELECT tipo FROM canal WHERE id = %s",
                              (canal["id"],))
             assert linha["tipo"] == "atendimento"
+
+
+class TestNovaTentativaDeEnvio:
+    """🆕 10/12 (preventivo 3, dele): *"avisando na tela e tentando e depois logo
+    desistindo, para evitar envio em massa por erro coletivo - importante que
+    antes de tentar novamente, verificar se permanece conectado"*."""
+
+    def _dublar(self, monkeypatch, falhas: int, estado="open"):
+        from movizap import conversas, evolution, fpsl_ponte
+        chamadas = []
+
+        def falso_iniciar(canal_id, numero, texto, atendente_id):
+            chamadas.append(texto)
+            if len(chamadas) <= falhas:
+                raise RuntimeError("whatsapp recusou")
+            return {"ok": True, "conversa_id": 1}  # 10/12: o formato REAL
+
+        conferidas = []
+        monkeypatch.setattr(conversas, "iniciar_conversa", falso_iniciar)
+        monkeypatch.setattr(evolution, "estado",
+                            lambda inst: conferidas.append(inst) or estado)
+        monkeypatch.setattr(disparo_etapa.time, "sleep", lambda s: None)
+        monkeypatch.setattr(fpsl_ponte, "ficha_da_os", lambda n: {
+            "cliente_telefone": "+5518998116168", "descricao": DESC_RETIRADA})
+        disparo_etapa._FALHAS_DE_ENVIO.clear()
+        disparo_etapa.definir(ETAPA, "Oi", True)
+        return chamadas, conferidas
+
+    def test_recusou_UMA_vez_conectado_TENTA_de_novo_e_envia(self, monkeypatch):
+        chamadas, conferidas = self._dublar(monkeypatch, falhas=1)
+        r = disparo_etapa.enviar_preparado(OS_TESTE, ETAPA, "Oi", None)
+        assert r["enviou"] is True and r["tentou_de_novo"] is True
+        assert len(chamadas) == 2
+        assert len(conferidas) == 1, "conferiu a conexão ANTES de tentar de novo"
+
+    def test_DESCONECTADO_nao_tenta_de_novo(self, monkeypatch):
+        chamadas, _ = self._dublar(monkeypatch, falhas=1, estado="close")
+        r = disparo_etapa.enviar_preparado(OS_TESTE, ETAPA, "Oi", None)
+        assert r["enviou"] is False
+        assert len(chamadas) == 1
+        assert "não está conectado" in r["como"] and r["quem_resolve"] == "iago"
+
+    def test_recusou_DUAS_vezes_DESISTE(self, monkeypatch):
+        chamadas, _ = self._dublar(monkeypatch, falhas=5)
+        r = disparo_etapa.enviar_preparado(OS_TESTE, ETAPA, "Oi", None)
+        assert r["enviou"] is False
+        assert len(chamadas) == 2, "uma tentativa a mais, e só uma"
+        assert "desisti" in r["como"]
+
+    def test_ERRO_COLETIVO_nao_tenta_de_novo(self, monkeypatch):
+        """Várias recusas seguidas são o canal ou a conta: insistir viraria
+        envio em massa."""
+        chamadas, conferidas = self._dublar(monkeypatch, falhas=1)
+        agora = disparo_etapa.time.monotonic()
+        disparo_etapa._FALHAS_DE_ENVIO.extend([agora - 30, agora - 20])
+        r = disparo_etapa.enviar_preparado(OS_TESTE, ETAPA, "Oi", None)
+        assert r["enviou"] is False
+        assert len(chamadas) == 1
+        assert conferidas == [], "nem chegou a conferir: o erro é coletivo"
+        assert "em massa" in r["como"]
 
 
 class TestADecisaoDaPassagem:

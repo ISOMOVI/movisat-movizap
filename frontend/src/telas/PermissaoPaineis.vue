@@ -94,6 +94,30 @@ function alternar(pessoa, codigo) {
   rascunho.value = new Map(rascunho.value)
 }
 
+/* 🆕 10/12, dele: *"coloque um flag de 'Todos' por linha"*. Vale para as
+   colunas da PÁGINA aberta e, como toda caixa desta tela, NÃO grava: a linha
+   fica pendente até o Salvar. Parte marcada = caixa no meio (indeterminada);
+   o clique, aí, completa a linha. */
+function todasMarcadas(pessoa) {
+  return telas.value.length > 0 && telas.value.every((t) => marcada(pessoa, t.codigo))
+}
+
+function algumaMarcada(pessoa) {
+  return telas.value.some((t) => marcada(pessoa, t.codigo))
+}
+
+function alternarTodos(pessoa) {
+  if (!pessoa.editavel) return
+  const atual = rascunho.value.get(pessoa.atendente_id)
+  if (!atual) return
+  const marcar = !todasMarcadas(pessoa)
+  for (const t of telas.value) {
+    if (marcar) atual.add(t.codigo)
+    else atual.delete(t.codigo)
+  }
+  rascunho.value = new Map(rascunho.value)
+}
+
 /* Os códigos da PÁGINA aberta, nesta pessoa (rascunho ou gravado). */
 function daPagina(conjunto) {
   const cods = new Set(telas.value.map((t) => t.codigo))
@@ -170,7 +194,7 @@ onMounted(carregar)
       <div>
         <h1>Permissão dos painéis</h1>
         <AjudaDaTela>
-          Quem vê cada página e cada aba, pessoa por pessoa. Marcar a caixa não grava: o botão Salvar manda a página inteira de uma vez, e o servidor grava tudo ou nada.
+          Quem vê cada página e cada aba, pessoa por pessoa. A caixa Todos marca ou desmarca a linha inteira desta página. Marcar não grava: o botão Salvar manda a página inteira de uma vez, e o servidor grava tudo ou nada.
         </AjudaDaTela>
       </div>
     </header>
@@ -197,6 +221,7 @@ onMounted(carregar)
         <thead>
           <tr>
             <th class="perm__pessoa" scope="col">Pessoa</th>
+            <th class="perm__col-todos" scope="col">Todos</th>
             <th
               v-for="t in telas"
               :key="t.codigo"
@@ -219,6 +244,19 @@ onMounted(carregar)
               <span class="perm__nome">{{ p.nome }}</span>
               <span class="perm__perfil">{{ p.owner ? 'owner' : p.perfil }}</span>
             </th>
+            <td class="perm__col-todos">
+              <label class="perm__caixa">
+                <input
+                  class="perm__todos"
+                  type="checkbox"
+                  :checked="todasMarcadas(p)"
+                  :indeterminate="algumaMarcada(p) && !todasMarcadas(p)"
+                  :disabled="!p.editavel || salvando"
+                  :aria-label="`${p.nome} — todas as colunas de ${pagina}`"
+                  @change="alternarTodos(p)"
+                />
+              </label>
+            </td>
             <td v-for="t in telas" :key="t.codigo" class="perm__celula">
               <label class="perm__caixa">
                 <input
@@ -278,6 +316,9 @@ onMounted(carregar)
 .perm__nome { display: block; font-weight: var(--peso-forte); }
 .perm__perfil { display: block; color: var(--texto-fraco); font-size: var(--txt-xs); }
 .perm__col { min-width: 132px; }
+/* 🆕 10/12: a coluna "Todos", estreita e separada das telas por uma borda. */
+.perm__col-todos { min-width: 64px; border-right: 1px solid var(--borda); }
+.perm__todos { cursor: pointer; }
 /* A aba de dentro entra recuada: a hierarquia é dado (`aba_de`), e aqui ela
    vira forma. */
 .perm__col--aba { padding-left: var(--e-4); }
@@ -307,7 +348,7 @@ onMounted(carregar)
   font-size: var(--txt-sm);
   cursor: pointer;
 }
-.perm__pagina--ativa { border-color: var(--acento-borda); background: var(--acento-suave); color: var(--acento-texto); font-weight: var(--peso-forte); }
+.perm__pagina--ativa { border-color: var(--acento-borda); background: var(--acento-suave); color: var(--acento); font-weight: var(--peso-forte); }
 .perm__rodape { display: flex; align-items: center; gap: var(--e-3); }
 /* O Salvar da página não encolhe quando o rótulo vira "Salvando…". */
 .perm__salvar { min-width: 140px; }

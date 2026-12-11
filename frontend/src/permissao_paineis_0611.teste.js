@@ -134,7 +134,7 @@ describe('a grade da aba CFG_15.1', () => {
     // ⚠️ Verdade sem gesto inútil: ele vê tudo por ser owner, e a tela não
     // oferece um clique que não faz nada.
     const tela = await montarTela()
-    const caixas = linhaDa(tela, 'Iago').findAll('input[type="checkbox"]')
+    const caixas = linhaDa(tela, 'Iago').findAll('.perm__celula input[type="checkbox"]')
     expect(caixas).toHaveLength(3)
     caixas.forEach((c) => {
       expect(c.element.checked).toBe(true)
@@ -144,7 +144,7 @@ describe('a grade da aba CFG_15.1', () => {
 
   it('quem não é owner nasce sem nenhuma marca', async () => {
     const tela = await montarTela()
-    const caixas = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
+    const caixas = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
     caixas.forEach((c) => {
       expect(c.element.checked).toBe(false)
       expect(c.element.disabled).toBe(false)
@@ -177,7 +177,7 @@ describe('gravar (por página, 09/12)', () => {
   it('🚨 marcar a caixa NÃO grava — a linha fica pendente', async () => {
     const tela = await montarTela()
     const linha = linhaDa(tela, 'Erika')
-    await linha.findAll('input[type="checkbox"]')[2].setValue(true)
+    await linha.findAll('.perm__celula input[type="checkbox"]')[2].setValue(true)
     expect(estado.enviados).toHaveLength(0)
     expect(linha.classes()).toContain('perm__linha--pendente')
     expect(tela.find('.aviso--atencao').text()).toContain('1 linha alterada')
@@ -185,7 +185,7 @@ describe('gravar (por página, 09/12)', () => {
 
   it('o botão da PÁGINA manda o estado completo das linhas, num envio só', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    const caixas = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
+    const caixas = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
     await caixas[0].setValue(false)   // tira PNL_1.1
     await caixas[2].setValue(true)    // põe PNL_1.3
     estado.respostas.put = grade(['PNL_1.3'])
@@ -199,7 +199,7 @@ describe('gravar (por página, 09/12)', () => {
 
   it('lista vazia é gravada — "nenhum painel" não é campo faltando', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(false)
+    await linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')[0].setValue(false)
     estado.respostas.put = grade([])
     await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
@@ -208,11 +208,11 @@ describe('gravar (por página, 09/12)', () => {
 
   it('redesenha do que o SERVIDOR devolveu, e não do que mandou', async () => {
     const tela = await montarTela()
-    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
+    await linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')[0].setValue(true)
     estado.respostas.put = grade(['PNL_1.2'])
     await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
-    const depois = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
+    const depois = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
     expect(depois[0].element.checked).toBe(false)
     expect(depois[1].element.checked).toBe(true)
     expect(linhaDa(tela, 'Erika').classes()).not.toContain('perm__linha--pendente')
@@ -220,10 +220,10 @@ describe('gravar (por página, 09/12)', () => {
 
   it('desfazer volta a página ao que está gravado, sem chamar a rota', async () => {
     const tela = await montarTela(grade(['PNL_1.1']))
-    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[2].setValue(true)
+    await linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')[2].setValue(true)
     await tela.find('.perm__desfazer').trigger('click')
     await flushPromises()
-    const caixas = linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')
+    const caixas = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
     expect(caixas[0].element.checked).toBe(true)
     expect(caixas[2].element.checked).toBe(false)
     expect(estado.enviados).toHaveLength(0)
@@ -233,7 +233,7 @@ describe('gravar (por página, 09/12)', () => {
     const tela = await montarTela()
     expect(linhaDa(tela, 'Iago').find('button').exists()).toBe(false)
     expect(linhaDa(tela, 'Erika').find('button').exists()).toBe(false)
-    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
+    await linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')[0].setValue(true)
     await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
     expect(estado.enviados[0].corpo.linhas.map((l) => l.atendente_id)).toEqual([123])
@@ -253,8 +253,70 @@ describe('gravar (por página, 09/12)', () => {
     const abas = tela.findAll('.perm__pagina')
     expect(abas.map((a) => a.text())).toEqual(['Painéis', 'Financeiro'])
     await abas[1].trigger('click')
-    expect(linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')).toHaveLength(1)
-    await linhaDa(tela, 'Erika').findAll('input[type="checkbox"]')[0].setValue(true)
+    expect(linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')).toHaveLength(1)
+    await linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')[0].setValue(true)
+    await tela.find('button.perm__salvar').trigger('click')
+    await flushPromises()
+    expect(estado.enviados[0].corpo).toEqual({ grupo: 'Financeiro', linhas: [{ atendente_id: 123, codigos: ['CAR_1.1'] }] })
+  })
+})
+
+/* 🆕 10/12, dele: *"nas telas de permissões dos paineis, coloque um flag de
+   'Todos' por linha"*. A caixa vale para a PÁGINA aberta e segue a regra da
+   tela: não grava no clique. */
+describe('"Todos" por linha (10/12)', () => {
+  const todos = (tela, nome) => linhaDa(tela, nome).find('input.perm__todos')
+
+  it('a coluna "Todos" existe, logo depois da pessoa', async () => {
+    const tela = await montarTela()
+    const cab = tela.findAll('thead th').map((h) => h.text())
+    expect(cab[1]).toBe('Todos')
+    expect(todos(tela, 'Erika').exists()).toBe(true)
+  })
+
+  it('marcar "Todos" marca as colunas da página e NÃO grava', async () => {
+    const tela = await montarTela()
+    await todos(tela, 'Erika').trigger('change')
+    const caixas = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
+    expect(caixas.map((c) => c.element.checked)).toEqual([true, true, true])
+    expect(estado.enviados).toHaveLength(0)
+    expect(linhaDa(tela, 'Erika').classes()).toContain('perm__linha--pendente')
+    await tela.find('button.perm__salvar').trigger('click')
+    await flushPromises()
+    expect(estado.enviados[0].corpo.linhas).toEqual([{ atendente_id: 123, codigos: ['PNL_1.1', 'PNL_1.2', 'PNL_1.3'] }])
+  })
+
+  it('com tudo marcado, "Todos" desmarca a linha inteira', async () => {
+    const tela = await montarTela(grade(['PNL_1.1', 'PNL_1.2', 'PNL_1.3']))
+    expect(todos(tela, 'Erika').element.checked).toBe(true)
+    await todos(tela, 'Erika').trigger('change')
+    const caixas = linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]')
+    expect(caixas.map((c) => c.element.checked)).toEqual([false, false, false])
+  })
+
+  it('parte marcada: "Todos" fica no meio (indeterminado) e o clique completa', async () => {
+    const tela = await montarTela(grade(['PNL_1.2']))
+    expect(todos(tela, 'Erika').element.checked).toBe(false)
+    expect(todos(tela, 'Erika').element.indeterminate).toBe(true)
+    await todos(tela, 'Erika').trigger('change')
+    expect(linhaDa(tela, 'Erika').findAll('.perm__celula input[type="checkbox"]').map((c) => c.element.checked))
+      .toEqual([true, true, true])
+  })
+
+  it('o owner tem "Todos" marcado e travado', async () => {
+    const tela = await montarTela()
+    expect(todos(tela, 'Iago').element.checked).toBe(true)
+    expect(todos(tela, 'Iago').element.disabled).toBe(true)
+  })
+
+  it('"Todos" age só na PÁGINA aberta', async () => {
+    const g = grade(['PNL_1.1'])
+    g.telas = [...TELAS, { codigo: 'CAR_1.1', titulo: 'Contas a Receber', aba_titulo: null, rota: '/financeiro/car', descricao: '', aba_de: null, permissao: 'owner', grupo: 'Financeiro' }]
+    g.grupos = [{ nome: 'Painéis', codigos: TELAS.map((t) => t.codigo) }, { nome: 'Financeiro', codigos: ['CAR_1.1'] }]
+    g.pessoas[0].concedidas = g.telas.map((t) => t.codigo)
+    const tela = await montarTela(g)
+    await tela.findAll('.perm__pagina')[1].trigger('click')
+    await todos(tela, 'Erika').trigger('change')
     await tela.find('button.perm__salvar').trigger('click')
     await flushPromises()
     expect(estado.enviados[0].corpo).toEqual({ grupo: 'Financeiro', linhas: [{ atendente_id: 123, codigos: ['CAR_1.1'] }] })

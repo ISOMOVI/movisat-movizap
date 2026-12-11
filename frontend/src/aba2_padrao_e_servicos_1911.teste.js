@@ -440,7 +440,7 @@ describe('os serviços que a tela não chamava', () => {
     const tela = await montar()
     /* ⚠️ O comprovante vive no card do LOTE, na Validação. */
     await abrirOLote(tela)
-    const botao = tela.findAll('button').find((b) => b.text() === 'Comprovante')
+    const botao = tela.findAll('button').find((b) => b.text() === 'Recibo')
     expect(botao).toBeTruthy()
     await botao.trigger('click')
     /* 🚨 `input.campo`, e NAO indice: o primeiro input do modal passou a ser
@@ -465,7 +465,7 @@ describe('os serviços que a tela não chamava', () => {
   it('sem comprovante e sem justificativa, Salvar fica travado', async () => {
     const tela = await montar()
     await abrirOLote(tela)
-    await tela.findAll('button').find((b) => b.text() === 'Comprovante')
+    await tela.findAll('button').find((b) => b.text() === 'Recibo')
       .trigger('click')
     const salvar = tela.findAll('.modal__acoes button')
       .find((b) => b.text() === 'Salvar')

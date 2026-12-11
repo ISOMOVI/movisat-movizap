@@ -27,6 +27,7 @@ import BotaoMensagensRapidas from '../componentes/BotaoMensagensRapidas.vue'
 // `conversaId` e das rotas de conversa, e o chat interno tem SALA.
 import BotaoFormularioInterno from '../componentes/BotaoFormularioInterno.vue'
 import SeletorEmoji from '../componentes/SeletorEmoji.vue'
+import ColecaoDeFigurinhas from '../componentes/ColecaoDeFigurinhas.vue'
 import HubAnexos from '../componentes/HubAnexos.vue'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
@@ -81,6 +82,43 @@ const enviando = ref(false)
 const erro = ref('')
 const abrindo = ref(false)
 const baloes = ref(null)
+
+/* 🆕 10/12, dele: *"as imagens demoram para carregar na conversa interna ...
+   o mesmo recurso de ocultar igual do WhatsApp e daí as mais recentes já ficam
+   carregadas"*. A REGRA DA CAIXA (`CaixaDeEntrada.vue`, "Carregar N
+   anteriores"): a sala abre com as 60 mais recentes e sobe de 200 em 200; só o
+   que está na janela busca mídia. 📏 Antes: até 500 mensagens e a mídia de
+   TODAS no `abrir` (medido: 39 e 60 pedidos ao abrir as salas 875 e 6786). */
+const JANELA_INICIAL = 60
+const PASSO_ANTERIORES = 200
+const janela = ref(JANELA_INICIAL)
+const visiveis = computed(() => mensagens.value.slice(-janela.value))
+const ocultas = computed(() => Math.max(0, mensagens.value.length - janela.value))
+const carregandoAnteriores = ref(false)
+
+async function carregarAnteriores() {
+  const el = baloes.value
+  // ⚠️ Guarda a distância até o FIM: as anteriores entram em cima, e a tela
+  // tem de continuar mostrando a mesma mensagem, sem pular.
+  const doFim = el ? el.scrollHeight - el.scrollTop : 0
+  carregandoAnteriores.value = true
+  janela.value += PASSO_ANTERIORES
+  for (const m of visiveis.value) carregarMidia(m)
+  await nextTick()
+  if (el) el.scrollTop = el.scrollHeight - doFim
+  carregandoAnteriores.value = false
+}
+
+/* A citação ou o achado da busca mais antigos que a janela: abre a janela até
+   eles, em vez de o clique não achar nada. */
+function abrirJanelaAte(id) {
+  const idx = mensagens.value.findIndex((m) => m.id === id)
+  if (idx < 0) return
+  const precisa = mensagens.value.length - idx
+  if (precisa <= janela.value) return
+  janela.value = precisa
+  for (const m of visiveis.value) carregarMidia(m)
+}
 let timer = null
 
 /* 🔵 25/09: editar (15 min) e apagar (48 h) a própria mensagem, como na Caixa. */
@@ -121,8 +159,10 @@ function citar(m) {
    citação for mais antiga que a janela carregada, o clique não acha nada e
    não faz nada, mesmo silêncio que a Caixa já tem para o caso equivalente. */
 const balaoRealcado = ref(null)
-function irParaMensagem(id) {
+async function irParaMensagem(id) {
   if (!id || !baloes.value) return
+  abrirJanelaAte(id)
+  await nextTick()
   const el = baloes.value.querySelector(`[data-mensagem="${id}"]`)
   if (!el) return
   el.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -205,7 +245,7 @@ function _diaDe(iso) {
 
 function comecaODia(m, i) {
   if (i === 0) return true
-  return _diaDe(m.criada_em) !== _diaDe(mensagens.value[i - 1].criada_em)
+  return _diaDe(m.criada_em) !== _diaDe(visiveis.value[i - 1].criada_em)
 }
 
 function rotuloDoDia(iso) {
@@ -226,7 +266,7 @@ function rotuloDoDia(iso) {
    balão é o que dá cara de log de sistema. */
 function mesmoAutor(m, i) {
   if (i === 0) return false
-  const anterior = mensagens.value[i - 1]
+  const anterior = visiveis.value[i - 1]
   return anterior.autor === m.autor
     && anterior.minha === m.minha
     && !comecaODia(m, i)
@@ -305,6 +345,9 @@ async function carregar({ silencioso = false } = {}) {
 async function abrir(salaId, { silencioso = false, recarregarLista = true } = {}) {
   try {
     const r = await api.get(`/api/chat/salas/${salaId}`)
+    // 🆕 10/12: sala NOVA abre de novo com as 60 mais recentes; o laço de 5 s
+    // (mesma sala) não mexe na janela que a pessoa abriu.
+    if (!sala.value || sala.value.id !== salaId) janela.value = JANELA_INICIAL
     sala.value = salas.value.find((s) => s.id === salaId) || { id: salaId }
     /* 🆕 09/12, "trava ao digitar": o laço de 5 s reatribuía as até 500
        mensagens a cada volta, mesmo sem nada novo, e o Vue redesenhava a sala
@@ -314,7 +357,8 @@ async function abrir(salaId, { silencioso = false, recarregarLista = true } = {}
     if (m.mudou) mensagens.value = m.lista
     // ⚠️ Cada anexo é buscado UMA vez: o `carregarMidia` marca "em andamento"
     // antes de ir, então o laço de 5 s não rebaixa o que já está na mão.
-    for (const m of mensagens.value) carregarMidia(m)
+    // 🆕 10/12: só a JANELA busca mídia (as ocultas, quando aparecerem).
+    for (const m of visiveis.value) carregarMidia(m)
     // 🚨 O `else` NÃO É ENFEITE (22/09). Sem ele, `membros` guardava o último
     // GRUPO aberto para sempre: quem saísse de um grupo para uma conversa de
     // dois e digitasse `@` recebia a lista do grupo -- gente que não está
@@ -739,11 +783,13 @@ function limparArquivos() {
    `FormData`, e aí o navegador monta o `Content-Type` com o boundary sozinho
    -- definir o cabeçalho na mão quebra o upload EM SILÊNCIO, com o servidor
    recebendo corpo vazio. */
-async function subirArquivo(blob, nome, legenda) {
+async function subirArquivo(blob, nome, legenda, { comMencoes = true } = {}) {
   const dados = new FormData()
   dados.append('arquivo', blob, nome)
   dados.append('legenda', legenda)
-  const vivos = mencionados.value.filter((p) => texto.value.includes('@' + p.nome))
+  const vivos = comMencoes
+    ? mencionados.value.filter((p) => texto.value.includes('@' + p.nome))
+    : []
   dados.append('mencionados', vivos.map((p) => p.id).join(','))
   const r = await fetch(`/api/chat/salas/${sala.value.id}/arquivo`, {
     method: 'POST',
@@ -785,6 +831,27 @@ async function enviarArquivo() {
       texto.value = ''
       await abrir(sala.value.id)
     }
+  } finally {
+    enviandoArquivo.value = false
+  }
+}
+
+/* 🆕 10/12, dele: *"emojis e figurinhas ... pode compartilhar a mesma base do
+   interno"*. A coleção é a MESMA da Caixa (`/api/figurinhas`); a escolhida é
+   baixada como o painel já faz para mostrá-la e vai como ARQUIVO pela rota
+   que o chat já tem -- nenhuma rota nova, nada sai para o WhatsApp.
+   🚨 A figurinha não consome o rascunho: o texto e as menções ficam no campo. */
+async function enviarFigurinha(f) {
+  if (!sala.value || enviandoArquivo.value) return
+  enviandoArquivo.value = true
+  erro.value = ''
+  try {
+    const blob = await pedirBlob(`/api/midia/${f.midia_id}/ver`)
+    const ext = (blob.type || '').split('/')[1] || 'webp'
+    await subirArquivo(blob, `figurinha.${ext}`, '', { comMencoes: false })
+    await abrir(sala.value.id)
+  } catch (e) {
+    erro.value = e.message || 'Não consegui enviar a figurinha.'
   } finally {
     enviandoArquivo.value = false
   }
@@ -1587,7 +1654,20 @@ function quando(iso) {
             <p v-if="!mensagens.length" class="apagado pequeno cartao__corpo">
               Nenhuma mensagem ainda. Escreva a primeira.
             </p>
-            <template v-for="(m, i) in mensagens" :key="m.id">
+            <!-- 🆕 10/12: o topo da sala, igual à Caixa (WhatsApp). -->
+            <div v-if="ocultas" class="anteriores">
+              <button
+                class="botao botao--pequeno botao--contorno"
+                type="button"
+                :disabled="carregandoAnteriores"
+                @click="carregarAnteriores"
+              >
+                <span v-if="carregandoAnteriores" class="girando"></span>
+                <i v-else class="bi bi-arrow-up" aria-hidden="true"></i>
+                Carregar {{ Math.min(ocultas, PASSO_ANTERIORES) }} anteriores
+              </button>
+            </div>
+            <template v-for="(m, i) in visiveis" :key="m.id">
               <p v-if="comecaODia(m, i)" class="diario">
                 <span class="diario__marca">{{ rotuloDoDia(m.criada_em) }}</span>
               </p>
@@ -1633,8 +1713,15 @@ function quando(iso) {
                     <!-- 🚨 CLICAR ABRE EM TELA CHEIA (29/09), igual à Caixa:
                          imagem dentro do balão só "aparecia", sem jeito de
                          ampliar -- pedido dele. -->
+                    <!-- 🆕 10/12: imagem ainda chegando RESERVA o lugar, para a
+                         rolagem não pular quando ela aparece. -->
+                    <div
+                      v-if="tipoDaMidia(m) === 'imagem' && midias[m.midia_id] === ''"
+                      class="balao__imagem balao__imagem--carregando"
+                      aria-hidden="true"
+                    ></div>
                     <img
-                      v-if="tipoDaMidia(m) === 'imagem' && midias[m.midia_id]"
+                      v-else-if="tipoDaMidia(m) === 'imagem' && midias[m.midia_id]"
                       :src="midias[m.midia_id]"
                       class="balao__imagem balao__imagem--clicavel"
                       :alt="m.midia_nome || 'Imagem enviada'"
@@ -1900,11 +1987,9 @@ function quando(iso) {
                 <SeletorEmoji v-if="emojiAberto" @escolher="porEmoji" />
               </div>
 
-              <!-- 🆕 09/12: o lugar das figurinhas (o pacote é decisão futura). -->
-              <button class="botao botao--contorno botao--icone" type="button" disabled
-                      aria-label="Figurinhas (em breve)" title="Figurinhas — em breve">
-                <i class="bi bi-sticky" aria-hidden="true"></i>
-              </button>
+              <!-- 🆕 10/12: a mesma coleção da Caixa; o painel vai para o body. -->
+              <ColecaoDeFigurinhas :desabilitado="enviandoArquivo || !sala"
+                                   @escolher="enviarFigurinha" />
 
               <BotaoMensagensRapidas onde="interno" @inserir="inserirNoTexto" />
 
@@ -2086,7 +2171,7 @@ function quando(iso) {
   font-weight: var(--peso-forte);
 }
 .ci__avatar--grupo { background: var(--superficie-3); color: var(--texto-fraco); }
-.ci__avatar--notas { background: var(--acento-suave); color: var(--acento-texto); border-radius: var(--r-md); }
+.ci__avatar--notas { background: var(--acento-suave); color: var(--acento); border-radius: var(--r-md); }
 /* 🆕 09/12: emoji SOZINHO sai grande, sem balão em volta. */
 .balao--so-emoji { background: none; border-color: transparent; box-shadow: none; }
 .balao--so-emoji .balao__texto { font-size: 44px; line-height: 1.1; }
@@ -2555,7 +2640,7 @@ function quando(iso) {
 }
 .mencao--eu {
   background: var(--acento-suave);
-  color: var(--acento-texto);
+  color: var(--acento);
   font-weight: var(--peso-forte);
 }
 
@@ -2594,7 +2679,7 @@ function quando(iso) {
   cursor: pointer;
 }
 .arroba__item:hover,
-.arroba__item--aqui { background: var(--acento-suave); color: var(--acento-texto); }
+.arroba__item--aqui { background: var(--acento-suave); color: var(--acento); }
 
 .chamados { flex-wrap: wrap; gap: var(--e-1); margin: 0; }
 .chamados__chip {
@@ -2605,7 +2690,7 @@ function quando(iso) {
   border: var(--borda-fina) solid var(--acento-borda);
   border-radius: var(--r-full);
   background: var(--acento-suave);
-  color: var(--acento-texto);
+  color: var(--acento);
   font-family: inherit;
   font-size: var(--txt-sm);
   cursor: pointer;
@@ -2628,6 +2713,9 @@ function quando(iso) {
 }
 
 .balao__audio { display: block; width: 100%; margin-bottom: var(--e-1); }
+/* 🆕 10/12: o lugar da imagem que ainda está chegando, e o topo da sala. */
+.balao__imagem--carregando { width: 220px; height: 160px; background: var(--superficie-2); }
+.anteriores { display: flex; justify-content: center; padding: var(--e-2) 0; }
 
 .balao__arquivo {
   display: flex;

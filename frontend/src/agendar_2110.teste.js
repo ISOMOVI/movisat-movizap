@@ -153,7 +153,7 @@ describe('qual aba abre', () => {
     const tela = montarModal()
     await flushPromises()
     expect(tela.findAll('.agm__aba').map((n) => n.text()))
-      .toEqual(['Orçamento', 'Agendar'])
+      .toEqual(['Orçamento', 'Agendar', 'Últimos orçamentos'])  // 🆕 10/12
   })
 
   it('cliente vê só Confirmar', async () => {
@@ -177,6 +177,10 @@ describe('aba Orçamento', () => {
        sem opção para todos os técnicos. */
     const tela = montarModal()
     await flushPromises()
+    /* 🆕 10/12: o KM tem CAMPO PRÓPRIO; "Mais uma linha" continua
+       oferecendo as duas de sempre -- ninguém perde a capacidade de emitir. */
+    expect(tela.find('input[aria-label="KM do deslocamento"]').exists()).toBe(true)
+    await tela.findAll('button').find((b) => b.text() === 'Mais uma linha').trigger('click')
     const opcoes = tela.findAll('option').map((n) => n.text())
     expect(opcoes).toEqual(['KM DESLOCAMENTO', 'PAGAMENTO DE TECNICO'])
     expect(tela.text()).toContain('1668')
@@ -225,8 +229,10 @@ describe('aba Orçamento', () => {
     estado.respostas['/api/orcamento/catalogo'] = CATALOGO_COM_FICHA
     const tela = montarModal()
     await flushPromises()
-    const linha = tela.find('tbody tr')
-    await linha.find('select').setValue('Treinamento')
+    /* 🆕 10/12: a linha da ficha JÁ VEM na lista, quantidade 0; pôr 1 é emitir. */
+    const linha = tela.findAll('tbody tr')
+      .find((tr) => tr.find('select').element.value === 'Treinamento')
+    await linha.findAll('input')[1].setValue('1')
     await flushPromises()
     const botao = tela.findAll('button').find((b) => b.text().includes('Gerar e anexar'))
     expect(botao.attributes('disabled')).toBeUndefined()
@@ -246,7 +252,8 @@ describe('aba Orçamento', () => {
   it('a unidade acompanha o serviço escolhido (km no deslocamento)', async () => {
     const tela = montarModal()
     await flushPromises()
-    expect(tela.find('tbody tr').text()).toContain('km')
+    // 🆕 10/12: o KM tem campo próprio, e a unidade dele é dita ali
+    expect(tela.find('.agm__km').text()).toContain('por km')
   })
 
   it('não emite com linha incompleta', async () => {
@@ -262,8 +269,9 @@ describe('🚨 emitido e NÃO enviado é um terceiro caso', () => {
     estado.respostas['/api/conversas/1/orcamento'] = resposta
     const tela = montarModal()
     await flushPromises()
-    await tela.findAll('tbody input')[0].setValue('1,00')
-    await tela.findAll('tbody input')[1].setValue('77,7')
+    // 🆕 10/12: o KM (preço e quantidade) tem campo próprio
+    await tela.find('input[aria-label="Preço por km"]').setValue('1,00')
+    await tela.find('input[aria-label="KM do deslocamento"]').setValue('77,7')
     await tela.findAll('button').find((b) => b.text().includes('Gerar e anexar'))
       .trigger('click')
     await flushPromises()
@@ -335,8 +343,9 @@ describe('🚨 o corpo do POST do orçamento — o defeito de 26/11', () => {
       id: 9, numero: 1668, total_centavos: 7770, enviado: { ok: true } }
     const tela = montarModal()
     await flushPromises()
-    await tela.findAll('tbody input')[0].setValue(preco)
-    await tela.findAll('tbody input')[1].setValue(quantidade)
+    // 🆕 10/12: o KM (preço e quantidade) tem campo próprio
+    await tela.find('input[aria-label="Preço por km"]').setValue(preco)
+    await tela.find('input[aria-label="KM do deslocamento"]').setValue(quantidade)
     const botao = tela.findAll('button')
       .find((b) => b.text().includes('Gerar e anexar'))
     await botao.trigger('click')
@@ -399,11 +408,12 @@ describe('🚨 o corpo do POST do orçamento — o defeito de 26/11', () => {
        era a que mentia. */
     const tela = montarModal()
     await flushPromises()
-    await tela.findAll('tbody input')[0].setValue('1,00')
-    await tela.findAll('tbody input')[1].setValue('77,7')
+    // 🆕 10/12: o KM (preço e quantidade) tem campo próprio
+    await tela.find('input[aria-label="Preço por km"]').setValue('1,00')
+    await tela.find('input[aria-label="KM do deslocamento"]').setValue('77,7')
     await flushPromises()
-    const celula = tela.findAll('tbody td').map((n) => n.text())
-      .find((t) => t.startsWith('R$'))
+    // 🆕 10/12: o valor da linha do KM fica no campo próprio (`.agm__km-valor`)
+    const celula = tela.find('.agm__km-valor').text()
     expect(celula).toContain('77,70')
     expect(tela.text()).toContain('77,70')
   })

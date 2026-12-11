@@ -195,7 +195,6 @@ onBeforeUnmount(() => {
         <h1>Canais</h1>
         <AjudaDaTela>Conectar e acompanhar os números de WhatsApp. O estado vem do Evolution ao vivo — o banco guarda o histórico.</AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">CFG_1.1</span>
     </header>
 
     <p v-if="aviso" class="aviso aviso--info tela__aviso" role="status">

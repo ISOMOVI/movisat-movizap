@@ -427,8 +427,11 @@ class TestRotas:
         caminhos = sorted({r.path for r in main.app.routes
                            if isinstance(r, APIRoute) and r.path.startswith("/api/orcamentos")
                            and r.methods & {"POST", "PUT", "PATCH", "DELETE"}})
-        assert caminhos == ["/api/orcamentos/{orcamento_id}/cancelar"], caminhos
-        assert escrita == ["POST"], f"a aba ganhou outra escrita: {escrita}"
+        # 🆕 10/12, dele: EDITAR o orçamento (versão +1, motivo, log, trava da
+        # etapa 1 da aba 2 do Financeiro) -- PUT em `/api/orcamentos/{id}`.
+        assert caminhos == ["/api/orcamentos/{orcamento_id}",
+                            "/api/orcamentos/{orcamento_id}/cancelar"], caminhos
+        assert sorted(escrita) == ["POST", "PUT"], f"a aba ganhou outra escrita: {escrita}"
 
 
 # ---------------------------------------------------------------------------

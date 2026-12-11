@@ -1134,7 +1134,8 @@ def reenviar_orcamento(conversa_id: int, orcamento_id: int,
             conversa_id, dados, mime, nome, legenda, usuario.get("id"))
 
     try:
-        return orcamento_mod.reenviar(orcamento_id, enviar)
+        # 🆕 10/12: quem reenviou vai para o log interno do orçamento.
+        return orcamento_mod.reenviar(orcamento_id, enviar, usuario.get("id"))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -1144,9 +1145,12 @@ def reenviar_orcamento(conversa_id: int, orcamento_id: int,
 # 🔵 *"Painel de orçamento salvo para consulta apenas; Consultar em grid os
 # orçamentos aba nova 'Orçamentos' (como das ligações)"*.
 #
-# 🚨 SÓ LEITURA, e a tela diz isso em texto. Orçamento emitido não muda de
-# conteúdo (o `reenviar` acima remonta o MESMO papel), então não há editar nem
-# cancelar aqui -- e ausência de botão não explica nada a ninguém.
+# 🆕 10/12, dele: a aba EDITA o orçamento (`EditarOrcamento.vue`, rotas em
+# `rotas_orcamento_1012.py`): mesmo número, versão +1, PDF "Versão N - substitui
+# a anterior" reenviado ao técnico, motivo obrigatório e log interno sempre
+# (criado/editado/reenviado/cancelado). TRAVA DO SERVIDOR: OS fora da etapa 1
+# (`movimentacao`) da aba 2 do Financeiro, em lote, orçamento cancelado ou FPSL
+# sem resposta -> não edita (daria conflito com o fechamento dos técnicos).
 #
 # 🚨 O PDF NÃO GANHA ROTA NOVA. Ele é uma `midia` de `sala_id` nulo, e
 # `/api/midia/{id}/ver` já serve esse caso a quem tem `ATD_1.2` -- a mesma
@@ -1756,6 +1760,30 @@ def desmarcar_agendamento_visto(
     409 aqui faria a tela mostrar erro vermelho numa ação que deu certo."""
     agendamento.desmarcar_visto(agendamento_id, usuario.get("id"))
     return {"visto_em": None, "visto_automatico": False}
+
+
+@app.post("/api/agendamentos/{agendamento_id}/concluido")
+def concluir_agendamento(
+        agendamento_id: int,
+        usuario: dict = Depends(auth.requer_tela("ATD_7.1"))):
+    """🆕 10/12, dele: o *"Concluir"* de cada item do "Precisa de você" -- *"é
+    só uma anotação mesmo"* (migração 143). Não muda o estado, não vai ao
+    Harmonit, não fala com o cliente. Quem conclui sai da sessão."""
+    marca = agendamento.concluir(agendamento_id, usuario.get("id"))
+    if marca is None:
+        raise HTTPException(status_code=404,
+                            detail="Agendamento não encontrado.")
+    return {"concluido_em": marca["concluido_em"],
+            "concluido_por_nome": marca["concluido_por_nome"]}
+
+
+@app.delete("/api/agendamentos/{agendamento_id}/concluido")
+def desfazer_agendamento_concluido(
+        agendamento_id: int,
+        usuario: dict = Depends(auth.requer_tela("ATD_7.1"))):
+    """O *"Desfazer"*. ⚠️ 200 mesmo sem marca, como o do visto."""
+    agendamento.desfazer_concluido(agendamento_id)
+    return {"concluido_em": None, "concluido_por_nome": None}
 
 
 @app.get("/api/conversas/buscar-empresa")
@@ -5344,7 +5372,7 @@ def gravar_vinculo_do_tecnico(contato_id: int, dados: VinculoDoTecnico,
 
     🚨 O QUE ENTRA AQUI VIRA `manual`, e a varredura diária **nunca mais
     encosta**. É isto que sustenta a exceção dele: o 6168 aponta para o Iago,
-    que nenhuma regra automática alcançaria (`iago@movisat.com.br` não é
+    que nenhuma regra automática alcançaria (o email do Iago não é
     numérico e está marcado como usuário do sistema).
     """
     if dados.harmonit_tecnico_id is None:
@@ -6637,8 +6665,17 @@ def decidir_o_disparo(dados: DecisaoDoDisparo,
             numero_os,
             f"[sistema] a mensagem desta etapa NÃO foi enviada: "
             f"{envio.get('motivo')}", quem)
+        # 🆕 10/12: quem resolve, e o Iago avisado na hora quando é com ele.
+        avisado = False
+        if envio.get("quem_resolve") == "iago":
+            avisado = disparo_etapa.avisar_iago(
+                envio.get("causa") or "?", envio.get("motivo") or "",
+                numero_os, situacao_id)
         return {"enviou": False, "recusado": False,
-                "motivo": envio.get("motivo")}
+                "motivo": envio.get("motivo"), "causa": envio.get("causa"),
+                "quem_resolve": envio.get("quem_resolve"),
+                "como": envio.get("como"), "porque": envio.get("porque"),
+                "iago_avisado": avisado}
 
     passagem.gravar_texto_do_disparo(dados.passagem_id, envio["texto"])
     passagem.observar(
@@ -6648,6 +6685,54 @@ def decidir_o_disparo(dados: DecisaoDoDisparo,
     return {"enviou": True, "recusado": False, "motivo": None,
             "telefone": envio.get("telefone"),
             "conversa_id": envio.get("conversa_id")}
+
+
+class TentarDeNovoDisparo(BaseModel):
+    passagem_id: int
+
+
+@app.post("/api/paineis/operacao/disparo/tentar-de-novo")
+def tentar_preparar_o_disparo_de_novo(
+        dados: TentarDeNovoDisparo,
+        usuario: dict = Depends(auth.requer_tela("PNL_1.1"))):
+    """🆕 10/12 (preventivo 2, dele): o "Tentar de novo" da caixa "Não enviei"
+    quando o FPSL não respondeu -- *"respeitando tempos e com limites seguros de
+    tentativas, e então avisar-me"*. NÃO MOVE o card de novo (nada vai ao
+    Harmonit): só prepara o aviso outra vez. Até `TENTATIVAS_MAX`, com
+    `INTERVALO_TENTATIVA_S` entre elas; no limite, o Iago é avisado."""
+    linha = passagem.disparo_da_passagem(dados.passagem_id)
+    if not linha:
+        raise HTTPException(status_code=404,
+                            detail="Não achei este movimento do card.")
+    if linha["disparo_em"] or linha["disparo_recusado_em"]:
+        raise HTTPException(status_code=409,
+                            detail="O aviso deste movimento já foi decidido.")
+    vez = disparo_etapa.pode_tentar_preparar(dados.passagem_id)
+    porque = disparo_etapa._PORQUE.get("ficha", "")
+    if not vez["pode"]:
+        if vez["restam"] == 0:
+            return {"pergunta": False, "causa": "ficha", "quem_resolve": "iago",
+                    "restam": 0, "espera_s": 0, "passagem_id": dados.passagem_id,
+                    "motivo": "o FPSL não respondeu nas tentativas.",
+                    "como": (f"Tentei {disparo_etapa.TENTATIVAS_MAX} vezes e o FPSL "
+                             "não respondeu. Parei de tentar. Chame o Iago."),
+                    "porque": porque, "iago_avisado": False}
+        return {"pergunta": False, "causa": "ficha", "quem_resolve": "iago",
+                "restam": vez["restam"], "espera_s": vez["espera_s"],
+                "passagem_id": dados.passagem_id, "porque": porque,
+                "motivo": "aguarde para tentar de novo.",
+                "como": f"Aguarde {vez['espera_s']} s para tentar de novo."}
+    restam = disparo_etapa.registrar_tentativa(dados.passagem_id)
+    r = disparo_etapa.preparar_da_etapa(linha["numero_os"], linha["para_situacao"])
+    r.update({"passagem_id": dados.passagem_id, "restam": restam,
+              "espera_s": disparo_etapa.INTERVALO_TENTATIVA_S if restam else 0})
+    if not r.get("pergunta") and r.get("quem_resolve") == "iago" and restam == 0:
+        r["como"] = (f"Tentei {disparo_etapa.TENTATIVAS_MAX} vezes e não deu: "
+                     f"{r.get('motivo')}. Parei de tentar. Chame o Iago.")
+        r["iago_avisado"] = disparo_etapa.avisar_iago(
+            f"{r.get('causa') or '?'}_tentativas", r.get("motivo") or "",
+            linha["numero_os"], linha["para_situacao"])
+    return r
 
 
 class ObservacaoDoCard(BaseModel):
@@ -7959,6 +8044,7 @@ async def enviar_formulario_publico(
         convite: str = Form(""),
         desafio_token: str = Form(""),
         desafio_resposta: str = Form(""),
+        duplicado: str = Form(""),
         campos: list[str] = Form(default=[]),
         arquivos: list[UploadFile] = File(default=[])):
     """O envio. 🚨 A VALIDAÇÃO É AQUI, e é o ponto do módulo inteiro.
@@ -7995,6 +8081,14 @@ async def enviar_formulario_publico(
     if not isinstance(enviados, dict):
         raise operacao.DadoInvalido("Não entendi os dados enviados.")
 
+    # 🆕 10/12 (resposta 6 dele): OS já pedida no formulário de PAGAMENTO dos
+    # técnicos -> 409 com a lista ANTES de gravar anexo (nada fica órfão no
+    # disco). Os outros 14 formulários nunca entram (`conferir_envio` -> None).
+    from . import pagamento_tecnicos
+    aviso_de_duplicado = pagamento_tecnicos.conferir_envio(slug, enviados, duplicado)
+    if aviso_de_duplicado:
+        return JSONResponse(status_code=409, content=aviso_de_duplicado)
+
     # ⚠️ Os anexos chegam em duas listas paralelas (`campos` e `arquivos`),
     # porque multipart com nome de campo dinâmico não dá para declarar. O
     # servidor confere o par, e só aceita campo que EXISTE e é do tipo file.
@@ -8025,6 +8119,10 @@ async def enviar_formulario_publico(
     conferidas = formularios_mod.conferir_regra_da_placa(d, limpo)
     r = formularios_mod.registrar(d, limpo, guardados, ip=ip,
                                   placas_conferidas=conferidas)
+    try:
+        pagamento_tecnicos.depois_do_envio(slug, r["id"], enviados, duplicado)
+    except Exception:  # noqa: BLE001 -- o pedido já foi gravado; o painel marca o duplicado
+        log.exception("formulario %s: não substituí o pedido anterior", slug)
     formularios_mod.registrar_envio(ip)
     # 🔵 11/11: se este envio veio de um convite, o convite fica marcado.
     # ⚠️ NAO invalida o convite nem apaga nada: o rastro de quem convidou quem
@@ -8996,6 +9094,33 @@ def enviar_do_servico(lote_id: int,
     """🔵 *"Depois de ter o arquivo gerado e baixado, os artefatos de valores
     usados nesse arquivo ficam neste card que vai para a próxima coluna."*"""
     return fpsl_ponte.enviar_pagamento(lote_id, por=usuario.get("nome"))
+
+
+# ---------------------------------------------------------------------------
+# 🆕 10/12: ROTAS NOVAS EM ARQUIVOS PRÓPRIOS. Este `main.py` ficou grande e
+# cada envio dele precisa do Iago; as rotas novas do sprint de 10/12 moram em
+# três módulos com `APIRouter`, um por frente (Financeiro, Operação, Resumos),
+# para frentes em paralelo não editarem o mesmo arquivo.
+# 🚨 INCLUÍDOS AQUI, ANTES DO BLOCO DO FRONTEND: o `spa` lá embaixo é um
+# `@app.get("/{caminho:path}")`, e o FastAPI casa na ORDEM de registro -- um
+# router incluído depois dele seria engolido pelo curinga.
+from .rotas_financeiro_1012 import router as _rotas_financeiro_1012  # noqa: E402
+from .rotas_operacao_1012 import router as _rotas_operacao_1012  # noqa: E402
+from .rotas_resumos_1012 import router as _rotas_resumos_1012  # noqa: E402
+from .rotas_catalogo_1012 import router as _rotas_catalogo_1012  # noqa: E402
+from .rotas_grupo_1012 import router as _rotas_grupo_1012  # noqa: E402
+from .rotas_chamado_os_1012 import router as _rotas_chamado_os_1012  # noqa: E402
+from .rotas_pagamento_tecnicos_1012 import router as _rotas_pagamento_tecnicos_1012  # noqa: E402
+from .rotas_orcamento_1012 import router as _rotas_orcamento_1012  # noqa: E402
+
+app.include_router(_rotas_financeiro_1012)
+app.include_router(_rotas_operacao_1012)
+app.include_router(_rotas_resumos_1012)
+app.include_router(_rotas_catalogo_1012)
+app.include_router(_rotas_grupo_1012)
+app.include_router(_rotas_chamado_os_1012)
+app.include_router(_rotas_pagamento_tecnicos_1012)
+app.include_router(_rotas_orcamento_1012)
 
 
 # ------------------------------------------------- a página pública do form

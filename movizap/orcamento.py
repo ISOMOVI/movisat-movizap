@@ -229,7 +229,8 @@ def calcular(itens: list[dict]) -> tuple[list[dict], int]:
 # O PDF
 # ---------------------------------------------------------------------------
 def montar_pdf(*, numero: int, tecnico: str, ordens: list[int],
-               itens: list[dict], total_centavos: int, data=None) -> bytes:
+               itens: list[dict], total_centavos: int, data=None,
+               versao: int | None = None) -> bytes:
     """O documento, no layout do modelo que ele mandou.
 
     `fpdf2` de propósito: é a única biblioteca de PDF sem dependência de
@@ -257,6 +258,13 @@ def montar_pdf(*, numero: int, tecnico: str, ordens: list[int],
     pdf.cell(0, 7, f"Orçamento nº {numero}", align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("helvetica", "", 11)
     pdf.cell(0, 7, f"Data: {data:%d/%m/%Y}", align="C", new_x="LMARGIN", new_y="NEXT")
+    # 🆕 10/12: o papel EDITADO diz que substitui o anterior -- mesmo número,
+    # e o técnico precisa saber qual dos dois vale.
+    if versao and int(versao) > 1:
+        # ⚠️ Hífen, não travessão: a fonte do PDF (helvetica) não tem o "—"
+        # e o fpdf estoura (medido pelo teste).
+        pdf.cell(0, 7, f"Versão {int(versao)} - substitui a anterior", align="C",
+                 new_x="LMARGIN", new_y="NEXT")
     pdf.ln(6)
 
     pdf.set_font("helvetica", "B", 18)
@@ -363,6 +371,10 @@ def emitir(*, conversa_id: int, tecnico_contato_id: int, tecnico_nome: str,
                  item["unidade"], item["valor_centavos"]))
         cur.execute("UPDATE config SET valor = %s, atualizado_em = now() "
                     " WHERE chave = %s", (str(numero + 1), CHAVE_NUMERO))
+        # 🆕 10/12, dele: "alterações e criações geram logs internos sempre".
+        registrar_log(cur, orcamento_id, "criado", versao=1, antes=None,
+                      depois=_retrato(linhas, ordens, total),
+                      motivo=None, atendente_id=criado_por)
 
     resultado = {"id": orcamento_id, "numero": numero,
                  "total_centavos": total, "itens": linhas,
@@ -401,7 +413,7 @@ def _enviar(pdf: bytes, numero: int, orcamento_id: int, enviar_na_conversa) -> d
     return envio or {"ok": False, "motivo": "o envio não respondeu nada"}
 
 
-def reenviar(orcamento_id: int, enviar_na_conversa) -> dict:
+def reenviar(orcamento_id: int, enviar_na_conversa, atendente_id: int | None = None) -> dict:
     """Remonta o PDF de um orçamento já emitido e manda de novo.
 
     🚨 NÃO GASTA NÚMERO NOVO. É o conserto para o caso em que o documento
@@ -419,9 +431,198 @@ def reenviar(orcamento_id: int, enviar_na_conversa) -> dict:
         itens=guardado["itens"],
         total_centavos=guardado["total_centavos"],
         data=guardado.get("criado_em"),
+        versao=guardado.get("versao"),
     )
     envio = _enviar(pdf, guardado["numero"], orcamento_id, enviar_na_conversa)
+    with banco.cursor() as cur:
+        registrar_log(cur, orcamento_id, "reenviado", versao=guardado.get("versao"),
+                      antes=None, depois=None, motivo=None, atendente_id=atendente_id)
     return {"id": orcamento_id, "numero": guardado["numero"], "enviado": envio}
+
+
+# ---------------------------------------------------------------------------
+# 🆕 10/12 — o LOG interno, a TRAVA e a EDIÇÃO
+# ---------------------------------------------------------------------------
+# 🔵 Dele: *"editar os orçamentos pela tela de orçamentos e reenviar ao técnico e
+# fixar a alteração mesmo - contudo, se já tiver saído da etapa 1 do serviço de
+# fechamento dos técnicos - aba 2 financeiro - não poderá editar, pois irá dar
+# conflito - alterações e criações geram logs internos sempre"*.
+_TEM_LOG = False
+
+
+def tem_log() -> bool:
+    """A migração 147 já foi aplicada? Sem ela, nada estoura: só não há log nem
+    edição (a rota responde 503 com a frase). Guarda só o SIM."""
+    global _TEM_LOG
+    if not _TEM_LOG:
+        _TEM_LOG = bool(banco.um("SELECT to_regclass('public.orcamento_log') AS t")["t"])
+    return _TEM_LOG
+
+
+def _retrato(linhas: list[dict], ordens, total: int) -> dict:
+    """O que o log guarda de um estado do orçamento: linhas, OS e total."""
+    return {"itens": [{"servico": l["servico"], "unidade": l["unidade"],
+                       "preco_unit_centavos": int(l["preco_unit_centavos"]),
+                       "quantidade": str(l["quantidade"]),
+                       "valor_centavos": int(l["valor_centavos"])} for l in linhas],
+            "ordens_os": [int(o) for o in (ordens or [])],
+            "total_centavos": int(total)}
+
+
+def registrar_log(cur, orcamento_id: int, acao: str, *, versao, antes, depois,
+                  motivo, atendente_id) -> None:
+    """Uma linha no `orcamento_log`. Sem a migração 147, não faz nada."""
+    if not tem_log():
+        return
+    import json
+    cur.execute(
+        "INSERT INTO orcamento_log (orcamento_id, acao, versao, antes, depois, "
+        "    motivo, atendente_id) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+        (orcamento_id, acao, versao,
+         json.dumps(antes) if antes is not None else None,
+         json.dumps(depois) if depois is not None else None,
+         motivo, atendente_id))
+
+
+def historico(orcamento_id: int) -> list[dict]:
+    """O log do orçamento, do mais antigo ao mais novo, com o nome de quem fez."""
+    if not tem_log():
+        return []
+    return banco.varios(
+        "SELECT l.acao, l.versao, l.antes, l.depois, l.motivo, l.em, "
+        "       a.nome AS atendente_nome "
+        "  FROM orcamento_log l LEFT JOIN atendente a ON a.id = l.atendente_id "
+        " WHERE l.orcamento_id = %s ORDER BY l.em, l.id", (orcamento_id,))
+
+
+# As colunas do quadro do Serviço dos técnicos (aba 2 do Financeiro), na ordem.
+# A PRIMEIRA é a etapa 1: do "Preparar" em diante o número do orçamento vai
+# gravado ao arquivo do Procfy (`fpsl_ponte.preparar_pagamentos`) -- editar
+# depois disso é o conflito que ele previu.
+ETAPA_1 = "movimentacao"
+NOMES_DAS_COLUNAS = {"preparacao": "Preparação", "validacao": "Validação",
+                     "procfy": "Procfy", "enviado": "Pagamento enviado"}
+
+
+def trava_de_edicao(guardado: dict, quadro=None) -> str | None:
+    """`None` = pode editar; senão, a FRASE de por que não pode.
+
+    🚨 NA DÚVIDA, TRAVA: o FPSL sem resposta não vira "pode" -- editar no escuro
+    é justamente o conflito que a regra existe para evitar.
+    `quadro` é injetável para o teste (o formato é o de
+    `fpsl_ponte.quadro_do_pagamento`)."""
+    if guardado.get("cancelado_em"):
+        return "orçamento cancelado não se edita"
+    ordens = {int(o) for o in (guardado.get("ordens_os") or [])}
+    if not ordens:
+        return None
+    if quadro is None:
+        from . import fpsl_ponte
+        try:
+            quadro = fpsl_ponte.quadro_do_pagamento()
+        except Exception as e:  # noqa: BLE001 -- qualquer falha da ponte trava
+            log.warning("trava do orçamento %s: quadro indisponível: %s",
+                        guardado.get("numero"), e)
+            return ("não consegui conferir o fechamento dos técnicos agora — "
+                    "tente de novo em instantes")
+    for coluna in quadro.get("colunas") or []:
+        chave = coluna.get("chave")
+        for card in coluna.get("cards") or []:
+            for a in card.get("artefatos") or []:
+                if a.get("numero_os") is None or int(a["numero_os"]) not in ordens:
+                    continue
+                col = a.get("coluna") or chave
+                if col != ETAPA_1 or a.get("lote_id"):
+                    nome = NOMES_DAS_COLUNAS.get(col, col or "outra etapa")
+                    return (f"a OS {a['numero_os']} já está em {nome} no fechamento "
+                            "dos técnicos — editar agora daria conflito")
+    return None
+
+
+def editar(orcamento_id: int, *, itens: list[dict], ordens: list[int], motivo: str,
+           atendente_id: int | None, enviar_na_conversa=None, quadro=None) -> dict:
+    """Troca as linhas/OS, MANTÉM O NÚMERO (versão + 1), loga e reenvia ao técnico.
+
+    🚨 A trava é conferida AQUI, no servidor, e não só na tela. 🚨 A gravação é
+    uma transação só (orçamento, linhas e log); o envio é DEPOIS do commit, e a
+    falha dele não desfaz a edição -- como na emissão, o documento existe e o
+    atendente pode reenviar."""
+    if not tem_log():
+        raise SemNumeracao("edição indisponível: falta a migração 147")
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise ValueError("diga o motivo da alteração")
+    if len(motivo) > 500:
+        raise ValueError("motivo longo demais (até 500 caracteres)")
+    guardado = por_id(orcamento_id)
+    if not guardado:
+        raise LookupError("orçamento não encontrado")
+    trava = trava_de_edicao(guardado, quadro=quadro)
+    if trava:
+        raise PermissionError(trava)
+    linhas, total = calcular(itens)
+    ordens = [int(o) for o in (ordens or [])]
+    antes = _retrato(guardado["itens"], guardado.get("ordens_os"), guardado["total_centavos"])
+    depois = _retrato(linhas, ordens, total)
+    if antes == depois:
+        raise ValueError("nada mudou neste orçamento")
+    with banco.cursor() as cur:
+        cur.execute(
+            "UPDATE orcamento SET total_centavos = %s, ordens_os = %s, "
+            "       versao = versao + 1, editado_em = now(), editado_por = %s "
+            " WHERE id = %s AND cancelado_em IS NULL RETURNING versao",
+            (total, ordens, atendente_id, orcamento_id))
+        linha = cur.fetchone()
+        if not linha:
+            raise PermissionError("orçamento cancelado não se edita")
+        versao = linha["versao"]
+        cur.execute("DELETE FROM orcamento_item WHERE orcamento_id = %s", (orcamento_id,))
+        for item in linhas:
+            cur.execute(
+                "INSERT INTO orcamento_item (orcamento_id, ordem, servico, "
+                "    preco_unit_centavos, quantidade, unidade, valor_centavos) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (orcamento_id, item["ordem"], item["servico"],
+                 item["preco_unit_centavos"], item["quantidade"],
+                 item["unidade"], item["valor_centavos"]))
+        registrar_log(cur, orcamento_id, "editado", versao=versao, antes=antes,
+                      depois=depois, motivo=motivo, atendente_id=atendente_id)
+    resultado = {"id": orcamento_id, "numero": guardado["numero"], "versao": versao,
+                 "total_centavos": total, "itens": linhas, "enviado": None}
+    if enviar_na_conversa is not None:
+        pdf = montar_pdf(numero=guardado["numero"],
+                         tecnico=guardado.get("tecnico_nome") or "",
+                         ordens=ordens, itens=linhas, total_centavos=total,
+                         versao=versao)
+        resultado["enviado"] = _enviar(pdf, guardado["numero"], orcamento_id,
+                                       enviar_na_conversa)
+    return resultado
+
+
+def ultimos_do_tecnico(tecnico_contato_id: int, quantos: int = 5, quadro=None) -> list[dict]:
+    """Os `quantos` orçamentos mais recentes deste técnico, cada um com a trava."""
+    extra = (", cancelado_em" if tem_cancelamento() else "")
+    versao = (", versao" if tem_log() else "")
+    linhas = banco.varios(
+        "SELECT id, numero, total_centavos, ordens_os, criado_em, midia_id" + extra + versao +
+        "  FROM orcamento WHERE tecnico_contato_id = %s ORDER BY criado_em DESC, id DESC LIMIT %s",
+        (int(tecnico_contato_id), int(quantos)))
+    if not linhas:
+        return []
+    if quadro is None and any(l.get("ordens_os") for l in linhas):
+        from . import fpsl_ponte
+        try:
+            quadro = fpsl_ponte.quadro_do_pagamento()
+        except Exception:  # noqa: BLE001
+            quadro = None
+    for l in linhas:
+        if quadro is None and l.get("ordens_os"):
+            l["trava"] = ("não consegui conferir o fechamento dos técnicos agora — "
+                          "tente de novo em instantes")
+        else:
+            l["trava"] = trava_de_edicao(l, quadro=quadro or {"colunas": []})
+        l["editavel"] = l["trava"] is None
+    return linhas
 
 
 class JaCancelado(RuntimeError):
@@ -473,6 +674,9 @@ def cancelar(orcamento_id: int, *, motivo: str, atendente_id: int | None) -> dic
     log.info("orçamento nº %s cancelado por %s (%s)%s", linha["numero"],
              atendente_id, motivo,
              " -- o PDF já tinha ido na conversa e continua lá" if linha["midia_id"] else "")
+    with banco.cursor() as cur:
+        registrar_log(cur, orcamento_id, "cancelado", versao=None, antes=None,
+                      depois=None, motivo=motivo, atendente_id=atendente_id)
     return por_id(orcamento_id)
 
 

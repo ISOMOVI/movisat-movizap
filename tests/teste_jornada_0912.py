@@ -6,7 +6,9 @@ botão de pausa que impede novas conversas também e muda o status para Ausente"
 - sem turno iniciado hoje, a pessoa não recebe conversa pela FILA;
 - em pausa (manual), não recebe NOVAS conversas e o estado vira `ausente`;
 - "Voltar" devolve ao disponível e à fila;
-- a pausa passa do limite → só AVISO (nada muda sozinho).
+- a pausa passa do limite → só AVISO (nada muda sozinho);
+- 🆕 10/12, dele: o 1º login do dia inicia o turno (o play deixa de ser
+  obrigatório para começar; segue sendo a volta da pausa).
 
 🚨 Escrito ANTES do código (M17.1). A trava da fila é testada com os conjuntos
 passados à mão (vale antes da migração 142); o resto pula sem a 142.
@@ -143,6 +145,49 @@ def test_pausa_nao_tira_as_conversas_que_ja_sao_dela():
         assert banco.um("SELECT atendente_id FROM conversa WHERE id = %s", (cid,))["atendente_id"] == a
     finally:
         banco.executar("DELETE FROM conversa WHERE id = %s", (cid,))
+
+
+# ------------------------------------------- 10/12: o 1º login do dia inicia o turno
+def test_primeiro_login_do_dia_inicia_o_turno():
+    """🔵 Dele, 10/12: *"o primeiro login do dia já inicia o turno"*."""
+    if not tem_migracao():
+        pytest.skip("migração 142 não aplicada")
+    from movizap import jornada, presenca
+    a = pessoa()
+    assert a not in jornada.turno_iniciado_hoje([a])
+    presenca.registrar_login(a)
+    assert a in jornada.turno_iniciado_hoje([a])
+
+
+def test_login_seguinte_nao_mexe_no_turno_nem_na_pausa():
+    """O 2º login do dia não reinicia o turno nem tira da pausa: a pausa
+    continua durando até o play."""
+    if not tem_migracao():
+        pytest.skip("migração 142 não aplicada")
+    from movizap import jornada, presenca
+    a = pessoa()
+    presenca.registrar_login(a)
+    antes = banco.um("SELECT turno_iniciado_em FROM atendente_dia WHERE atendente_id = %s "
+                     "AND turno_iniciado_em IS NOT NULL", (a,))["turno_iniciado_em"]
+    jornada.pausar(a)
+    presenca.registrar_login(a)
+    depois = banco.um("SELECT turno_iniciado_em FROM atendente_dia WHERE atendente_id = %s "
+                      "AND turno_iniciado_em IS NOT NULL", (a,))["turno_iniciado_em"]
+    assert depois == antes
+    assert a in jornada.em_pausa([a])
+
+
+def test_primeiro_login_do_dia_tira_a_pausa_esquecida():
+    """Pausa de ontem sem play: o 1º login de hoje começa o turno limpo."""
+    if not tem_migracao():
+        pytest.skip("migração 142 não aplicada")
+    from movizap import jornada, presenca
+    a = pessoa()
+    banco.executar("UPDATE atendente SET pausa_desde = now() - interval '1 day' "
+                   "WHERE id = %s", (a,))
+    presenca.registrar_login(a)
+    assert a in jornada.turno_iniciado_hoje([a])
+    assert a not in jornada.em_pausa([a])
 
 
 # ---------------------------------------------------------------- as rotas

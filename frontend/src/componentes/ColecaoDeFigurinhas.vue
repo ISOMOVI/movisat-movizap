@@ -10,6 +10,7 @@
 import { computed, onUnmounted, reactive, ref } from 'vue'
 
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
+import { posicaoFlutuante } from '../util/flutuante.js'
 
 const props = defineProps({ desabilitado: { type: Boolean, default: false } })
 const emit = defineEmits(['escolher'])
@@ -22,10 +23,35 @@ const urls = reactive({})
 const minhas = computed(() => lista.value.filter((f) => !f.da_casa))
 const daCasa = computed(() => lista.value.filter((f) => f.da_casa))
 
+/* 🆕 10/12, dele: *"texto do botão da figurinha está cortado"* e *"atenção as
+   caixas aparecendo atrás de abas ou páginas"*. Medido: o painel abria preso à
+   DIREITA do botão e crescia para a esquerda -- no computador ficava por baixo
+   da coluna da lista (e o cartão da conversa o cortava), no celular saía pela
+   esquerda. Agora ele sai do contêiner (Teleport) e é posto pela TELA. */
+const botao = ref(null)
+const painel = ref(null)
+const estilo = ref({})
+
+function fecharSeFora(evento) {
+  const alvo = evento.target
+  if (painel.value?.contains(alvo) || botao.value?.contains(alvo)) return
+  fechar()
+}
+function fechar() {
+  aberta.value = false
+  document.removeEventListener('pointerdown', fecharSeFora)
+  window.removeEventListener('resize', fechar)
+}
+
 async function abrir() {
   if (props.desabilitado) return
-  aberta.value = !aberta.value
-  if (!aberta.value) return
+  if (aberta.value) { fechar(); return }
+  estilo.value = botao.value
+    ? posicaoFlutuante(botao.value.getBoundingClientRect(), { largura: 300, alturaMax: 320 })
+    : {}
+  aberta.value = true
+  document.addEventListener('pointerdown', fecharSeFora)
+  window.addEventListener('resize', fechar)
   erro.value = ''
   try {
     lista.value = (await api.get('/api/figurinhas')).figurinhas || []
@@ -41,7 +67,7 @@ async function carregar(f) {
   catch { urls[f.midia_id] = null }
 }
 function escolher(f) {
-  aberta.value = false
+  fechar()
   emit('escolher', f)
 }
 async function remover(f) {
@@ -52,17 +78,22 @@ async function remover(f) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui remover.'
   }
 }
-onUnmounted(() => { for (const u of Object.values(urls)) if (u) URL.revokeObjectURL(u) })
+onUnmounted(() => {
+  fechar()
+  for (const u of Object.values(urls)) if (u) URL.revokeObjectURL(u)
+})
 </script>
 
 <template>
   <span class="fig">
-    <button type="button" class="botao botao--contorno botao--icone fig__botao"
+    <button ref="botao" type="button" class="botao botao--contorno botao--icone fig__botao"
             title="Figurinhas" aria-label="Figurinhas" :aria-expanded="aberta"
             :disabled="desabilitado" @click="abrir">
       <i class="bi bi-sticky" aria-hidden="true"></i>
     </button>
-    <div v-if="aberta" class="fig__painel" role="dialog" aria-label="Figurinhas">
+    <Teleport to="body">
+    <div v-if="aberta" ref="painel" class="fig__painel" :style="estilo"
+         role="dialog" aria-label="Figurinhas">
       <p v-if="erro" class="fig__nada">{{ erro }}</p>
       <p v-else-if="!lista.length" class="fig__nada">
         Nenhuma figurinha ainda. Salve uma recebida pelo balão dela.
@@ -81,6 +112,7 @@ onUnmounted(() => { for (const u of Object.values(urls)) if (u) URL.revokeObject
         </div>
       </template>
     </div>
+    </Teleport>
   </span>
 </template>
 
@@ -88,9 +120,11 @@ onUnmounted(() => { for (const u of Object.values(urls)) if (u) URL.revokeObject
 .fig { position: relative; display: inline-flex; }
 /* O botão da coleção no campo de resposta: mesmo tamanho dos vizinhos. */
 .fig__botao { flex-shrink: 0; }
+/* 🆕 10/12: posição, largura e altura vêm do `posicaoFlutuante` (inline,
+   `position: fixed`, pela tela). Aqui só o que não depende de onde está. */
 .fig__painel {
-  position: absolute; bottom: calc(100% + var(--e-2)); right: 0; z-index: var(--z-flutuante);
-  width: 300px; max-height: 320px; overflow-y: auto;
+  position: fixed; z-index: var(--z-flutuante); box-sizing: border-box;
+  overflow-y: auto;
   background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--r-md);
   box-shadow: var(--sombra-2); padding: var(--e-3); display: flex; flex-direction: column; gap: var(--e-2);
 }

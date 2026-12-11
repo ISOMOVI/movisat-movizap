@@ -43,8 +43,12 @@ mensagem vai.
 """
 import logging
 import re
+import time
+
+from datetime import datetime, timedelta, timezone
 
 from . import banco, telefone
+from .config import settings
 from .operacao import DadoInvalido
 
 log = logging.getLogger("movizap.disparo_etapa")
@@ -72,6 +76,10 @@ VARIAVEIS = {
     "{{Veículo e Placa}}": "o veículo e a placa, lidos da descrição da OS",
     # 🆕 09/12: a grafia é a que ele já tinha escrito no texto da avaliação.
     "{{Tipo de Solicitação}}": "o serviço do cabeçalho da OS (ex.: INSTALAÇÃO)",
+    # 🆕 10/12 (mover em grupo, dele): *"a mensagem enviada ser somente
+    # referente ao grupo, mas informando as placas e OS envolvidas"*. Uma linha
+    # por OS ("OS 17126 – TJN 0B09"); num card só, a OS dele.
+    "{{Grupo: OS e placas}}": "as OS e placas do movimento, uma por linha",
 }
 
 
@@ -128,6 +136,16 @@ def definir(situacao_id: int, texto: str | None, ativo: bool,
     if ativo and not limpo:
         raise DadoInvalido(
             "Escreva a mensagem antes de ligar o disparo desta etapa.")
+    # 🆕 10/12 (preventivo 1, aprovado por ele): variável que não existe é
+    # recusada AQUI, ao salvar -- e não descoberta pelo operador ao mover o
+    # card ("Precisa do Iago: o texto desta etapa usa uma variável que não
+    # existe"). Medido antes: os 6 textos gravados usam só variáveis que existem.
+    if limpo:
+        fora = sorted(set(re.findall(r"\{\{[^}]*\}\}", limpo)) - set(VARIAVEIS))
+        if fora:
+            raise DadoInvalido(
+                f"A mensagem usa {', '.join(fora)}, que não existe. As que "
+                f"existem: {', '.join(VARIAVEIS)}.")
 
     banco.executar(
         """UPDATE etapa_mensagem
@@ -212,7 +230,13 @@ def _da_descricao(descricao: str | None) -> dict:
 # 🚨 SÓ O RASTREIO, e com razão: etapa que ainda não despachou não TEM código de
 # transporte, e barrar o envio aí impediria o aviso de uma etapa inteira. As
 # outras cinco, vazias, são frase com buraco.
-VARIAVEIS_OPCIONAIS = {"{{Código de envio/acompanhamento transporte}}"}
+#
+# 🆕 10/12: E O PRIMEIRO NOME. 🔵 A decisão dele de 04/12 é *"Fantasia, senão
+# razão, senão sem nome"* -- a ponta "sem nome" quer dizer SAIR sem nome
+# ("Olá, tudo bem?", a vírgula costurada no `_resolver`), não barrar. Barrar foi
+# o defeito que a Erika relatou: 31 de 37 avisos sem sair entre 07 e 09/12.
+VARIAVEIS_OPCIONAIS = {"{{Código de envio/acompanhamento transporte}}",
+                       "{{Contato: Primeiro nome}}"}
 
 # 🆕 09/12: opcionais SÓ NUMA ETAPA, e a LINHA inteira sai quando vazia.
 # 🔵 Dele, sobre a avaliação de "Atendimento finalizado" (15694): *"ok para o
@@ -239,6 +263,22 @@ def _fantasia_do_cliente(harmonit_id) -> str | None:
         "SELECT nome_fantasia FROM cliente WHERE harmonit_id = %s LIMIT 1",
         (str(harmonit_id),))
     return (linha or {}).get("nome_fantasia")
+
+
+def _razao_do_cliente(harmonit_id) -> str | None:
+    """A razão social do NOSSO cadastro (`cliente.nome`), ou None.
+
+    🆕 10/12: 🚨 A FICHA DA OS NUNCA TROUXE A RAZÃO. O `os_ponte` do FPSL devolve
+    `cliente_id` e `cliente_telefone`, e nenhum `cliente` -- então o "senão
+    razão" de 04/12 nunca funcionou, e o dublê do teste (que trazia `cliente`)
+    escondia isso. Mesma fonte e mesma chave da fantasia.
+    """
+    if not harmonit_id:
+        return None
+    linha = banco.um(
+        "SELECT nome FROM cliente WHERE harmonit_id = %s LIMIT 1",
+        (str(harmonit_id),))
+    return (linha or {}).get("nome")
 
 
 def nome_do_cumprimento(fantasia: str | None, razao: str | None) -> str:
@@ -268,6 +308,41 @@ def nome_do_cumprimento(fantasia: str | None, razao: str | None) -> str:
         return f.split(" - ")[0].strip() or f
     r = (razao or "").strip()
     return r.split()[0] if r else ""
+
+
+def _linha_da_os(numero_os, placa: str) -> str:
+    """"OS 17126 – TJN 0B09" (sem placa, só a OS; sem OS, vazio)."""
+    if not numero_os:
+        return ""
+    return f"OS {numero_os}" + (f" – {placa}" if (placa or "").strip() else "")
+
+
+def _valores_do_grupo(itens: list[dict]) -> dict:
+    """🆕 10/12 (mover em grupo): as variáveis de UMA OS com os dados do GRUPO.
+
+    🚨 ESTRITO: se uma OS do grupo não tem o dado que o texto usa, o valor sai
+    VAZIO e a régua de sempre barra o envio ("frase com buraco" não sai, nem
+    para um grupo). Juntar só as que têm esconderia a OS que faltou.
+    """
+    def todos(chave):
+        vals = [str(i.get(chave) or "").strip() for i in itens]
+        return vals if all(vals) else None
+
+    def unicos(vals):
+        return ", ".join(dict.fromkeys(vals)) if vals else ""
+
+    veic = [" - ".join(p for p in (str(i.get("veiculo") or "").strip(),
+                                   str(i.get("placa") or "").strip()) if p)
+            for i in itens]
+    return {
+        "{{Nome}}": ", ".join(str(i["numero_os"]) for i in itens),
+        "{{Termo}}": unicos(todos("termo")),
+        "{{Serviço Técnico}}": unicos(todos("servico")),
+        "{{Veículo e Placa}}": "; ".join(veic) if all(veic) else "",
+        "{{Tipo de Solicitação}}": unicos(todos("tipo")),
+        "{{Grupo: OS e placas}}": "\n".join(
+            _linha_da_os(i["numero_os"], i.get("placa") or "") for i in itens),
+    }
 
 
 def _resolver(texto: str, contexto: dict,
@@ -302,7 +377,11 @@ def _resolver(texto: str, contexto: dict,
         # é o SERVIÇO DO CABEÇALHO da OS (INSTALAÇÃO, RETIRADA CLIENTE...), que
         # desde 09/12 é amarrado por perfil no FPSL e por isso é sempre certo.
         "{{Tipo de Solicitação}}": str(contexto.get("tipo_solicitacao") or ""),
+        "{{Grupo: OS e placas}}": _linha_da_os(contexto.get("numero_os"), da_os["placa"]),
     }
+    # 🆕 10/12: MOVER EM GRUPO — os dados de UMA OS viram os do grupo.
+    if contexto.get("grupo_itens"):
+        valores.update(_valores_do_grupo(contexto["grupo_itens"]))
     saida = texto or ""
     # 🆕 09/12: a opcional DESTA etapa que veio vazia leva a linha inteira.
     for chave in opcionais_da_etapa:
@@ -444,6 +523,219 @@ def telefone_da_os(ficha: dict) -> dict:
             "bruto": None}
 
 
+# ===========================================================================
+# QUEM RESOLVE (10/12)
+# ---------------------------------------------------------------------------
+# 🔵 Dele: *"o objetivo é que se tiver erro, saibamos já e que o operador
+# também tenha informações se ele mesmo pode arrumar ou me chamar"*.
+# Cada saída sem pergunta leva a CAUSA (código estável), QUEM RESOLVE e COMO.
+# 🚨 A classificação mora AQUI, num lugar só: a tela só mostra.
+# ===========================================================================
+_COMO = {
+    "sem_canal": ("iago", "Chame o Iago: o WhatsApp do atendimento está "
+                          "desconectado."),
+    "ficha": ("iago", "O FPSL não respondeu agora. Tente mover de novo em "
+                      "alguns minutos; se repetir, chame o Iago."),
+    "telefone": ("operador", "Corrija o telefone de contato na OS (ou no "
+                             "cadastro do cliente) e mova de novo, ou fale com "
+                             "o cliente pela conversa."),
+    "texto_vazio": ("iago", "Chame o Iago: o texto desta etapa está vazio em "
+                            "Disparos Operação."),
+    "texto_da_etapa": ("iago", "Chame o Iago: o texto desta etapa usa uma "
+                               "variável que não existe."),
+    "envio": ("iago", "O WhatsApp recusou o envio. Tente de novo; se "
+                      "repetir, chame o Iago."),
+    # 🆕 10/12 (D21): o card que NASCE na etapa avisa sozinho, com teto.
+    "teto_nascimento": ("operador", "Avise o cliente pela conversa, ou mova o "
+                                    "card de novo para a etapa."),
+}
+
+
+# 🆕 10/12 (preventivo 6, dele): *"coloque um ícone de interrogação com breves
+# comentários explicando ao operador em caso desses erros"*. O "?" da caixa
+# mostra ISTO — por que acontece, em uma ou duas frases. Mora aqui, junto da
+# classificação, para a tela só mostrar.
+_PORQUE = {
+    "sem_canal": ("O aviso sai pelo WhatsApp do atendimento. Quando o número "
+                  "cai (celular sem internet, restrição do WhatsApp), nada sai "
+                  "até reconectar pelo QR."),
+    "ficha": ("Para montar o aviso, o MoviZap lê a OS no FPSL, que busca no "
+              "Harmonit. Quando o Harmonit demora, a leitura falha; costuma "
+              "voltar em minutos."),
+    "telefone": ("O aviso vai para o telefone de contato da OS; sem ele, para o "
+                 "do cadastro do cliente. O número precisa de DDD (e do 9, se "
+                 "for celular)."),
+    "dado_da_os": ("A mensagem desta etapa usa um dado que vem da OS (como o "
+                   "termo ou a placa). Sem esse dado a frase sairia com um "
+                   "buraco, por isso não sai."),
+    "texto_vazio": ("O texto de cada etapa é escrito em Configurações › "
+                    "Disparos Operação; vazio, não há o que enviar."),
+    "texto_da_etapa": ("O texto de cada etapa é escrito em Configurações › "
+                       "Disparos Operação; uma variável que não existe não tem "
+                       "de onde tirar o valor."),
+    "envio": ("O WhatsApp às vezes recusa um envio quando a conexão oscila. O "
+              "sistema confere se o canal segue conectado e tenta mais uma vez; "
+              "se repetir, para, para não disparar em massa."),
+    "operador_texto": "A mensagem precisa ter texto e caber em 2.000 caracteres.",
+    "desligado_agora": ("Alguém desligou o aviso desta etapa em Disparos "
+                        "Operação; desligado, nada é enviado."),
+    "teto_nascimento": ("Quando a OS nasce numa etapa com aviso, o aviso sai "
+                        "sozinho. Muitos cards nascendo no mesmo minuto param o "
+                        "aviso automático, para não disparar em massa."),
+}
+
+
+def _sem_pergunta(causa: str, motivo: str, **extra) -> dict:
+    """Saída sem pergunta, com a causa e quem resolve. `desligado` não passa
+    por aqui: não é erro de ninguém."""
+    quem, como = _COMO.get(causa, ("iago", "Chame o Iago."))
+    return {"pergunta": False, "motivo": motivo, "causa": causa,
+            "quem_resolve": quem, "como": como,
+            "porque": _PORQUE.get(causa, ""), **extra}
+
+
+# ===========================================================================
+# "TENTAR DE NOVO" QUANDO O FPSL NÃO RESPONDE (10/12, preventivo 2)
+# ---------------------------------------------------------------------------
+# 🔵 Dele: *"respeitando tempos e com limites seguros de tentativas, e então
+# avisar-me"*. Por MOVIMENTO (passagem): no máximo `TENTATIVAS_MAX`, com
+# `INTERVALO_TENTATIVA_S` entre elas; passou do limite, não tenta mais e o
+# Iago é avisado. Memória do processo (reiniciar zera — aceitável).
+# ===========================================================================
+TENTATIVAS_MAX = 3
+INTERVALO_TENTATIVA_S = 20
+_TENTATIVAS: dict[int, list[float]] = {}
+
+
+def pode_tentar_preparar(passagem_id: int) -> dict:
+    """`{"pode": bool, "espera_s": int, "restam": int}`. Só CONSULTA."""
+    agora = time.monotonic()
+    feitas = _TENTATIVAS.get(int(passagem_id), [])
+    restam = max(0, TENTATIVAS_MAX - len(feitas))
+    if not restam:
+        return {"pode": False, "espera_s": 0, "restam": 0}
+    if feitas and agora - feitas[-1] < INTERVALO_TENTATIVA_S:
+        return {"pode": False, "restam": restam,
+                "espera_s": int(INTERVALO_TENTATIVA_S - (agora - feitas[-1])) + 1}
+    return {"pode": True, "espera_s": 0, "restam": restam}
+
+
+def registrar_tentativa(passagem_id: int) -> int:
+    """Conta uma tentativa e devolve quantas RESTAM."""
+    feitas = _TENTATIVAS.setdefault(int(passagem_id), [])
+    feitas.append(time.monotonic())
+    return max(0, TENTATIVAS_MAX - len(feitas))
+
+
+PREFIXO_AVISO_IAGO = "aviso_disparo_etapa:"
+SILENCIO_AVISO_IAGO_MIN = 60
+
+
+def avisar_iago(causa: str, motivo: str, numero_os: int,
+                situacao_id: int) -> bool:
+    """Manda ao número de aviso, NA HORA, o que impediu o aviso ao cliente.
+
+    🚨 NÃO É CHAMADA PELO `preparar_da_etapa` (que não fala com ninguém): quem
+    chama é o `passagem.mover` e a rota do envio, depois do resultado.
+    ⚠️ UM POR CAUSA POR HORA: dez cards movidos com o FPSL fora viram um
+    aviso, não dez. ⚠️ CANAL CAÍDO NÃO AVISA POR ELE MESMO (não chegaria; o
+    vigia `canal_surdo` já cobre). Nunca levanta. Devolve se o aviso saiu.
+    """
+    if causa == "sem_canal":
+        return False
+    try:
+        numero = (settings.canal_aviso_numero or "").strip()
+        if not numero:
+            log.warning("aviso do disparo: MOVIZAP_CANAL_AVISO_NUMERO vazio")
+            return False
+        agora = datetime.now(timezone.utc)
+        chave = f"{PREFIXO_AVISO_IAGO}{causa}"
+        ultimo = banco.um("SELECT valor FROM config WHERE chave = %s", (chave,))
+        if ultimo and ultimo.get("valor"):
+            antes = datetime.fromisoformat(ultimo["valor"])
+            if (agora - antes) < timedelta(minutes=SILENCIO_AVISO_IAGO_MIN):
+                return False
+        from . import evolution  # tardio, como na trava de disparo
+        texto = (f"MoviZap - aviso ao cliente não saiu\n\nOS {numero_os}, etapa "
+                 f"{situacao_id}: {motivo}\n\n(próximo aviso desta causa só "
+                 f"daqui a {SILENCIO_AVISO_IAGO_MIN} min)")
+        evolution.enviar_texto(settings.evolution_instancia, numero, texto)
+        banco.executar(
+            """INSERT INTO config (chave, valor, descricao, atualizado_em)
+               VALUES (%s, %s, 'disparo da etapa: ultimo aviso ao Iago', now())
+               ON CONFLICT (chave) DO UPDATE
+                  SET valor = EXCLUDED.valor, atualizado_em = now()""",
+            (chave, agora.isoformat()))
+        return True
+    except Exception:  # noqa: BLE001
+        log.exception("aviso do disparo: nao consegui avisar (causa %s)", causa)
+        return False
+
+
+def _contexto(numero_os: int, ficha: dict, rastreio) -> dict:
+    """O que as variáveis da mensagem leem — UM lugar só, para o aviso de
+    verdade (`preparar_da_etapa`) e a conferência prévia (`checar_aviso`)
+    nunca divergirem."""
+    return {
+        # 🆕 10/12: a ficha não traz razão (ver `_razao_do_cliente`); o
+        # cadastro dá.
+        "contato_nome": (ficha.get("cliente") or ficha.get("cliente_nome")
+                         or _razao_do_cliente(ficha.get("cliente_id"))),
+        # 🆕 04/12: a fantasia do cadastro, para a saudação (ver
+        # `nome_do_cumprimento`). ⚠️ Vem do NOSSO banco, pelo `harmonit_id` --
+        # a ficha da OS não traz fantasia.
+        "contato_fantasia": _fantasia_do_cliente(ficha.get("cliente_id")),
+        "numero_os": numero_os,
+        "rastreio": rastreio,
+        "descricao": ficha.get("descricao"),
+        "tipo_solicitacao": ficha.get("produto_descricao"),
+    }
+
+
+# ===========================================================================
+# O AVISO VAI FALHAR? — antes de mover (10/12, preventivo 5)
+# ---------------------------------------------------------------------------
+# 🔵 Aprovado por ele: o selo ao ABRIR o card quando o aviso ao cliente vai
+# falhar (sem telefone, ou sem um dado que alguma etapa LIGADA usa), e "sem
+# termo" no quadro. Usa as MESMAS regras do aviso de verdade (`telefone_da_os`
+# e `_resolver` com o `_contexto`) — só que contra a ficha que a tela JÁ leu:
+# nenhuma ida a mais ao Harmonit.
+# ⚠️ Variável que não existe no texto NÃO entra aqui: desde o preventivo 1 ela
+# é recusada ao salvar; texto antigo assim é do Iago, não do card.
+# ===========================================================================
+def checar_aviso(numero_os: int, ficha: dict) -> dict:
+    from . import campo_etapa
+    ligadas = [e for e in todos() if e["ativo"] and (e["texto"] or "").strip()]
+    if not ligadas:
+        return {"vai_falhar": False, "telefone": None, "etapas": []}
+    destino = telefone_da_os(ficha or {})
+    telefone = None
+    if not destino["telefone"]:
+        telefone = {"motivo": destino.get("motivo")
+                    or "a OS não tem telefone do cliente, nem o cadastro",
+                    "porque": _PORQUE["telefone"]}
+    rastreio = (campo_etapa.atuais(numero_os).get("rastreio") or {}).get("valor")
+    ctx = _contexto(numero_os, ficha or {}, rastreio)
+    etapas = []
+    for e in ligadas:
+        sid = int(e["situacao_id"])
+        _, faltando = _resolver(e["texto"], ctx, OPCIONAIS_POR_ETAPA.get(sid, frozenset()))
+        dados = sorted({c for c in faltando if c in VARIAVEIS})
+        if dados:
+            etapas.append({"situacao_id": sid, "nome": e.get("nome"), "faltando": dados})
+    return {"vai_falhar": bool(telefone or etapas), "telefone": telefone,
+            "etapas": etapas, "porque_dado": _PORQUE["dado_da_os"]}
+
+
+def etapas_que_exigem_termo() -> list[int]:
+    """As etapas LIGADAS cujo texto usa `{{Termo}}` como OBRIGATÓRIO (fora as
+    `OPCIONAIS_POR_ETAPA`) — é delas que o selo "sem termo" do quadro fala."""
+    return sorted(
+        int(e["situacao_id"]) for e in todos()
+        if e["ativo"] and "{{Termo}}" in (e["texto"] or "")
+        and "{{Termo}}" not in OPCIONAIS_POR_ETAPA.get(int(e["situacao_id"]), frozenset()))
+
+
 def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     """Monta a mensagem da etapa e **não envia nada**. Devolve o que mostrar.
 
@@ -468,8 +760,7 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     if not canal:
         log.warning("disparo da etapa %s: nenhum canal de atendimento conectado",
                     situacao_id)
-        return {"pergunta": False,
-                "motivo": "sem canal de atendimento conectado"}
+        return _sem_pergunta("sem_canal", "sem canal de atendimento conectado")
 
     from . import campo_etapa, fpsl_ponte
     try:
@@ -477,7 +768,7 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     except Exception as e:  # noqa: BLE001
         log.warning("disparo da etapa %s: nao li a OS %s: %s",
                     situacao_id, numero_os, e)
-        return {"pergunta": False, "motivo": f"não consegui ler a OS: {e}"}
+        return _sem_pergunta("ficha", f"não consegui ler a OS: {e}")
 
     destino = telefone_da_os(ficha)
     if not destino["telefone"]:
@@ -485,25 +776,17 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
         # 🔵 *"se faltar o + ou ddi ou ddd ou digitos, informar na caixa"*. O
         # `numero_bruto` vai junto para a caixa poder mostrar o que está na OS
         # -- quem vai corrigir precisa ver o que está errado.
-        return {"pergunta": False,
-                "motivo": destino.get("motivo")
-                          or "a OS não tem telefone do cliente, nem o cadastro",
-                "numero_bruto": destino.get("bruto")}
+        return _sem_pergunta(
+            "telefone",
+            destino.get("motivo")
+            or "a OS não tem telefone do cliente, nem o cadastro",
+            numero_bruto=destino.get("bruto"))
 
     rastreio = (campo_etapa.atuais(numero_os).get("rastreio") or {}).get("valor")
-    texto, faltando = _resolver(conf["texto"], {
-        "contato_nome": ficha.get("cliente") or ficha.get("cliente_nome"),
-        # 🆕 04/12: a fantasia do cadastro, para a saudação (ver
-        # `nome_do_cumprimento`). ⚠️ Vem do NOSSO banco, pelo `harmonit_id` --
-        # a ficha da OS não traz fantasia.
-        "contato_fantasia": _fantasia_do_cliente(ficha.get("cliente_id")),
-        "numero_os": numero_os,
-        "rastreio": rastreio,
-        "descricao": ficha.get("descricao"),
-        "tipo_solicitacao": ficha.get("produto_descricao"),
-    }, OPCIONAIS_POR_ETAPA.get(int(situacao_id), frozenset()))
+    texto, faltando = _resolver(conf["texto"], _contexto(numero_os, ficha, rastreio),
+                                OPCIONAIS_POR_ETAPA.get(int(situacao_id), frozenset()))
     if not texto:
-        return {"pergunta": False, "motivo": "a mensagem ficou vazia"}
+        return _sem_pergunta("texto_vazio", "a mensagem ficou vazia")
 
     # 🚨 CHAVE SEM VALOR BARRA O ENVIO (04/12), e é o que fecha as quatro
     # classes de defeito de uma vez. Até aqui a chave virava vazio e a frase
@@ -514,11 +797,20 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     # mas a opção de mandar frase furada não é oferecida.
     if faltando:
         quais = ", ".join(sorted(set(faltando)))
-        return {"pergunta": False,
-                "motivo": (f"a mensagem desta etapa usa {quais}, e a OS "
-                           f"{numero_os} não tem esse dado. Não enviei — "
-                           "corrija a OS ou fale com o cliente pela conversa."),
-                "chaves_sem_valor": sorted(set(faltando))}
+        motivo = (f"a mensagem desta etapa usa {quais}, e a OS "
+                  f"{numero_os} não tem esse dado. Não enviei — "
+                  "corrija a OS ou fale com o cliente pela conversa.")
+        # 🆕 10/12: variável que NÃO EXISTE é texto da etapa errado (Iago);
+        # variável que existe e veio vazia é dado da OS (operador).
+        if any(c not in VARIAVEIS for c in faltando):
+            return _sem_pergunta("texto_da_etapa", motivo,
+                                 chaves_sem_valor=sorted(set(faltando)))
+        r = _sem_pergunta("dado_da_os", motivo,
+                          chaves_sem_valor=sorted(set(faltando)))
+        r["quem_resolve"] = "operador"
+        r["como"] = (f"Complete na OS {numero_os}: {quais}. Depois mova de "
+                     "novo, ou fale com o cliente pela conversa.")
+        return r
 
     # ⚠️ RASTREIO VAZIO NÃO BARRA, MAS SE DIZ (ver `VARIAVEIS_OPCIONAIS`): a
     # frase vai sem o código, e quem envia precisa saber que vai assim.
@@ -533,6 +825,93 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
             "destinatario": destino["de_onde"], "motivo": None,
             "avisos": avisos}
 
+
+# ===========================================================================
+# MOVER EM GRUPO (10/12, dele) — UMA mensagem por cliente, com as OS e placas
+# ---------------------------------------------------------------------------
+# 🔵 *"mover tickets em grupo a partir do filtro de número de termo ou cliente e
+# a mensagem enviada ser somente referente ao grupo, mas informando as placas e
+# OS envolvidas"*. Mesmas regras do card sozinho (desligado, canal, ficha,
+# telefone, chave sem valor), só que agrupadas pelo TELEFONE de destino: o que
+# vai para o mesmo número vira UMA mensagem. 🚨 Não envia nada, como o
+# `preparar_da_etapa`; quem envia é `mover_grupo`, depois do clique.
+# ===========================================================================
+def preparar_do_grupo(numeros: list[int], situacao_id: int) -> dict:
+    """`{"motivo", "grupos": [...], "fora": [...]}`. `fora` = as OS que não
+    entram em mensagem nenhuma (ficha não lida, sem telefone), com a causa."""
+    conf = da_etapa(situacao_id)
+    if not conf or not conf["ativo"] or not (conf["texto"] or "").strip():
+        return {"motivo": "desligado", "grupos": [], "fora": []}
+    canal = _canal_de_atendimento()
+    if not canal:
+        return {"motivo": None, "fora": [],
+                "grupos": [{**_sem_pergunta("sem_canal", "sem canal de atendimento conectado"),
+                            "numeros": list(numeros), "itens": []}]}
+
+    from . import campo_etapa, fpsl_ponte
+    por_telefone: dict[str, dict] = {}
+    fora: list[dict] = []
+    for numero in numeros:
+        try:
+            ficha = fpsl_ponte.ficha_da_os(numero)
+        except Exception as e:  # noqa: BLE001
+            fora.append({"numero_os": numero,
+                         **_sem_pergunta("ficha", f"não consegui ler a OS: {e}")})
+            continue
+        destino = telefone_da_os(ficha)
+        if not destino["telefone"]:
+            fora.append({"numero_os": numero, **_sem_pergunta(
+                "telefone", destino.get("motivo")
+                or "a OS não tem telefone do cliente, nem o cadastro",
+                numero_bruto=destino.get("bruto"))})
+            continue
+        g = por_telefone.setdefault(destino["telefone"], {
+            "destino": destino, "primeira": (numero, ficha), "itens": []})
+        g["itens"].append({"numero_os": numero, **_da_descricao(ficha.get("descricao")),
+                           "tipo": ficha.get("produto_descricao") or ""})
+
+    grupos = []
+    for telefone_, g in por_telefone.items():
+        numero1, ficha1 = g["primeira"]
+        rastreio = (campo_etapa.atuais(numero1).get("rastreio") or {}).get("valor")
+        ctx = {**_contexto(numero1, ficha1, rastreio), "grupo_itens": g["itens"]}
+        texto, faltando = _resolver(conf["texto"], ctx,
+                                    OPCIONAIS_POR_ETAPA.get(int(situacao_id), frozenset()))
+        base = {"numeros": [i["numero_os"] for i in g["itens"]],
+                "itens": [{"numero_os": i["numero_os"], "placa": i["placa"]} for i in g["itens"]],
+                "telefone": telefone_, "destinatario": g["destino"]["de_onde"]}
+        if not texto:
+            grupos.append({**base, **_sem_pergunta("texto_vazio", "a mensagem ficou vazia")})
+            continue
+        if faltando:
+            quais = ", ".join(sorted(set(faltando)))
+            sem = sorted({i["numero_os"] for i in g["itens"]
+                          for chave, campo in (("{{Termo}}", "termo"), ("{{Serviço Técnico}}", "servico"),
+                                               ("{{Veículo e Placa}}", "placa"), ("{{Tipo de Solicitação}}", "tipo"))
+                          if chave in faltando and not str(i.get(campo) or "").strip()})
+            onde = f"a OS {', '.join(map(str, sem))}" if sem else "o grupo"
+            motivo = (f"a mensagem desta etapa usa {quais}, e {onde} não tem esse "
+                      "dado. Não enviei — corrija a OS ou fale com o cliente pela conversa.")
+            if any(c not in VARIAVEIS for c in faltando):
+                grupos.append({**base, **_sem_pergunta("texto_da_etapa", motivo)})
+                continue
+            r = _sem_pergunta("dado_da_os", motivo, chaves_sem_valor=sorted(set(faltando)))
+            r["quem_resolve"] = "operador"
+            r["como"] = (f"Complete na OS: {quais}. Depois mova o card dela, ou "
+                         "fale com o cliente pela conversa.")
+            grupos.append({**base, **r})
+            continue
+        grupos.append({**base, "pergunta": True, "situacao_id": int(situacao_id),
+                       "texto": texto, "motivo": None})
+    return {"motivo": None, "grupos": grupos, "fora": fora}
+
+
+def _falha_envio(causa: str, motivo: str, como: str | None = None) -> dict:
+    """🆕 10/12: a falha DEPOIS do clique em Enviar, com quem resolve."""
+    quem, padrao = _COMO.get(causa, ("operador" if como else "iago", "Chame o Iago."))
+    return {"enviou": False, "motivo": motivo, "causa": causa,
+            "quem_resolve": quem, "como": como or padrao,
+            "porque": _PORQUE.get(causa, "")}
 
 def enviar_preparado(numero_os: int, situacao_id: int, texto: str,
                      atendente_id: int | None = None) -> dict:
@@ -558,10 +937,9 @@ def enviar_preparado(numero_os: int, situacao_id: int, texto: str,
     """
     limpo = (texto or "").strip()
     if not limpo:
-        return {"enviou": False, "motivo": "a mensagem está vazia"}
+        return _falha_envio("operador_texto", "a mensagem está vazia", "Escreva a mensagem antes de enviar.")
     if len(limpo) > TETO_TEXTO:
-        return {"enviou": False,
-                "motivo": f"a mensagem passa de {TETO_TEXTO} caracteres"}
+        return _falha_envio("operador_texto", f"a mensagem passa de {TETO_TEXTO} caracteres", f"Encurte a mensagem para até {TETO_TEXTO} caracteres.")
     # 🚨 Nenhuma chave crua sai daqui, nem por edição do operador: ele pode ter
     # colado `{{...}}` na caixa, e o cliente não tem o que fazer com a chave.
     if re.search(r"\{\{[^}]*\}\}", limpo):
@@ -569,33 +947,105 @@ def enviar_preparado(numero_os: int, situacao_id: int, texto: str,
 
     conf = da_etapa(situacao_id)
     if not conf or not conf["ativo"]:
-        return {"enviou": False, "motivo": "o disparo desta etapa está desligado"}
+        return _falha_envio("desligado_agora", "o disparo desta etapa está desligado", "O disparo desta etapa foi desligado agora; nada foi enviado.")
 
     canal = _canal_de_atendimento()
     if not canal:
-        return {"enviou": False, "motivo": "sem canal de atendimento conectado"}
+        return _falha_envio("sem_canal", "sem canal de atendimento conectado")
 
     from . import fpsl_ponte
     try:
         ficha = fpsl_ponte.ficha_da_os(numero_os)
     except Exception as e:  # noqa: BLE001
-        return {"enviou": False, "motivo": f"não consegui ler a OS: {e}"}
+        return _falha_envio("ficha", f"não consegui ler a OS: {e}")
     destino = telefone_da_os(ficha)
     if not destino["telefone"]:
-        return {"enviou": False,
-                "motivo": "a OS não tem telefone do cliente, nem o cadastro"}
+        return _falha_envio("telefone", "a OS não tem telefone do cliente, nem o cadastro")
 
     from . import conversas
+    tentou_de_novo = False
     try:
         r = conversas.iniciar_conversa(canal["id"], destino["telefone"], limpo,
                                        atendente_id)
     except Exception as e:  # noqa: BLE001
         log.warning("disparo da etapa %s: nao enviei para a OS %s: %s",
                     situacao_id, numero_os, e)
-        return {"enviou": False, "motivo": str(e)}
+        # 🆕 10/12 (preventivo 3, dele): *"avisando na tela e tentando e depois
+        # logo desistindo, para evitar envio em massa por erro coletivo -
+        # importante que antes de tentar novamente, verificar se permanece
+        # conectado"*.
+        decisao = _pode_tentar_envio_de_novo(canal["id"])
+        if decisao is not None:
+            return _falha_envio("envio", str(e), decisao)
+        time.sleep(PAUSA_ANTES_DE_TENTAR_S)
+        try:
+            r = conversas.iniciar_conversa(canal["id"], destino["telefone"], limpo,
+                                           atendente_id)
+            tentou_de_novo = True
+        except Exception as e2:  # noqa: BLE001
+            _FALHAS_DE_ENVIO.append(time.monotonic())
+            log.warning("disparo da etapa %s: 2a tentativa falhou na OS %s: %s",
+                        situacao_id, numero_os, e2)
+            return _falha_envio(
+                "envio", str(e2),
+                "O WhatsApp recusou duas vezes. Conferi que o canal segue "
+                "conectado e tentei de novo depois de alguns segundos; desisti "
+                "para não insistir. Chame o Iago.")
 
-    log.info("disparo da etapa %s enviado para a OS %s por %s (conversa %s)",
-             situacao_id, numero_os, atendente_id, (r or {}).get("conversa_id"))
+    # 🚨 10/12: `iniciar_conversa` RECUSA sem levantar (`ok: False`): número sem
+    # WhatsApp, trava de ritmo, número inválido. Antes daqui não se olhava o
+    # `ok`, e o card dizia "aviso enviado" sem nada ter saído (4 vezes, medido).
+    if not (r or {}).get("ok"):
+        motivo = (r or {}).get("motivo") or "o WhatsApp não aceitou o envio"
+        if (r or {}).get("sem_whatsapp"):
+            return _falha_envio("telefone", f"o número do cliente não tem WhatsApp: {motivo}")
+        if (r or {}).get("trava_disparo"):
+            return _falha_envio("trava_ritmo", motivo,
+                                "A trava de ritmo segurou este envio. Espere um pouco e "
+                                "use \"Tentar de novo\", ou fale com o cliente pela conversa.")
+        return _falha_envio("envio", motivo)
+    log.info("disparo da etapa %s enviado para a OS %s por %s (conversa %s%s)",
+             situacao_id, numero_os, atendente_id, (r or {}).get("conversa_id"),
+             ", na 2a tentativa" if tentou_de_novo else "")
     return {"enviou": True, "motivo": None, "telefone": destino["telefone"],
-            "destinatario": destino["de_onde"],
+            "destinatario": destino["de_onde"], "tentou_de_novo": tentou_de_novo,
             "conversa_id": (r or {}).get("conversa_id"), "texto": limpo}
+
+
+# ===========================================================================
+# NOVA TENTATIVA DE ENVIO (10/12, preventivo 3)
+# ---------------------------------------------------------------------------
+# UMA tentativa a mais, e só quando: (1) o canal segue CONECTADO (`open` no
+# Evolution — conferido na hora, não suposto); (2) não há ERRO COLETIVO, isto
+# é, menos de `TETO_FALHAS_COLETIVAS` recusas do WhatsApp nos últimos
+# `JANELA_COLETIVA_S` — várias recusas seguidas são o canal ou a conta, e
+# insistir viraria envio em massa.
+# ⚠️ Memória do PROCESSO: reiniciar zera a contagem, e isso é aceitável (o
+# reinício leva segundos; a janela é de 10 min).
+# ===========================================================================
+PAUSA_ANTES_DE_TENTAR_S = 5
+JANELA_COLETIVA_S = 600
+TETO_FALHAS_COLETIVAS = 3
+_FALHAS_DE_ENVIO: list[float] = []
+
+
+def _pode_tentar_envio_de_novo(canal_id: int) -> str | None:
+    """`None` = pode tentar de novo; texto = por que NÃO (vai na tela)."""
+    agora = time.monotonic()
+    _FALHAS_DE_ENVIO.append(agora)
+    _FALHAS_DE_ENVIO[:] = [t for t in _FALHAS_DE_ENVIO if agora - t < JANELA_COLETIVA_S]
+    if len(_FALHAS_DE_ENVIO) >= TETO_FALHAS_COLETIVAS:
+        return (f"O WhatsApp recusou {len(_FALHAS_DE_ENVIO)} envios nos últimos "
+                f"{JANELA_COLETIVA_S // 60} minutos. Para não disparar em massa, "
+                "NÃO tentei de novo. Chame o Iago.")
+    try:
+        from . import evolution
+        linha = banco.um("SELECT instancia FROM canal WHERE id = %s", (canal_id,))
+        estado = evolution.estado((linha or {}).get("instancia") or "")
+    except Exception as e:  # noqa: BLE001
+        log.warning("disparo da etapa: nao consegui conferir a conexao: %s", e)
+        estado = "desconhecido"
+    if estado != "open":
+        return ("O WhatsApp do atendimento não está conectado agora "
+                f"({estado}), então NÃO tentei de novo. Chame o Iago.")
+    return None

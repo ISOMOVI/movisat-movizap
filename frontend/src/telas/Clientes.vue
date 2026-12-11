@@ -116,7 +116,6 @@ onMounted(carregar)
         <h1>Clientes</h1>
         <AjudaDaTela>Sincronizados do Harmonit a cada 12 h, ou criados aqui. A busca entende nome, documento e telefone.</AjudaDaTela>
       </div>
-      <span class="chip chip--codigo chip--acento">CAD_1.1</span>
     </header>
 
     <section class="cartao">

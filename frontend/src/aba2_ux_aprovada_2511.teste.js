@@ -185,7 +185,7 @@ describe('os quadros de ação', () => {
     expect(texto).toContain('Desfazer')
     /* A nota de cada ação é o que ele pediu: *"informações sobre cada"*. */
     expect(texto).toContain('Não move nada')
-    expect(texto).toContain('sem comprovante nem dispensa fica para trás')
+    expect(texto).toContain('sem recibo nem dispensa fica para trás')
     expect(texto).toContain('Devolve todos os artefatos à Movimentação')
     /* Toda ação tem nome E nota — quadro sem nota é o botão de antes. */
     const quadros = d.findAll('.acao')
@@ -258,6 +258,6 @@ describe('o rodapé numa faixa só', () => {
     const tela = await abrirATela()
     const d = await abrirOCardDa(tela, 'Validação')
     expect(d.find('.card__rodape').text())
-      .toContain('comprovante ou dispensa')
+      .toContain('recibo ou dispensa')
   })
 })

@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (automacao, banco, bitrix, cadastro, ia, midia as midia_mod,
-               telefone as tel)
+               rebaixar_midia, telefone as tel)
 
 log = logging.getLogger("movizap.conversas")
 
@@ -698,7 +698,8 @@ def _marcar_edicao_cifrada(cur, id_alvo: str, quando) -> str:
 
 
 def _gravar_mensagem(cur, evento: dict, corpo: dict,
-                     depois: list | None = None) -> str:
+                     depois: list | None = None,
+                     sem_arquivo: list | None = None) -> str:
     """`depois` recolhe as conversas que devem ser olhadas pela automação.
 
     🚨 ERA UMA LISTA DE MÓDULO, E ISSO ERA UMA CORRIDA (achado na auditoria de
@@ -805,6 +806,11 @@ def _gravar_mensagem(cur, evento: dict, corpo: dict,
             if midia_id:
                 cur.execute("UPDATE mensagem SET midia_id = %s WHERE id = %s",
                             (midia_id, nova["id"]))
+        elif (not de_mim and sem_arquivo is not None
+              and tipo in ("imagem", "audio", "video", "documento", "figurinha")):
+            # 🆕 10/12: a Evolution às vezes manda a mídia SEM `base64` (um PDF
+            # de 1,9 MB, duas vezes). Anota; o lote busca depois, fora daqui.
+            sem_arquivo.append(evento["id_externo"])
 
     # A atividade avança mesmo em reentrega: a conversa continua viva.
     cur.execute(
@@ -999,13 +1005,14 @@ def processar_pendentes(limite: int = 500) -> dict:
               "exclusoes": 0, "ignorados": 0, "erros": 0, "boas_vindas": 0}
     # Local, por execução: duas execuções simultâneas não se atrapalham.
     a_olhar: list[int] = []
+    sem_arquivo: list[str] = []   # 🆕 10/12: mídia do cliente sem `base64`
 
     for evento in pendentes:
         corpo = evento["payload"] or {}
         try:
             with banco.cursor() as cur:
                 if evento["evento"] in ("messages.upsert", "send.message"):
-                    nota = _gravar_mensagem(cur, evento, corpo, a_olhar)
+                    nota = _gravar_mensagem(cur, evento, corpo, a_olhar, sem_arquivo)
                     contas["mensagens"] += 1
                 elif evento["evento"] == "messages.update":
                     nota = _atualizar_entrega(cur, evento, corpo)
@@ -1054,6 +1061,13 @@ def processar_pendentes(limite: int = 500) -> dict:
                 "UPDATE webhook_evento SET erro = %s WHERE id = %s",
                 (f"{e.__class__.__name__}: {e}"[:500], evento["id"]))
 
+    # 🆕 10/12: mídia do cliente que chegou sem arquivo -> busca na Evolution
+    # (só leitura), FORA da transação: é HTTP. Uma falha não derruba o lote.
+    if sem_arquivo:
+        try:
+            contas["midia_buscada"] = rebaixar_midia.buscar_agora(sem_arquivo)
+        except Exception:                                     # noqa: BLE001
+            log.exception("busca das mídias sem arquivo falhou: %s", sem_arquivo)
     if contas["lidos"]:
         log.info("processados %(lidos)s eventos: %(mensagens)s mensagens, "
                  "%(entregas)s entregas, %(ignorados)s ignorados, %(erros)s erros",

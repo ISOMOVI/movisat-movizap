@@ -303,7 +303,9 @@ describe('Finalizar Chamado', () => {
     await finalizar(dlg).trigger('click')
     expect(estado.postado).toEqual([])
     expect(dlg.find('.desfecho__pergunta').text()).toContain('Resolvido')
-    expect(dlg.find('.desfecho__pergunta').text()).toContain('Não resolvido')
+    // 🆕 10/12 (F14): na Operação o "Não resolvido" virou "Gerar OS"
+    expect(dlg.find('.desfecho__pergunta').text()).toContain('Gerar OS')
+    expect(dlg.find('.desfecho__pergunta').text()).not.toContain('Não resolvido')
   })
 
   it('🔵 "Resolvido" grava o desfecho resolvido', async () => {
@@ -318,14 +320,18 @@ describe('Finalizar Chamado', () => {
     expect(corpo).toEqual({ desfecho: 'resolvido' })
   })
 
-  it('🔵 "Não resolvido" grava virou_os', async () => {
+  /* 🆕 10/12 (F14), dele: *"ao invés de perguntar se virou OS, trazer [...]
+     'Gerar OS'"*. O botão ABRE o modal e não grava nada: o `virou_os` é o
+     servidor que grava, quando a OS nasce (`chamado_gera_os.gerar`). */
+  it('🔵 "Gerar OS" abre o modal das etapas do FPSL e não grava desfecho', async () => {
     const tela = await montar()
     const dlg = await abrirOChamado(tela)
     await finalizar(dlg).trigger('click')
     await dlg.findAll('.desfecho__pergunta button')
-      .find((b) => b.text() === 'Não resolvido').trigger('click')
+      .find((b) => b.text() === 'Gerar OS').trigger('click')
     await flushPromises()
-    expect(estado.postado[0][1]).toEqual({ desfecho: 'virou_os' })
+    expect(estado.postado.filter(([c]) => c.endsWith('/finalizar'))).toEqual([])
+    expect(document.body.querySelector('.modal--gerar-os')).not.toBeNull()
   })
 
   it('🚨 NADA escreve no ERP: nenhum POST vai para a rota de mover OS', async () => {

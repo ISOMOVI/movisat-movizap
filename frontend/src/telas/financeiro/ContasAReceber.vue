@@ -18,7 +18,7 @@ import { fpsl } from '../../api/fpsl.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import GavetaFin from './GavetaFin.vue'
 import GradeFin from './GradeFin.vue'
-import { baixarCsv, competenciaAtual, dataBr, isoCurto, num, porNome, reais, textoDoErro } from './formatos.js'
+import { baixarCsv, competenciaAtual, dataBr, din, isoCurto, num, porNome, quando, reais, textoDoErro } from './formatos.js'
 
 const SIT_TAG = { ATIVO: ['chip--ok', 'ATIVO'], INATIVO: ['chip--erro', 'INATIVO'] }
 const PLACA_TAG = {
@@ -34,9 +34,10 @@ const competencia = ref(competenciaAtual())
 const msg = ref('')
 const msgErro = ref(false)
 const achados = ref(null)            // a busca ampla do servidor
-const prefatura = ref(null)
-const erroTotais = ref('')
 const contratos = ref([])
+/* 🔵 10/12, dele: "abre só com os ativos ... flag ocultar inativos". Ligada, o
+   servidor manda só os contratos ATIVOS (menos dado e menos tempo). */
+const ocultarInativos = ref(true)
 const carregandoGrade = ref(true)
 const erroGrade = ref('')
 const fila = ref([])
@@ -83,41 +84,15 @@ function qs(extra = {}) {
 }
 function aviso(texto, erro) { msg.value = texto; msgErro.value = !!erro }
 
-/* ── os totais do topo: total E cobertura, sempre juntos ── */
-function rs(v) {
-  if (v === null || v === undefined || v === '') return '—'
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/\./g, '').replace(',', '.'))
-  return isNaN(n) ? 'R$ ' + v : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-}
-const totais = computed(() => {
-  const pre = prefatura.value
-  if (!pre) return []
-  const t = pre.totais || {}, f = pre.faturado || {}, ft = (f.lido && f.totais) || {}
-  const cob = t.cobertura === null || t.cobertura === undefined ? null : Math.round(t.cobertura * 100)
-  return [
-    ['Mensalidade do contrato', rs(t.total), `${t.com_valor ?? '—'} de ${t.placas ?? '—'} placas com preço${cob === null ? '' : ' · ' + cob + '%'}`],
-    ['Cobrado no Harmonit', rs(ft.mensalidade), `${ft.clientes ?? 0} cliente(s)`],
-    ['Recebido', rs(ft.recebido), ''],
-    ['Em aberto', rs(ft.em_aberto), t.clientes_em_uso_sem_faturar ? t.clientes_em_uso_sem_faturar + ' em uso sem cobrança' : ''],
-  ]
-})
-
-async function carregarPrefatura() {
-  try {
-    prefatura.value = await fpsl.get('car/prefatura?' + qs())
-    erroTotais.value = ''
-  } catch (e) {
-    prefatura.value = null
-    erroTotais.value = 'Não deu para somar: ' + textoDoErro(e)
-  }
-}
+/* 🔵 10/12, dele: saiu o bloco de totais do topo ("Mensalidade do contrato ·
+   Cobrado no Harmonit · Recebido · Em aberto"). A tela é a carteira por cliente. */
 
 /* ── a grade: por CLIENTE ── */
 function agruparPorCliente(lista) {
   const m = new Map()
   for (const c of lista || []) {
     if (!m.has(c.cnpj)) {
-      m.set(c.cnpj, { cnpj: c.cnpj, nome: c.nome || c.cnpj, contratos: [], ativos: 0,
+      m.set(c.cnpj, { cnpj: c.cnpj, nome: c.nome || c.cnpj, fantasia: c.fantasia || '', contratos: [], ativos: 0,
         placas_ativas: 0, placas_sem_valor: 0, valor: 0, divergencias: 0, empresas: new Set() })
     }
     const g = m.get(c.cnpj)
@@ -137,12 +112,10 @@ const COLUNAS = [
   { rotulo: 'Cliente', largura: '34%', forte: true, valor: (g) => String(g.nome || '').trim() },
   { rotulo: 'CNPJ/CPF', largura: '18%', num: true, valor: (g) => g.cnpj },
   { rotulo: 'Contratos', largura: '10%', num: true, valor: (g) => g.contratos.length },
-  { rotulo: 'Placas ativas', largura: '12%', num: true, valor: (g) => g.placas_ativas },
+  { rotulo: 'Ativos', largura: '12%', num: true, valor: (g) => g.placas_ativas },
   { rotulo: 'Valor mensal', largura: '16%', num: true, valor: (g) => reais(g.valor) },
 ]
 const FILTROS = [
-  { chave: 'situacao', rotulo: 'Situação', tipo: 'select', opcoes: [['ATIVO', 'Com contrato ativo'], ['INATIVO', 'Só contrato inativo']],
-    testar: (g, v) => (v === 'ATIVO') === (g.ativos > 0) },
   { chave: 'sem_valor', rotulo: 'Placa sem preço', tipo: 'select', opcoes: [['sim', 'Com placa sem preço']],
     testar: (g) => g.placas_sem_valor > 0 },
   { chave: 'divergencia', rotulo: 'Divergência', tipo: 'select', opcoes: [['sim', 'Com divergência']],
@@ -156,12 +129,13 @@ const ORDENS = [
   { rotulo: 'Maior valor mensal', comparar: (a, b) => b.valor - a.valor },
   { rotulo: 'Cliente (A→Z)', comparar: (a, b) => porNome(a.nome, b.nome) },
 ]
-const textoDe = (g) => [g.nome, g.cnpj, g.contratos.map((c) => c.numero).join(' ')].join(' ')
+/* 🔵 10/12: o nome FANTASIA entra na busca (o servidor manda `fantasia`). */
+const textoDe = (g) => [g.nome, g.fantasia, g.cnpj, g.contratos.map((c) => c.numero).join(' ')].join(' ')
 
 async function carregarGrid() {
   carregandoGrade.value = true
   try {
-    const d = await fpsl.get('car/clientes?' + qs())
+    const d = await fpsl.get('car/clientes?' + qs(ocultarInativos.value ? { situacao: 'ATIVO' } : {}))
     contratos.value = d.contratos || []
     erroGrade.value = ''
   } catch (e) {
@@ -208,14 +182,21 @@ async function lerMeses(cnpj, meses) {
   return Promise.all(meses.map((mes) => fpsl.get(`car/cliente/${encodeURIComponent(cnpj)}?competencia=${mes}`)
     .then((d) => ({ mes, t: (d && d.totais) || null }), () => ({ mes, t: null }))))
 }
+/* 🔵 10/12 (C1, mockup 1 aprovado): a ficha abre na aba Competência. O Resumo
+   por período continua, como a última aba, e só lê quando é aberto. */
 function abrirCliente(g) {
   achados.value = null
   inventario.value = null
+  resumo.value = null
+  c1.value = null
+  termosC1.value = null
+  termoAberto.value = null
   gaveta.value = { tipo: 'cliente', g, titulo: String(g.nome || '').trim(), sub: g.cnpj }
-  abaCliente.value = 'resumo'
   resDe.value = competencia.value
   resAte.value = competencia.value
-  verResumo()
+  compCliente.value = competencia.value
+  c1Pagina.value = 1
+  trocarAbaCliente('competencia')
 }
 /* 🔵 "limite de 90 dias no filtro": três competências, no máximo, na tela */
 async function verResumo() {
@@ -241,8 +222,13 @@ async function exportarCliente() {
 function celulaResumo(t, k) { return t ? (k === 'total' ? reais(t[k]) : (t[k] ?? '—')) : '—' }
 
 /* ── a ficha do contrato: as linhas do mês E a linha do tempo do preço ── */
+/* 🔵 10/12, dele: "ao clicar em abrir não dá pra voltar, só se fechar". O
+   contrato aberto da ficha do cliente guarda de onde veio (`de`), e o "Voltar"
+   da gaveta devolve a ficha na mesma aba. */
 async function abrirContrato(termoId) {
-  gaveta.value = { tipo: 'contrato', termoId, titulo: 'Contrato', sub: '' }
+  const g = gaveta.value
+  const de = g && g.tipo === 'cliente' ? { ...g, aba: abaCliente.value } : (g && g.de) || null
+  gaveta.value = { tipo: 'contrato', termoId, titulo: 'Contrato', sub: '', de }
   contrato.value = null
   erroContrato.value = ''
   msgAcao.value = ''
@@ -254,12 +240,19 @@ async function lerContrato(termoId) {
     const d = await fpsl.get(`car/termo/${termoId}?` + qs())
     contrato.value = d
     const ct = d.contrato
-    gaveta.value = { tipo: 'contrato', termoId,
+    gaveta.value = { tipo: 'contrato', termoId, de: (gaveta.value && gaveta.value.de) || null,
       titulo: 'Termo ' + ((ct && ct.numero) || d.termo_id),
       sub: (ct && ct.cliente ? (ct.cliente.nome || ct.cliente.cnpj) : d.cnpj) + ' · competência ' + d.competencia }
   } catch (e) {
     erroContrato.value = 'Não deu para abrir: ' + textoDoErro(e)
   }
+}
+function voltarGaveta() {
+  const de = gaveta.value && gaveta.value.de
+  if (!de) return
+  const { aba, ...ficha } = de
+  gaveta.value = ficha
+  trocarAbaCliente(aba || 'resumo')
 }
 function tagDaSituacao(s) { return SIT_TAG[s] || ['chip--acento', s] }
 function tagDaPlaca(s) { return PLACA_TAG[s] || ['chip--acento', s || '—'] }
@@ -282,7 +275,7 @@ async function acao(qual) {
     await lerContrato(termoId)
     msgAcao.value = 'Gravado como evento ' + d.evento_id + ' por ' + d.por + '.'
     msgAcaoErro.value = false
-    carregarPrefatura(); carregarFila()
+    carregarFila()
   } catch (e) { msgAcao.value = 'Erro: ' + textoDoErro(e); msgAcaoErro.value = true }
 }
 async function anular(eventoId) {
@@ -295,7 +288,7 @@ async function anular(eventoId) {
     await lerContrato(termoId)
     msgAcao.value = 'Anulado pelo evento ' + d.evento_id + '.'
     msgAcaoErro.value = false
-    carregarPrefatura(); carregarFila()
+    carregarFila()
   } catch (e) { msgAcao.value = 'Erro: ' + textoDoErro(e); msgAcaoErro.value = true }
 }
 
@@ -325,7 +318,6 @@ async function atualizarEspelho() {
     msgEspelho.value = `${d.lidos} lançamentos lidos, ${d.gravadas} gravados` +
       (d.falhas && d.falhas.length ? ` · ${d.falhas.length} falha(s) de leitura` : '')
     await carregarEspelho()
-    await carregarPrefatura()
   } catch (e) {
     msgEspelho.value = 'Não deu para atualizar: ' + textoDoErro(e); msgEspelhoErro.value = true
     await carregarEspelho()
@@ -373,7 +365,7 @@ async function exportarPrefatura() {
 }
 
 function recarregarTudo() {
-  carregarPrefatura(); carregarGrid(); carregarFila(); carregarEspelho()
+  carregarGrid(); carregarFila(); carregarEspelho()
 }
 
 /* ── 🆕 09/12: o INVENTÁRIO de cobrança do cliente (pend. 5) ──────────────────
@@ -401,6 +393,138 @@ async function lerInventario() {
 function trocarAbaCliente(a) {
   abaCliente.value = a
   if (a === 'inventario') { inventario.value = null; lerInventario() }
+  if (a === 'resumo' && !resumo.value) verResumo()
+  if (a === 'competencia' && !c1.value) lerCompetencia()
+  if (a === 'contratos' && !termosC1.value) lerTermos()
+}
+
+/* ── 🆕 10/12 (C1): o CLIENTE do Financeiro, mockups 1 e 2 aprovados ─────────
+   🔵 Dele: *"mockups aprovados ... é para hoje"* (pontos 4 e 5 do texto do
+   Financeiro). A regra mora no FPSL (`painel/c1_cliente_1012.py`): o valor é
+   o da planilha, o "cobrar" padrão é o da pré-fatura e a marcação à mão vale da
+   competência em diante, com quem e quando. A tela só mostra e marca. */
+const c1 = ref(null)
+const erroC1 = ref('')
+const msgC1 = ref('')
+const compCliente = ref('')
+const c1Contrato = ref('')
+const c1Placa = ref('')
+const c1OcultarInativas = ref(true)
+const c1PorPagina = ref(10)
+const c1Pagina = ref(1)
+const POR_PAGINA = [[10, '10'], [25, '25'], [50, '50'], [100, '100'], [0, 'Todos']]
+const TOM = { ok: 'chip--ok', aviso: 'chip--aviso' }
+
+function cnpjDaFicha() { return gaveta.value && gaveta.value.g ? gaveta.value.g.cnpj : '' }
+async function lerCompetencia() {
+  const cnpj = cnpjDaFicha()
+  if (!cnpj) return
+  erroC1.value = ''
+  msgC1.value = ''
+  try {
+    c1.value = await fpsl.get(`car/cliente-1012/${encodeURIComponent(cnpj)}?competencia=${compCliente.value}`)
+  } catch (e) {
+    erroC1.value = 'Não deu para carregar: ' + textoDoErro(e)
+  }
+}
+function mudarCompetenciaCliente() {
+  c1Pagina.value = 1
+  lerCompetencia()
+  if (termoAberto.value) abrirTermo(termoAberto.value.linha, true)
+}
+const c1Filtradas = computed(() => {
+  const ls = (c1.value && c1.value.placas) || []
+  const q = c1Placa.value.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  return ls.filter((l) => (!c1OcultarInativas.value || l.dentro)
+    && (!c1Contrato.value || String(l.termo || '') === c1Contrato.value)
+    && (!q || String(l.placa || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(q)))
+})
+const c1DaPagina = computed(() => {
+  const n = c1PorPagina.value
+  if (!n) return c1Filtradas.value
+  const i = (c1Pagina.value - 1) * n
+  return c1Filtradas.value.slice(i, i + n)
+})
+const c1Faixa = computed(() => {
+  const t = c1Filtradas.value.length
+  if (!t) return '0 placas'
+  const n = c1PorPagina.value || t
+  const de = (c1Pagina.value - 1) * n + 1
+  return `${de}–${Math.min(de + n - 1, t)} de ${t} placas`
+})
+const c1Paginas = computed(() => (c1PorPagina.value ? Math.max(1, Math.ceil(c1Filtradas.value.length / c1PorPagina.value)) : 1))
+function filtrarC1() { c1Pagina.value = 1 }
+function porPaginaC1(n) { c1PorPagina.value = n; c1Pagina.value = 1 }
+function sinal(n, s) { return n ? s + n : '0' }
+function textoMarcacao(l) {
+  const estadoTxt = l.cobrar ? 'ligado' : 'desligado'
+  const m = l.marcacao
+  return m ? `${estadoTxt} · ${m.por} · ${quando(m.em)}` : `${estadoTxt} · ${l.fonte}`
+}
+const mesOuTraco = (c) => (c ? (String(c).startsWith('termo') ? c : mesBr(c)) : '—')
+
+async function marcarCobrar(l, ligado, alvo) {
+  const cnpj = cnpjDaFicha()
+  msgC1.value = ''
+  try {
+    const d = await fpsl.post(`car/cliente-1012/${encodeURIComponent(cnpj)}/cobrar`, {
+      numero: l.numero, placa_chave: l.placa_chave, item: l.item, cobrar: ligado,
+      competencia: compCliente.value })
+    const novo = d.linha || {}
+    for (const lista of [c1.value && c1.value.placas, termoAberto.value && termoAberto.value.dados && termoAberto.value.dados.placas]) {
+      for (const x of lista || []) {
+        if (x.numero === l.numero && x.placa_chave === l.placa_chave && x.item === l.item) {
+          Object.assign(x, { cobrar: novo.cobrar, marcacao: novo.marcacao, dentro: novo.dentro ?? x.dentro })
+        }
+      }
+    }
+    if (c1.value && d.resumo) c1.value.resumo = d.resumo
+  } catch (e) {
+    if (alvo) alvo.checked = !ligado
+    msgC1.value = 'Não deu para marcar ' + l.placa + ': ' + textoDoErro(e)
+  }
+}
+
+/* a aba Termos (mockup 2): a lista do FPSL (tipo, par MOVISAT/INSTITUTO,
+   placas contadas uma vez); sem ela, os contratos que a grade já trouxe. */
+const termosC1 = ref(null)
+const termoAberto = ref(null)        // { linha, dados, erro }
+async function lerTermos() {
+  const cnpj = cnpjDaFicha()
+  if (!cnpj) return
+  try {
+    termosC1.value = await fpsl.get(`car/cliente-1012/${encodeURIComponent(cnpj)}/termos`)
+  } catch { termosC1.value = { termos: null } }
+}
+const linhasTermos = computed(() => {
+  const doFpsl = termosC1.value && termosC1.value.termos
+  if (doFpsl) return doFpsl
+  const g = gaveta.value && gaveta.value.g
+  return ((g && g.contratos) || []).map((c) => ({ termo_id: c.termo_id, numero: c.numero, empresa: c.empresa,
+    tipo: null, situacao: c.situacao, divergencia: c.divergencia, placas: c.placas_ativas || 0,
+    par_de: null, par_numero: null }))
+})
+const SIT_TERMO = { ATIVO: 'Ativo', INATIVO: 'Inativo' }
+async function abrirTermo(t, reler = false) {
+  if (!reler && termoAberto.value && termoAberto.value.linha.termo_id === t.termo_id && termoAberto.value.dados) {
+    termoAberto.value = null
+    return
+  }
+  termoAberto.value = { linha: t, dados: null, erro: '' }
+  try {
+    const d = await fpsl.get(`car/cliente-1012/${encodeURIComponent(cnpjDaFicha())}/termos/${t.termo_id}?competencia=${compCliente.value}`)
+    termoAberto.value = { linha: t, dados: d, erro: '' }
+  } catch (e) {
+    termoAberto.value = { linha: t, dados: null, erro: 'Não deu para abrir: ' + textoDoErro(e) }
+  }
+}
+function juntar(ls) {
+  const a = (ls || []).map(String)
+  return a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : (a[0] || '')
+}
+function tituloDoTermo(ta) {
+  const d = ta.dados || ta.linha
+  return ['Termo ' + d.numero, d.empresa, d.tipo].filter(Boolean).join(' · ')
 }
 async function desfazerPareamento(cnpj, placa) {
   msgInv.value = ''
@@ -472,9 +596,8 @@ onMounted(recarregarTudo)
     <header class="tela__cabecalho">
       <h1>Contas a Receber</h1>
       <AjudaDaTela>
-        A pré-fatura da competência por cliente: o que o contrato cobra, o que o
-        Harmonit cobrou, o recebido e o em aberto. Os contratos e as ações de
-        preço ficam na ficha do cliente.
+        Consultar e levantar as contas a receber por cliente na competência.
+        Os contratos, as ações de preço e o inventário ficam na ficha do cliente.
       </AjudaDaTela>
       <span class="car__espaco"></span>
       <label class="car__campo car__campo--linha">
@@ -506,20 +629,6 @@ onMounted(recarregarTudo)
               @click="abrirContrato(t.id || t.termo_id)">Termo {{ t.numero || t.id }}</button>
     </p>
 
-    <section class="cartao">
-      <div class="cartao__corpo">
-        <p v-if="erroTotais" class="apagado">{{ erroTotais }}</p>
-        <p v-else-if="!totais.length" class="apagado">Carregando…</p>
-        <div v-else class="car__totais">
-          <div v-for="t in totais" :key="t[0]">
-            <div class="car__rotulo">{{ t[0] }}</div>
-            <div class="car__grande">{{ t[1] }}</div>
-            <div class="apagado pequeno">{{ t[2] }}</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <GradeFin
       ref="grade"
       :colunas="COLUNAS"
@@ -527,20 +636,29 @@ onMounted(recarregarTudo)
       :filtros="FILTROS"
       :ordens="ORDENS"
       :texto="textoDe"
-      placeholder="Cliente, CNPJ, placa, número do termo ou ID em uso"
+      placeholder="Cliente, nome fantasia, CNPJ, placa, número do termo ou ID em uso"
       rotulo-total="clientes"
       :carregando="carregandoGrade"
       :erro="erroGrade"
       @abrir="abrirCliente"
       @sem-resultado="procurarNoServidor"
-    />
+    >
+      <template #cabecalho-acao>
+        <label class="car__ocultar">
+          <input v-model="ocultarInativos" type="checkbox" name="ocultarInativos" @change="carregarGrid" />
+          Ocultar inativos
+        </label>
+      </template>
+    </GradeFin>
 
     <!-- a ficha: cliente (Resumo | Contratos) ou contrato -->
     <GavetaFin
       :aberta="!!gaveta"
       :titulo="gaveta ? gaveta.titulo : ''"
       :sub="gaveta ? gaveta.sub : ''"
-      :abas="gaveta && gaveta.tipo === 'cliente' ? [{ id: 'resumo', rotulo: 'Resumo' }, { id: 'contratos', rotulo: 'Contratos' }, { id: 'inventario', rotulo: 'Inventário' }] : []"
+      :voltar="gaveta && gaveta.de ? gaveta.de.titulo : ''"
+      @voltar="voltarGaveta"
+      :abas="gaveta && gaveta.tipo === 'cliente' ? [{ id: 'competencia', rotulo: 'Competência' }, { id: 'contratos', rotulo: 'Termos' }, { id: 'inventario', rotulo: 'Inventário' }, { id: 'resumo', rotulo: 'Resumo' }] : []"
       :aba="abaCliente"
       @update:aba="trocarAbaCliente"
       @fechar="gaveta = null"
@@ -571,6 +689,98 @@ onMounted(recarregarTudo)
                 </tbody>
               </table>
             </div>
+          </div>
+        </section>
+        <!-- 🆕 10/12 (C1, mockup 1): a competência do cliente -->
+        <section v-else-if="abaCliente === 'competencia'" class="cartao">
+          <div class="cartao__corpo">
+            <div class="car__c1-controles">
+              <label class="car__campo">Competência
+                <input v-model="compCliente" type="month" name="c1Competencia" @change="mudarCompetenciaCliente" /></label>
+              <label class="car__campo">Contrato
+                <select v-model="c1Contrato" class="car__select" name="c1Contrato" @change="filtrarC1">
+                  <option value="">Todos</option>
+                  <option v-for="n in (c1 && c1.contratos) || []" :key="n" :value="n">{{ n }}</option>
+                </select></label>
+              <label class="car__campo">Placa
+                <input v-model="c1Placa" type="search" name="c1Placa" placeholder="Buscar placa" @input="filtrarC1" /></label>
+              <label class="car__ocultar">
+                <input v-model="c1OcultarInativas" type="checkbox" name="c1OcultarInativas" @change="filtrarC1" />
+                Ocultar inativos
+              </label>
+            </div>
+            <p v-if="erroC1" class="aviso aviso--erro">{{ erroC1 }}</p>
+            <p v-else-if="!c1" class="apagado">Carregando…</p>
+            <template v-else>
+              <p v-if="msgC1" class="aviso aviso--erro">{{ msgC1 }}</p>
+              <div class="car__rolo">
+                <table class="tabela car__c1-resumo">
+                  <thead>
+                    <tr>
+                      <th>Saldo líquido de placas (termos)</th>
+                      <th>Entraram em {{ mesBr(c1.competencia) }}</th>
+                      <th>Saíram em {{ mesBr(c1.competencia) }}</th>
+                      <th>Com "cobrar" ligado</th>
+                      <th>Valor mensal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="car__c1-num">{{ c1.resumo.saldo_liquido }}</td>
+                      <td class="car__c1-num car__c1-mais">{{ sinal(c1.resumo.entraram, '+') }}</td>
+                      <td class="car__c1-num car__c1-menos">{{ sinal(c1.resumo.sairam, '−') }}</td>
+                      <td class="car__c1-num">{{ c1.resumo.com_cobrar }}</td>
+                      <td class="car__c1-num">{{ din(c1.resumo.valor) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <h3 class="car__titulo">Placas da competência</h3>
+              <div class="car__rolo">
+                <table class="tabela" data-grade="placas-c1">
+                  <thead>
+                    <tr>
+                      <th>Placa</th><th>Termo</th><th>Situação</th><th>Entrou</th><th>Saiu</th>
+                      <th>Cobrar</th><th>Flag</th><th class="car__num">Valor mensal</th><th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="l in c1DaPagina" :key="l.origem + '|' + l.numero + '|' + l.placa_chave + '|' + l.item + '|' + l.id">
+                      <td class="mono"><strong>{{ l.placa }}</strong></td>
+                      <td>{{ l.termo || '—' }}</td>
+                      <td><span class="chip" :class="TOM[l.tom]">{{ l.situacao }}</span></td>
+                      <td>{{ mesOuTraco(l.entrou) }}</td>
+                      <td>{{ mesOuTraco(l.saiu) }}</td>
+                      <td>
+                        <input type="checkbox" class="car__c1-cobrar" :checked="l.cobrar" :disabled="!c1.marcacao_disponivel"
+                               :aria-label="'Cobrar ' + l.placa" @change="marcarCobrar(l, $event.target.checked, $event.target)" />
+                      </td>
+                      <td class="car__c1-flag">{{ textoMarcacao(l) }}</td>
+                      <td class="car__num">{{ din(l.valor) }}</td>
+                      <td>
+                        <button v-if="l.termo_id" type="button" class="botao botao--contorno botao--pequeno"
+                                @click="abrirContrato(l.termo_id)">Abrir</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="car__c1-paginas">
+                <span>{{ c1Faixa }}</span>
+                <span v-if="c1Paginas > 1" class="car__c1-nav">
+                  <button type="button" class="botao botao--contorno botao--pequeno" aria-label="Página anterior"
+                          :disabled="c1Pagina <= 1" @click="c1Pagina--">‹</button>
+                  {{ c1Pagina }} / {{ c1Paginas }}
+                  <button type="button" class="botao botao--contorno botao--pequeno" aria-label="Próxima página"
+                          :disabled="c1Pagina >= c1Paginas" @click="c1Pagina++">›</button>
+                </span>
+                <span class="car__c1-por">
+                  Por página
+                  <button v-for="[n, r] in POR_PAGINA" :key="n" type="button" class="car__c1-pagina"
+                          :class="{ 'car__c1-pagina--ativa': c1PorPagina === n }" @click="porPaginaC1(n)">{{ r }}</button>
+                </span>
+              </div>
+            </template>
           </div>
         </section>
         <section v-else-if="abaCliente === 'inventario'" class="cartao">
@@ -642,26 +852,105 @@ onMounted(recarregarTudo)
             </template>
           </div>
         </section>
-        <section v-else class="cartao car__rolo">
-          <table class="tabela">
-            <thead>
-              <tr>
-                <th>Termo</th><th>Empresa</th><th>Situação</th><th class="car__num">Placas</th>
-                <th class="car__num">Sem preço</th><th class="car__num">Valor mensal</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in gaveta.g.contratos" :key="c.termo_id">
-                <td class="car__forte">{{ c.numero || '—' }}</td>
-                <td>{{ c.empresa || '' }}</td>
-                <td>{{ c.situacao || '' }}{{ c.divergencia ? ' · divergência' : '' }}</td>
-                <td class="car__num">{{ c.placas_ativas || 0 }}</td>
-                <td class="car__num">{{ c.placas_sem_valor || 0 }}</td>
-                <td class="car__num">{{ reais(c.valor_mensal_total) }}</td>
-                <td><button type="button" class="botao botao--contorno botao--pequeno" @click="abrirContrato(c.termo_id)">Abrir</button></td>
-              </tr>
-            </tbody>
-          </table>
+        <!-- 🆕 10/12 (C1, mockup 2): os termos do cliente; o termo abre AQUI,
+             com "Voltar aos termos", e "Preço e ações" leva às ações de preço -->
+        <section v-else class="cartao">
+          <div class="car__rolo">
+            <table class="tabela" data-grade="termos-c1">
+              <thead>
+                <tr>
+                  <th>Termo</th><th>Empresa</th><th>Tipo</th><th>Situação</th><th class="car__num">Placas</th>
+                  <th>Divergência</th><th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in linhasTermos" :key="c.termo_id"
+                    :class="{ 'car__termo-aberto': termoAberto && termoAberto.linha.termo_id === c.termo_id }">
+                  <td class="car__forte">{{ c.numero || '—' }}</td>
+                  <td>{{ c.empresa || '' }}</td>
+                  <td>{{ c.tipo || '—' }}</td>
+                  <td>{{ SIT_TERMO[c.situacao] || c.situacao || '—' }}</td>
+                  <td class="car__num">{{ c.placas }}</td>
+                  <!-- 🔵 10/12, dele: dizer QUAIS divergências na própria linha -->
+                  <td>
+                    <span v-if="c.par_de" class="apagado">Par do {{ c.par_numero }} MOVISAT: as mesmas placas, contadas uma vez</span>
+                    <span v-else-if="c.divergencia" class="car__termo-div">{{ c.divergencia }}</span>
+                    <span v-else class="apagado">—</span>
+                  </td>
+                  <td>
+                    <button type="button" class="botao botao--contorno botao--pequeno" @click="abrirTermo(c)">
+                      {{ termoAberto && termoAberto.linha.termo_id === c.termo_id && termoAberto.dados ? 'Fechar' : 'Abrir' }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <section v-if="termoAberto" class="car__termo-detalhe" aria-label="Termo aberto">
+            <div class="car__termo-topo">
+              <h3 class="car__titulo">{{ tituloDoTermo(termoAberto) }}</h3>
+              <div class="car__acoes">
+                <button type="button" class="botao botao--contorno botao--pequeno"
+                        @click="abrirContrato(termoAberto.linha.termo_id)">Preço e ações</button>
+                <button type="button" class="botao botao--contorno botao--pequeno" @click="termoAberto = null">
+                  <i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar aos termos
+                </button>
+              </div>
+            </div>
+            <p v-if="termoAberto.erro" class="aviso aviso--erro">{{ termoAberto.erro }}</p>
+            <p v-else-if="!termoAberto.dados" class="apagado">Carregando…</p>
+            <template v-else>
+              <p v-if="termoAberto.dados.par_de" class="apagado pequeno">
+                Par do {{ termoAberto.dados.par_numero }} MOVISAT: as mesmas placas, contadas uma vez
+              </p>
+              <div class="car__rolo">
+                <table class="tabela car__c1-resumo">
+                  <thead>
+                    <tr>
+                      <th>Entraram por este termo</th><th>Saíram por termos seguintes</th>
+                      <th>Saldo líquido</th><th>Valor mensal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="car__c1-num">{{ termoAberto.dados.entraram }}</td>
+                      <td class="car__c1-num">
+                        {{ termoAberto.dados.sairam }}<span v-if="termoAberto.dados.sairam_por.length" class="car__c1-por-termo">
+                          ({{ juntar(termoAberto.dados.sairam_por) }})</span>
+                      </td>
+                      <td class="car__c1-num">{{ termoAberto.dados.saldo }}</td>
+                      <td class="car__c1-num">{{ din(termoAberto.dados.valor) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="car__rolo">
+                <table class="tabela" data-grade="placas-termo">
+                  <thead>
+                    <tr>
+                      <th>Placa</th><th>Situação</th><th>Entrou</th><th>Saiu (termo)</th>
+                      <th>Cobrar</th><th>Flag</th><th class="car__num">Valor mensal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(l, i) in termoAberto.dados.placas" :key="i">
+                      <td class="mono"><strong>{{ l.placa }}</strong></td>
+                      <td><span class="chip" :class="TOM[l.tom]">{{ l.situacao }}</span></td>
+                      <td>{{ mesOuTraco(l.entrou) }}</td>
+                      <td>{{ l.saiu_termo || '—' }}</td>
+                      <td>
+                        <input type="checkbox" class="car__c1-cobrar" :checked="l.cobrar"
+                               :disabled="!(c1 && c1.marcacao_disponivel)" :aria-label="'Cobrar ' + l.placa"
+                               @change="marcarCobrar(l, $event.target.checked, $event.target)" />
+                      </td>
+                      <td class="car__c1-flag">{{ textoMarcacao(l) }}</td>
+                      <td class="car__num">{{ din(l.valor) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </section>
         </section>
       </template>
 
@@ -973,9 +1262,10 @@ onMounted(recarregarTudo)
 }
 .car__menu button:hover { background: var(--superficie-2); }
 .car__achados { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2); }
-.car__totais { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--e-4); align-items: start; }
 .car__rotulo { font-size: var(--txt-xs); font-weight: var(--peso-forte); text-transform: uppercase; letter-spacing: .03em; color: var(--texto-fraco); }
-.car__grande { font-size: var(--txt-2xl); font-weight: var(--peso-forte); font-variant-numeric: tabular-nums; }
+/* 10/12: a flag "Ocultar inativos" no cabeçalho, ao lado de "Valor mensal" */
+.car__ocultar { display: inline-flex; align-items: center; gap: var(--e-1); font-size: var(--txt-xs); font-weight: var(--peso-medio); white-space: nowrap; text-transform: none; letter-spacing: 0; cursor: pointer; }
+.car__divergencia { color: var(--aviso-texto); font-size: var(--txt-xs); }
 .car__num { text-align: right; font-variant-numeric: tabular-nums; }
 .car__forte { font-weight: var(--peso-forte); }
 .car__rolo { overflow-x: auto; }
@@ -985,6 +1275,47 @@ onMounted(recarregarTudo)
 .car__linha { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--e-4); }
 .car__divergencia { margin: 0 var(--e-4) var(--e-4); }
 .car__anulado { opacity: .55; }
+/* 🆕 10/12 (C1): a competência e os termos do cliente */
+.car__c1-controles { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e-3); margin-bottom: var(--e-3); }
+.car__c1-controles .car__select { min-height: var(--altura-toque); }
+.car__c1-controles .car__ocultar { min-height: var(--altura-toque); font-size: var(--txt-sm); }
+.car__c1-resumo { margin-bottom: var(--e-3); }
+.car__c1-resumo th { white-space: nowrap; }
+.car__c1-num { font-size: var(--txt-lg); font-weight: var(--peso-forte); font-variant-numeric: tabular-nums; }
+.car__c1-mais { color: var(--ok-texto); }
+.car__c1-menos { color: var(--erro); }
+.car__c1-cobrar { width: 18px; height: 18px; cursor: pointer; }
+.car__c1-flag { color: var(--texto-fraco); font-size: var(--txt-xs); white-space: nowrap; }
+.car__c1-paginas { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--e-2); margin-top: var(--e-2); color: var(--texto-fraco); font-size: var(--txt-sm); }
+.car__c1-nav { display: inline-flex; align-items: center; gap: var(--e-2); }
+.car__c1-por { display: inline-flex; align-items: center; gap: var(--e-1); }
+.car__c1-pagina {
+  min-width: 40px;
+  min-height: 32px;
+  border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-sm);
+  background: var(--superficie);
+  color: var(--texto);
+  font-size: var(--txt-sm);
+  cursor: pointer;
+}
+.car__c1-pagina--ativa { border-color: var(--acento); background: var(--acento-suave); color: var(--acento); }
+.car__c1-por-termo { font-size: var(--txt-sm); font-weight: var(--peso-medio); color: var(--texto-fraco); }
+.car__termo-aberto { background: var(--acento-suave); }
+.car__termo-div { color: var(--aviso-texto); font-size: var(--txt-xs); }
+.car__termo-detalhe {
+  margin: var(--e-4);
+  padding: var(--e-4);
+  border: var(--borda-fina) solid var(--acento-borda);
+  border-radius: var(--r-md);
+  background: var(--superficie);
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+.car__termo-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e-3); }
+.car__termo-topo .car__titulo { margin: 0; }
+.car__termo-topo .car__acoes { margin-bottom: 0; }
 /* 🆕 09/12: inventário e pareamento */
 .car__inv-conta { margin: var(--e-2) 0 0; color: var(--texto-fraco); font-size: var(--txt-sm); text-align: right; }
 .car__inv-historico { margin-top: var(--e-4); }
