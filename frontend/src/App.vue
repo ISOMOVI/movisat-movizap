@@ -18,6 +18,7 @@ import BarraStatus from './componentes/BarraStatus.vue'
 import BarraCelular from './componentes/BarraCelular.vue'
 import Notificador from './componentes/Notificador.vue'
 import AvisoVersao from './componentes/AvisoVersao.vue'
+import AvisosDeEvento from './componentes/AvisosDeEvento.vue'
 import { autenticado } from './estado/sessao.js'
 
 const rota = useRoute()
@@ -62,6 +63,9 @@ watch(autenticado, (agora) => {
     <Notificador />
     <!-- 🆕 09/12: build novo no ar -> faixa "Recarregar" (não recarrega sozinho). -->
     <AvisoVersao />
+    <!-- 🆕 11/12: aviso de evento (agenda 30 e 5 min antes), canto superior direito,
+         em toda tela. O "Recarregar" fica no canto de baixo: os dois não se cobrem. -->
+    <AvisosDeEvento />
   </div>
 
   <RouterView v-else />

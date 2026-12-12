@@ -217,12 +217,72 @@ def calcular(itens: list[dict]) -> tuple[list[dict], int]:
             raise ValueError(f"quantidade tem de ser positiva na linha {ordem}")
         valor = int((Decimal(preco) * quantidade).quantize(Decimal("1"), ROUND_HALF_UP))
         total += valor
+        # 🆕 11/12 (migração 149): de qual OS é a linha. A tela manda `os`; o
+        # que volta do banco vem como `ordens_os`. Vazio = a regra decide
+        # (`valores_por_os`).
+        bruto = item.get("os") or item.get("ordens_os") or None
+        ordens_da_linha = None
+        if bruto:
+            try:
+                ordens_da_linha = sorted({int(o) for o in bruto})
+            except (TypeError, ValueError):
+                raise ValueError(f"OS inválida na linha {ordem}")
         normalizados.append({
             "ordem": ordem, "servico": servico, "unidade": unidade,
             "preco_unit_centavos": preco, "quantidade": quantidade,
-            "valor_centavos": valor,
+            "valor_centavos": valor, "ordens_os": ordens_da_linha,
         })
     return normalizados, total
+
+
+def conferir_os_das_linhas(linhas: list[dict], ordens: list[int]) -> None:
+    """A OS de uma linha tem de ser uma das OS do orçamento."""
+    do_orcamento = {int(o) for o in (ordens or [])}
+    for l in linhas:
+        fora = [o for o in (l.get("ordens_os") or []) if o not in do_orcamento]
+        if fora:
+            raise ValueError(
+                f"a OS {fora[0]} da linha {l['ordem']} não está entre as OS do orçamento")
+
+
+def valores_por_os(itens: list[dict], ordens) -> dict:
+    """Quanto de PAGAMENTO (serviços) e de KM cabe a cada OS, em centavos.
+
+    Devolve `{"por_os": {numero: {"pagamento": c, "km": c}}}` ou
+    `{"indefinido": frase}` quando não dá para saber -- e aí NADA se grava:
+    repartir no chute é pôr dinheiro na OS errada.
+
+    A regra, linha a linha:
+      · a linha diz as OS dela (`ordens_os`): o valor se reparte igual entre
+        elas, e o centavo que sobra fica com a primeira;
+      · orçamento de UMA OS: tudo nela;
+      · linha de serviço sem OS dita, com quantidade inteira IGUAL ao número de
+        OS (📏 nº 23: "3 x 130" para 3 OS): uma parte para cada;
+      · qualquer outro caso: indefinido.
+    """
+    ordens = [int(o) for o in (ordens or [])]
+    if not ordens:
+        return {"por_os": {}}
+    por_os = {o: {"pagamento": 0, "km": 0} for o in ordens}
+    for l in itens or []:
+        campo = "km" if (l.get("unidade") or "un") == "km" else "pagamento"
+        valor = int(l.get("valor_centavos") or 0)
+        alvo = [int(o) for o in (l.get("ordens_os") or []) if int(o) in por_os]
+        if not alvo:
+            if len(ordens) == 1:
+                alvo = ordens
+            else:
+                quantidade = Decimal(str(l.get("quantidade") or 0))
+                if campo == "pagamento" and quantidade == len(ordens):
+                    alvo = ordens
+                else:
+                    return {"indefinido": (
+                        f"a linha \"{l.get('servico')}\" não diz de qual OS é: "
+                        "escolha a OS de cada linha para gravar o valor")}
+        parte, resto = divmod(valor, len(alvo))
+        for i, o in enumerate(alvo):
+            por_os[o][campo] += parte + (resto if i == 0 else 0)
+    return {"por_os": por_os}
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +385,7 @@ def nome_do_arquivo(numero: int) -> str:
 # ---------------------------------------------------------------------------
 def emitir(*, conversa_id: int, tecnico_contato_id: int, tecnico_nome: str,
            ordens: list[int], itens: list[dict], criado_por: int,
-           enviar_na_conversa=None) -> dict:
+           enviar_na_conversa=None, gravar_na_os=None) -> dict:
     """Gera o PDF, gasta o número e grava — nesta ordem.
 
     `enviar_na_conversa(dados, mime, nome, legenda)` é injetado por quem chama
@@ -339,6 +399,7 @@ def emitir(*, conversa_id: int, tecnico_contato_id: int, tecnico_nome: str,
     documento do lado.
     """
     linhas, total = calcular(itens)
+    conferir_os_das_linhas(linhas, ordens)
 
     with banco.cursor() as cur:
         # `FOR UPDATE` na linha do config: dois operadores emitindo no mesmo
@@ -364,11 +425,13 @@ def emitir(*, conversa_id: int, tecnico_contato_id: int, tecnico_nome: str,
         for item in linhas:
             cur.execute(
                 "INSERT INTO orcamento_item (orcamento_id, ordem, servico, "
-                "    preco_unit_centavos, quantidade, unidade, valor_centavos) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                "    preco_unit_centavos, quantidade, unidade, valor_centavos, "
+                "    ordens_os) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                 (orcamento_id, item["ordem"], item["servico"],
                  item["preco_unit_centavos"], item["quantidade"],
-                 item["unidade"], item["valor_centavos"]))
+                 item["unidade"], item["valor_centavos"],
+                 item.get("ordens_os")))
         cur.execute("UPDATE config SET valor = %s, atualizado_em = now() "
                     " WHERE chave = %s", (str(numero + 1), CHAVE_NUMERO))
         # 🆕 10/12, dele: "alterações e criações geram logs internos sempre".
@@ -394,7 +457,24 @@ def emitir(*, conversa_id: int, tecnico_contato_id: int, tecnico_nome: str,
                                        enviar_na_conversa)
         if resultado["enviado"].get("midia_id"):
             resultado["midia_id"] = resultado["enviado"]["midia_id"]
+    resultado["os"] = _gravar_na_os(gravar_na_os, orcamento_id)
     return resultado
+
+
+def _gravar_na_os(gravar_na_os, orcamento_id: int):
+    """🆕 11/12, dele: *"no ato de salvá-lo já dispara alteração do valor para a
+    OS"*. `gravar_na_os(orcamento_id)` é INJETADO por quem chama (as rotas
+    passam `orcamento_os.gravar`), como o `enviar_na_conversa`: teste não fala
+    com o Harmonit. 🚨 DEPOIS do commit, e a falha não desfaz nem derruba: o
+    orçamento existe, e a OS não atualizada fica dita."""
+    if gravar_na_os is None:
+        return None
+    try:
+        return gravar_na_os(orcamento_id)
+    except Exception as e:  # noqa: BLE001
+        log.exception("orçamento %s: gravar na OS estourou", orcamento_id)
+        return {"ligado": True, "os": [],
+                "motivo": f"não consegui gravar na OS agora ({e.__class__.__name__})"}
 
 
 def _enviar(pdf: bytes, numero: int, orcamento_id: int, enviar_na_conversa) -> dict:
@@ -464,7 +544,11 @@ def _retrato(linhas: list[dict], ordens, total: int) -> dict:
     return {"itens": [{"servico": l["servico"], "unidade": l["unidade"],
                        "preco_unit_centavos": int(l["preco_unit_centavos"]),
                        "quantidade": str(l["quantidade"]),
-                       "valor_centavos": int(l["valor_centavos"])} for l in linhas],
+                       "valor_centavos": int(l["valor_centavos"]),
+                       # 🆕 11/12: só quando a linha diz a OS -- o log antigo
+                       # não tem a chave e continua comparável.
+                       **({"os": [int(o) for o in l["ordens_os"]]}
+                          if l.get("ordens_os") else {})} for l in linhas],
             "ordens_os": [int(o) for o in (ordens or [])],
             "total_centavos": int(total)}
 
@@ -540,7 +624,8 @@ def trava_de_edicao(guardado: dict, quadro=None) -> str | None:
 
 
 def editar(orcamento_id: int, *, itens: list[dict], ordens: list[int], motivo: str,
-           atendente_id: int | None, enviar_na_conversa=None, quadro=None) -> dict:
+           atendente_id: int | None, enviar_na_conversa=None, quadro=None,
+           gravar_na_os=None) -> dict:
     """Troca as linhas/OS, MANTÉM O NÚMERO (versão + 1), loga e reenvia ao técnico.
 
     🚨 A trava é conferida AQUI, no servidor, e não só na tela. 🚨 A gravação é
@@ -562,6 +647,7 @@ def editar(orcamento_id: int, *, itens: list[dict], ordens: list[int], motivo: s
         raise PermissionError(trava)
     linhas, total = calcular(itens)
     ordens = [int(o) for o in (ordens or [])]
+    conferir_os_das_linhas(linhas, ordens)
     antes = _retrato(guardado["itens"], guardado.get("ordens_os"), guardado["total_centavos"])
     depois = _retrato(linhas, ordens, total)
     if antes == depois:
@@ -580,11 +666,13 @@ def editar(orcamento_id: int, *, itens: list[dict], ordens: list[int], motivo: s
         for item in linhas:
             cur.execute(
                 "INSERT INTO orcamento_item (orcamento_id, ordem, servico, "
-                "    preco_unit_centavos, quantidade, unidade, valor_centavos) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                "    preco_unit_centavos, quantidade, unidade, valor_centavos, "
+                "    ordens_os) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                 (orcamento_id, item["ordem"], item["servico"],
                  item["preco_unit_centavos"], item["quantidade"],
-                 item["unidade"], item["valor_centavos"]))
+                 item["unidade"], item["valor_centavos"],
+                 item.get("ordens_os")))
         registrar_log(cur, orcamento_id, "editado", versao=versao, antes=antes,
                       depois=depois, motivo=motivo, atendente_id=atendente_id)
     resultado = {"id": orcamento_id, "numero": guardado["numero"], "versao": versao,
@@ -596,6 +684,7 @@ def editar(orcamento_id: int, *, itens: list[dict], ordens: list[int], motivo: s
                          versao=versao)
         resultado["enviado"] = _enviar(pdf, guardado["numero"], orcamento_id,
                                        enviar_na_conversa)
+    resultado["os"] = _gravar_na_os(gravar_na_os, orcamento_id)
     return resultado
 
 
@@ -692,7 +781,7 @@ def por_id(orcamento_id: int) -> dict | None:
         return None
     linha["itens"] = banco.varios(
         "SELECT ordem, servico, preco_unit_centavos, quantidade, unidade, "
-        "       valor_centavos FROM orcamento_item "
+        "       valor_centavos, ordens_os FROM orcamento_item "
         " WHERE orcamento_id = %s ORDER BY ordem", (orcamento_id,))
     return linha
 

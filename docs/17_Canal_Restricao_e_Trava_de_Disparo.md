@@ -187,3 +187,23 @@ disparos, 0 mensagens de etapa pendentes, 0 eventos sem processar.
 
 - 🚨 `conversas.iniciar_conversa` RECUSA SEM LEVANTAR (`{"ok": False, ...}`: sem WhatsApp, trava de ritmo, número inválido). `disparo_etapa.enviar_preparado` não olhava o `ok` e devolvia "enviou": **4 cards disseram "aviso enviado" sem mensagem** (OS 17189, 17190, 17192 em 03/12; 17192 em 10/12 09:17). Os dublês dos testes devolviam `{"conversa_id": 1}` — o sucesso REAL é `{"ok": True, "conversa_id": ...}` —, por isso nada ficava vermelho. Agora a recusa vira `_falha_envio`: sem WhatsApp → "telefone" (operador corrige); trava de ritmo → `trava_ritmo` (operador espera e usa "Tentar de novo"); o resto → "envio". Teste `tests/teste_envio_recusado_1012.py`. Achado ao mandar de verdade para a Velasco (o telefone da ficha dela, final 8157, não tem WhatsApp).
 - A Evolution às vezes manda a mídia do cliente SEM `message.base64` (um PDF de 1,9 MB duas vezes em 10/12; 8 em 08/12) e o painel gravava a mensagem sem o arquivo, calado. Agora `conversas.processar_pendentes` anota e, DEPOIS do lote e fora da transação, chama `rebaixar_midia.buscar_agora` (`getBase64FromMediaMessage`, só leitura). As 10 foram recuperadas. Teste `tests/teste_midia_sem_base64_1012.py`; o `teste_conversas` tem dublê na borda. Conferir: mídia de entrada com `midia_id IS NULL` nos últimos 7 dias = 0.
+
+## 🆕 11/12/2026 — o vigia do canal só avisa quando não é falta de cliente
+
+🔵 Dele (11/12): *"erros de mensagens para grupos, acho que não precisamos -- se o vigia consegue validar e depois já retorna se for cliente, acho que ambas não precisam chegar a mim - só quando não for de cliente ... não é eliminar a ação, é ter a necessidade de me avisar, sendo que ele já sabe dizer e ver se é ok por motivos de cliente e não de surdez de fato"*.
+
+📏 **O que foi medido no dia:** o vigia mandou 12 mensagens ao WhatsApp dele. 8 eram "saída presa em 'enviada'" de mensagem para GRUPO (as 17 saídas para grupo dos 7 dias anteriores estavam todas em `enviada`: grupo não devolve recibo de entrega neste canal). 4 eram "N min sem entrada" em que o próprio teste de recibo, na mesma mensagem, dizia "o canal ESTÁ ouvindo". 1 era a cópia em alta definição de uma foto que já estava na conversa. O canal esteve saudável o dia todo (0 erro e 0 pendente na fila).
+
+**A regra, em `movizap/canal_vigia_regras.py` (usada por `scripts/canal_surdo.py`):**
+
+| O que mudou | Como |
+|---|---|
+| Saída presa (régua 3) | não olha conversa de grupo (`SQL_PRESAS`, `conversa.grupo_jid IS NULL`) |
+| Prova de que o canal ouve | antes do teste ativo, procura um recibo do APARELHO de quem recebeu (`DELIVERY_ACK`, `READ`, `PLAYED`) chegado nos últimos 15 min (`recibo_recente`). É a mesma prova do teste de 09/12, sem mandar mensagem. 🚨 `SERVER_ACK` NÃO vale como prova passiva: é a resposta do servidor ao nosso envio, e não está medido que pare numa surdez |
+| Canal ouvindo | silêncio (régua 2) e saída presa (régua 3) ficam NO LOG e não vão para o WhatsApp dele (`o_que_ainda_avisa`). Sem recibo recente, o teste ativo roda como antes; recibo voltou, também não avisa (e a marca de repetição é gravada, para o teste não se repetir a cada 10 min) |
+| O que avisa SEMPRE | estado do canal (régua 4), `groupsIgnore` (5), ciclo de erro no log (`r1-ciclo`, a impressão digital da surdez de 30/11), divergência Evolution × painel (6) e toda régua cega |
+| Cópia em alta definição (régua 6) | `associatedChildMessage` só sai da divergência quando a ORIGINAL (`messageAssociation.parentMessageKey`) está no painel (`copias_com_original`). Cópia sem original, ou evento que o painel nem recebeu, continua avisando. 📏 20 em 30 dias (18 foto, 2 vídeo), todas com a original no painel |
+
+🚨 **Nada deixa de ser medido nem de ser escrito no log** (`~/logs/movizap_canal_vigia.log`): muda só quando a mensagem sai para ele.
+⚠️ **Mensagem de botão** (`buttonsMessage`, 10 recebidas em 90 dias, de robôs de outras empresas) não aparece no painel e conta na régua 6. Ele descartou tratar isso em 11/12.
+Provas: `tests/teste_canal_vigia_regras_1112.py` (24). 🚨 Esse teste NÃO grava no banco: a suíte roda contra a produção e o vigia lê as mesmas tabelas a cada 10 min — saída "presa" ou recibo de mentira gravados por teste virariam alerta falso ou prova falsa.

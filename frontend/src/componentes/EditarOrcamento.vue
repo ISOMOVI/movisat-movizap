@@ -13,6 +13,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ErroDeApi } from '../api/cliente.js'
+import OsDaLinha from './OsDaLinha.vue'
+import ResultadoNaOs from './ResultadoNaOs.vue'
 
 const props = defineProps({ orcamentoId: { type: Number, required: true } })
 const emit = defineEmits(['fechar', 'salvo'])
@@ -30,7 +32,9 @@ const catalogo = computed(() => dados.value?.catalogo || [])
 
 function linhaDe(i) {
   return { servico: i.servico, unidade: i.unidade || 'un',
-           preco_unit: i.preco_unit || '', quantidade: i.quantidade || '1' }
+           preco_unit: i.preco_unit || '', quantidade: i.quantidade || '1',
+           /* 🆕 11/12: de qual OS é a linha (migração 149). */
+           os: (i.ordens_os || []).map(Number) }
 }
 
 async function carregar() {
@@ -56,7 +60,7 @@ function trocarServico(l) {
 
 function adicionar() {
   const p = catalogo.value[0] || { servico: '', unidade: 'un' }
-  linhas.value.push({ servico: p.servico, unidade: p.unidade, preco_unit: p.preco_unit || '', quantidade: '1' })
+  linhas.value.push({ servico: p.servico, unidade: p.unidade, preco_unit: p.preco_unit || '', quantidade: '1', os: [] })
 }
 
 function tirar(i) { linhas.value.splice(i, 1) }
@@ -74,7 +78,8 @@ async function salvar() {
   try {
     resultado.value = await api.put(`/api/orcamentos/${props.orcamentoId}`, {
       itens: linhas.value.map((l) => ({ servico: l.servico, unidade: l.unidade,
-                                       preco_unit: l.preco_unit, quantidade: l.quantidade })),
+                                       preco_unit: l.preco_unit, quantidade: l.quantidade,
+                                       os: (l.os || []).filter((o) => ordensLista.value.includes(o)) })),
       ordens: ordensLista.value,
       motivo: motivo.value.trim(),
     })
@@ -86,6 +91,10 @@ async function salvar() {
   } finally {
     salvando.value = false
   }
+}
+
+function aoGravarNaOs(r) {
+  dados.value = { ...dados.value, orcamento: { ...dados.value.orcamento, os_gravacao: r } }
 }
 
 const NOME_DA_ACAO = { criado: 'criado', editado: 'alterado', reenviado: 'reenviado', cancelado: 'cancelado' }
@@ -124,7 +133,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar))
 
         <template v-else>
           <table class="edo__tabela">
-            <thead><tr><th>Serviço</th><th>Preço</th><th>Qtd</th><th></th></tr></thead>
+            <thead><tr><th>Serviço</th><th>Preço</th><th>Qtd</th><th v-if="ordensLista.length > 1">OS da linha</th><th></th></tr></thead>
             <tbody>
               <tr v-for="(l, i) in linhas" :key="i">
                 <td>
@@ -138,6 +147,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar))
                            :aria-label="`Preço da linha ${i + 1}`"></td>
                 <td><input v-model="l.quantidade" class="campo__entrada edo__num" inputmode="decimal"
                            :aria-label="`Quantidade da linha ${i + 1}`"> <span class="apagado">{{ l.unidade }}</span></td>
+                <td v-if="ordensLista.length > 1">
+                  <OsDaLinha v-model="l.os" :ordens="ordensLista" :rotulo="`OS da linha ${i + 1}`" />
+                </td>
                 <td><button class="botao botao--icone botao--fantasma" type="button" aria-label="Tirar a linha"
                             title="Tirar a linha" @click="tirar(i)"><i class="bi bi-trash" aria-hidden="true"></i></button></td>
               </tr>
@@ -148,6 +160,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar))
           <label class="edo__campo">OS (separadas por vírgula)
             <input v-model="ordens" class="campo__entrada" inputmode="numeric">
           </label>
+          <p v-if="dados.escreve_os && ordensLista.length > 1" class="apagado pequeno edo__dica">
+            Ao salvar, o valor de cada linha é gravado na OS marcada nela. Linha em mais de uma OS reparte o valor por igual.
+          </p>
           <label class="edo__campo">Motivo da alteração
             <textarea v-model="motivo" class="campo__entrada" rows="2" maxlength="500"></textarea>
           </label>
@@ -158,6 +173,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar))
           <template v-if="resultado.enviado && !resultado.enviado.ok"> O envio não foi: {{ resultado.enviado.motivo }}</template>
         </p>
         <p v-if="erro" class="aviso aviso--erro">{{ erro }}</p>
+
+        <!-- 🆕 11/12: o que aconteceu com a OS na última gravação, e o
+             "gravar de novo". Vem do que o servidor guardou. -->
+        <ResultadoNaOs :resultado="dados.orcamento.os_gravacao" :orcamento-id="orcamentoId"
+                       @gravado="aoGravarNaOs" />
 
         <div class="edo__acoes">
           <button class="botao botao--contorno" type="button" @click="emit('fechar')">Fechar</button>
@@ -206,6 +226,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar))
 .edo__tabela td { padding: var(--e-1); vertical-align: middle; }
 .edo__num { width: 7em; text-align: right; }
 .edo__mais { align-self: flex-start; }
+.edo__dica { margin: 0; }
 .edo__campo { display: flex; flex-direction: column; gap: var(--e-1); font-size: var(--txt-sm); color: var(--texto-fraco); }
 .edo__acoes { display: flex; justify-content: flex-end; gap: var(--e-2); }
 .edo__historico { border-top: 1px solid var(--borda); padding-top: var(--e-2); }

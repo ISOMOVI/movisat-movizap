@@ -5,9 +5,17 @@ e é ele que roda antes de todo deploy. Um `npm test` que só existe no
 `package.json` seria esquecido na primeira semana, e as 26 asserções de
 `destaque.teste.js` viveriam de boa vontade.
 
-⚠️ PULA SE NÃO HOUVER NODE, em vez de reprovar. A suíte roda em 14 s e precisa
-continuar verde numa máquina sem frontend instalado; travar tudo por falta de
+⚠️ PULA SE NÃO HOUVER NODE, em vez de reprovar. A suíte precisa continuar
+verde numa máquina sem frontend instalado; travar tudo por falta de
 `node_modules` transformaria um teste de apoio em bloqueio.
+
+📏 QUANTO ELA LEVA, medido em 11/12/2026 (133 arquivos, 1.659 testes, VPS de 2
+núcleos): ~305 s no `pool` padrão do vitest e 231 a 250 s em `threads`, que é o
+que o `vite.config.js` usa desde então. Este texto dizia "roda em 14 s" (era
+verdade com 2 arquivos) e o limite abaixo era de 300 s -- na borda: na primeira
+rodada de 11/12 a suíte de JavaScript passou inteira e ESTE teste reprovou por
+tempo. O limite agora é 480 s: folga para a máquina ocupada, sem virar espera
+infinita se o vitest travar.
 """
 import shutil
 import subprocess
@@ -27,7 +35,7 @@ def test_a_suite_de_javascript_passa():
     """`partir` e `marcar` — o destaque da busca, inclusive a parte de XSS."""
     r = subprocess.run(
         ["npm", "test", "--silent"],
-        cwd=FRONTEND, capture_output=True, text=True, timeout=300)
+        cwd=FRONTEND, capture_output=True, text=True, timeout=480)
     saida = (r.stdout or "") + (r.stderr or "")
 
     # 🚨 CÓDIGO DE RETORNO NÃO BASTA: o Vitest sai com 0 quando não encontra

@@ -113,3 +113,25 @@ export function adiarConvite(agora = Date.now()) {
     localStorage.setItem(CHAVE_ADIADO, String(agora + SETE_DIAS_MS))
   } catch { /* sem armazenamento: o convite volta na próxima abertura */ }
 }
+
+/* 🆕 11/12: o balão do AVISO DE EVENTO (agenda 30 e 5 min antes). Só sai com
+   o painel fora de foco -- é o que cobre quem está em outra janela, porque o
+   cartão do canto espera a pessoa voltar. `tag` pela chave do aviso: duas abas
+   abertas não mostram dois. Clicar traz o painel para a frente. */
+export function mostrarBalaoAviso(titulo, corpo, chave) {
+  if (permissao() !== 'granted') return null
+  try {
+    const n = new window.Notification(titulo, {
+      body: corpo || '',
+      tag: `aviso-${chave}`,
+      icon: ICONE,
+    })
+    n.onclick = () => {
+      window.focus()
+      n.close()
+    }
+    return n
+  } catch {
+    return null
+  }
+}

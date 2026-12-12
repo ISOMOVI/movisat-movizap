@@ -84,6 +84,32 @@ def nenhum_card_de_os_sobra_da_suite():
 
 
 # ============================================================================
+# 🆕 11/12 — A TRAVA DE RITMO COMEÇA VAZIA EM CADA TESTE
+# ----------------------------------------------------------------------------
+# 📏 Medido em 11/12 (auditoria da demora da suíte, pedida por ele): a trava de
+# ritmo de envio (`trava_disparo`: 6 envios do número em 10 s, 4 por atendente
+# em 5 s; o excedente ESPERA) guarda a contagem na MEMÓRIA DO PROCESSO. Na
+# rodada inteira os testes de envio vêm em sequência, enchem a janela, e os
+# seguintes dormem de verdade: 8 testes levavam ~9,8 s cada (sozinho, o mesmo
+# teste leva 0,28 s) -- cerca de 75 s da rodada.
+#
+# 🚨 A REGRA NÃO MUDA, e nada aqui a afrouxa em produção: o que se zera é o
+# resto que o teste ANTERIOR deixou na memória deste processo de teste. Os
+# testes da própria trava (`teste_trava_disparo_0812.py`) montam o estado que
+# querem medir dentro do teste, e continuam medindo a espera de verdade.
+# ⚠️ Sem `import` forçado: só mexe se o módulo já foi carregado por alguém.
+# ============================================================================
+@pytest.fixture(autouse=True)
+def a_trava_de_ritmo_comeca_vazia():
+    trava = sys.modules.get("movizap.trava_disparo")
+    if trava is not None:
+        with trava._ritmo_lock:
+            trava._ritmo_atendente.clear()
+            trava._ritmo_conta.clear()
+    yield
+
+
+# ============================================================================
 # 🆕 09/12 (M20) — NENHUMA SENTINELA SOBRA DA RODADA
 # ----------------------------------------------------------------------------
 # 🚨 POR MARCA, NÃO POR CONTAGEM DE LINHAS. A proposta era contar `conversa`,

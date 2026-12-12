@@ -726,6 +726,36 @@ def quadro_do_pagamento() -> dict:
     return quadro
 
 
+def trazer_os_do_pedido(numeros: list[int], *, pedido: str | None = None,
+                        por: str | None = None) -> dict:
+    """🆕 11/12, dele: *"se houver pedido de técnico de OS antes da data corte,
+    consulte apenas ela"*. Pede ao FPSL que traga para o quadro SÓ estas OS,
+    sem olhar a data de corte; as anteriores a ele ficam marcadas e a tela
+    informa. Devolve `{"ok", "os": {numero: no_quadro|sem_valor|fora_do_cache}}`.
+    🚨 Recusa é resposta: FPSL fora do ar devolve `ok: False`, nunca exceção."""
+    return _pagamento("/varrer", {"horas": None,
+                                  "os_do_pedido": [int(n) for n in numeros],
+                                  "pedido": pedido, "por": por})
+
+
+def gravar_valores_de_servico(numero_os: int, pagamento: float, km: float, *,
+                              por: str | None = None, detalhe: str | None = None,
+                              conferir: bool = False) -> dict:
+    """🆕 11/12, dele: *"no ato de salvá-lo já dispara alteração do valor para a
+    OS"*. Pede ao FPSL que ponha na OS do Harmonit o PAGAMENTO DE TECNICO e o KM
+    que o orçamento diz (em REAIS). Lá a rota altera só linha `cobrar: false`,
+    nunca remove, é tudo ou nada, relê para provar, e recusa OS que já entrou
+    em lote. 🚨 Devolve `{"ok": False, "motivo"}` em vez de estourar."""
+    try:
+        return _postar("/api/os/valores-de-servico", {
+            "numero_os": int(numero_os), "pagamento": round(float(pagamento), 2),
+            "km": round(float(km), 2), "por": por, "detalhe": detalhe,
+            "conferir": bool(conferir)})
+    except FpslIndisponivel as e:
+        return {"ok": False, "gravou": False, "numero_os": int(numero_os),
+                "causa": "fpsl", "motivo": str(e)}
+
+
 def _pagamento_get(caminho: str, params: dict | None = None) -> dict:
     try:
         return _pedir("/api/pagamento" + caminho, params or {})

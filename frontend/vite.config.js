@@ -25,6 +25,14 @@ export default defineConfig({
   test: {
     include: ["src/**/*.teste.js"],
     environment: "node",
+    // 🆕 11/12 (auditoria da demora da suíte, pedida por ele): `threads` em vez
+    // do padrão `forks`. 📏 A VPS tem 2 núcleos e o padrão sobe um PROCESSO novo
+    // por arquivo de teste (131 arquivos, 118 com jsdom): medido em 24
+    // arquivos, 53,7 s no padrão contra 34,7 s em threads, com os mesmos 329
+    // testes passando. ⚠️ O ISOLAMENTO POR ARQUIVO CONTINUA (`isolate` segue
+    // ligado): sem ele a rodada cai para 12,6 s e 171 testes reprovam, porque
+    // os testes contam com o ambiente limpo a cada arquivo.
+    pool: "threads",
   },
   server: {
     // Só para `npm run dev`. Em produção quem serve é o FastAPI.

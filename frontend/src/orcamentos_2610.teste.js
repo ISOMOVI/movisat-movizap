@@ -204,19 +204,37 @@ describe('A aba Orçamentos', () => {
     expect(tela.text()).toContain('sem PDF')
   })
 
-  it('o PDF sai pela rota de mídia que já existia, não por rota nova', async () => {
+  it('o PDF sai pela rota de mídia que já existia, e abre em OUTRA ABA', async () => {
+    /* 🔵 11/12, dele: *"abra ele em outra aba no leitor de PDF e não embaixo
+       na mesma tela"*. */
+    const aba = { location: { href: '' }, close: vi.fn() }
+    const abrirJanela = vi.spyOn(window, 'open').mockReturnValue(aba)
     const tela = await montar()
     const abrir = tela.findAll('button').find((b) => b.text().includes('abrir'))
     await abrir.trigger('click')
+    /* 🚨 a aba nasce NO CLIQUE, antes de o PDF chegar: depois do `await` o
+       navegador a bloquearia como pop-up. */
+    expect(abrirJanela).toHaveBeenCalledWith('', '_blank')
     await new Promise((r) => setTimeout(r, 0))
     await tela.vm.$nextTick()
-    /* 🚨 ESTA É A AFIRMAÇÃO QUE IMPORTA: o PDF vem de `/api/midia/{id}/ver`,
-       que já existia e já serve quem tem `ATD_1.2`. Rota nova de PDF seria um
-       segundo caminho para o mesmo arquivo. */
+    /* 🚨 o PDF vem de `/api/midia/{id}/ver`, que já existia e já serve quem
+       tem `ATD_1.2`. Rota nova de PDF seria um segundo caminho. */
     expect(blobs).toContain('/api/midia/8610/ver')
-    /* O visor abre DENTRO da tela: nova aba com blob é bloqueada por
-       bloqueador de pop-up, e o clique pareceria não fazer nada. */
-    expect(tela.find('iframe').exists()).toBe(true)
+    expect(aba.location.href).toBe('blob:orcamento-de-teste')
+    /* o visor embaixo do grid saiu */
+    expect(tela.find('iframe').exists()).toBe(false)
+    expect(tela.text()).not.toContain('Orçamento aberto')
+    abrirJanela.mockRestore()
+  })
+
+  it('aba bloqueada pelo navegador: a tela diz, em vez de ficar muda', async () => {
+    const abrirJanela = vi.spyOn(window, 'open').mockReturnValue(null)
+    const tela = await montar()
+    await tela.findAll('button').find((b) => b.text().includes('abrir')).trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+    await tela.vm.$nextTick()
+    expect(tela.text()).toContain('O navegador bloqueou a nova aba')
+    abrirJanela.mockRestore()
   })
 
   it('o estado vazio diz onde o orçamento nasce', async () => {

@@ -377,10 +377,13 @@ describe('🚨 o corpo do POST do orçamento — o defeito de 26/11', () => {
     expect(corpoDoOrcamento().itens[0].preco_unit).toBe('0')
   })
 
-  it('⚠️ vão só os quatro campos que o servidor declara', async () => {
+  it('⚠️ vão só os campos que o servidor declara', async () => {
+    /* 🆕 11/12: eram quatro; o `ItemDeOrcamento` ganhou `os` (de qual OS é a
+       linha, migração 149) -- salvar o orçamento grava o valor na OS. */
     await emitirCom('1,00', '77,7')
     expect(Object.keys(corpoDoOrcamento().itens[0]).sort())
-      .toEqual(['preco_unit', 'quantidade', 'servico', 'unidade'])
+      .toEqual(['os', 'preco_unit', 'quantidade', 'servico', 'unidade'])
+    expect(corpoDoOrcamento().itens[0].os).toEqual([])
   })
 
   it('a unidade da linha vai junto, senão o PDF imprime "77.7 un"', async () => {

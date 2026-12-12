@@ -90,6 +90,7 @@ const TELAS = {
   'telas/Inicio.vue': 60000,
   'componentes/AvisoDistribuicao.vue': 60000,
   'componentes/Notificador.vue': null,
+  'componentes/AvisosDeEvento.vue': 300000,
 }
 
 describe('as telas que consultam usam repetirVisivel', () => {

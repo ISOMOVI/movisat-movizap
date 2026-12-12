@@ -19,6 +19,10 @@ const carregando = ref(true)
 const salvando = ref(false)
 const erro = ref('')
 const salvo = ref(false)
+/* 🆕 11/12, dele: salvar o orçamento grava o valor na OS. Nasce desligado. */
+const escreveOs = ref(false)
+const mudandoOs = ref(false)
+const erroOs = ref('')
 
 async function carregar() {
   carregando.value = true
@@ -27,6 +31,7 @@ async function carregar() {
     const r = await api.get('/api/config/orcamento-numero')
     proximo.value = r.proximo_numero
     digitado.value = String(r.proximo_numero)
+    escreveOs.value = (await api.get('/api/config/orcamento-escreve-os')).ligado === true
   } catch (e) {
     erro.value = e?.message || 'Não deu para ler a numeração.'
   } finally {
@@ -54,6 +59,19 @@ async function salvar() {
     erro.value = e?.message || 'Não deu para gravar.'
   } finally {
     salvando.value = false
+  }
+}
+
+async function mudarEscreveOs(ligar) {
+  mudandoOs.value = true
+  erroOs.value = ''
+  try {
+    // A confirmação é o estado que o servidor devolve, nunca o clique.
+    escreveOs.value = (await api.put('/api/config/orcamento-escreve-os', { ligado: ligar })).ligado === true
+  } catch (e) {
+    erroOs.value = e?.message || 'Não deu para gravar.'
+  } finally {
+    mudandoOs.value = false
   }
 }
 
@@ -104,12 +122,30 @@ onMounted(carregar)
     <p v-else-if="salvo" class="aviso aviso--ok">
       Gravado. O próximo orçamento sai com o número {{ proximo }}.
     </p>
+
+    <template v-if="!carregando">
+      <h2 class="orcnum__titulo">Valor do orçamento na OS</h2>
+      <p class="orcnum__texto">
+        Ligado, emitir ou editar um orçamento grava na OS do Harmonit o pagamento
+        do técnico e o km de cada OS do orçamento, e a tela mostra o resultado.
+        A OS que já entrou em lote no Serviço dos técnicos não é alterada.
+        Cancelar um orçamento não mexe na OS.
+      </p>
+      <label class="orcnum__interruptor">
+        <input type="checkbox" :checked="escreveOs" :disabled="mudandoOs"
+               @change="mudarEscreveOs($event.target.checked)" />
+        <span>Gravar o valor na OS ao salvar o orçamento</span>
+        <b>{{ escreveOs ? 'ligado' : 'desligado' }}</b>
+      </label>
+      <p v-if="erroOs" class="aviso aviso--erro">{{ erroOs }}</p>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .orcnum { display: flex; flex-direction: column; gap: var(--e-3); max-width: 640px; }
-.orcnum__titulo { margin: 0; font-size: var(--txt-lg); }
+.orcnum__titulo { margin: var(--e-3) 0 0; font-size: var(--txt-lg); }
+.orcnum__interruptor { display: flex; align-items: center; gap: var(--e-2); font-size: var(--txt-md); }
 .orcnum__texto { margin: 0; color: var(--texto-fraco); font-size: var(--txt-sm); }
 .orcnum__campo { display: flex; align-items: flex-end; gap: var(--e-3); flex-wrap: wrap; }
 .orcnum__campo label {

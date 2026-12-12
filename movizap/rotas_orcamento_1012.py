@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, banco, conversas
 from . import orcamento as orcamento_mod
+from . import orcamento_os
 
 router = APIRouter()
 FUSO = ZoneInfo("America/Sao_Paulo")
@@ -57,6 +58,9 @@ def edicao_do_orcamento(orcamento_id: int,
         "editavel": trava is None,
         "trava": trava,
         "historico": orcamento_mod.historico(orcamento_id),
+        # 🆕 11/12: com o interruptor ligado, salvar grava o valor na OS -- a
+        # tela pede a OS de cada linha e mostra o resultado.
+        "escreve_os": orcamento_os.ligado(),
         "catalogo": orcamento_mod.catalogo(guardado.get("tecnico_contato_id")),
     }
 
@@ -85,7 +89,8 @@ def editar_orcamento(orcamento_id: int, entrada: EdicaoDeOrcamento,
         return orcamento_mod.editar(
             orcamento_id, itens=entrada.itens, ordens=entrada.ordens,
             motivo=entrada.motivo, atendente_id=usuario.get("id"),
-            enviar_na_conversa=enviar if conversa_id else None)
+            enviar_na_conversa=enviar if conversa_id else None,
+            gravar_na_os=lambda oid: orcamento_os.gravar(oid, por=usuario.get("nome")))
     except PermissionError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except orcamento_mod.SemNumeracao as e:
@@ -94,6 +99,34 @@ def editar_orcamento(orcamento_id: int, entrada: EdicaoDeOrcamento,
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/api/orcamentos/{orcamento_id}/gravar-na-os")
+def gravar_orcamento_na_os(orcamento_id: int,
+                           usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
+    """🆕 11/12: "gravar de novo" -- quando a OS não foi atualizada ao salvar
+    (Harmonit fora do ar, OS com duas linhas que alguém acertou depois). Mesma
+    regra do salvar; com o interruptor desligado devolve `ligado: False`."""
+    if not orcamento_mod.por_id(orcamento_id):
+        raise HTTPException(status_code=404, detail="Orçamento não encontrado.")
+    return orcamento_os.gravar(orcamento_id, por=usuario.get("nome"))
+
+
+class EscreveOs(BaseModel):
+    ligado: bool
+
+
+@router.get("/api/config/orcamento-escreve-os")
+def ler_escreve_os(usuario: dict = Depends(auth.requer_tela("CFG_13.1"))):
+    """O interruptor "salvar o orçamento grava o valor na OS", na mesma aba da
+    numeração (`CFG_13.1`)."""
+    return {"ligado": orcamento_os.ligado()}
+
+
+@router.put("/api/config/orcamento-escreve-os")
+def gravar_escreve_os(entrada: EscreveOs,
+                      usuario: dict = Depends(auth.requer_tela("CFG_13.1"))):
+    return {"ligado": orcamento_os.definir(entrada.ligado)}
 
 
 @router.get("/api/orcamento/ultimos")

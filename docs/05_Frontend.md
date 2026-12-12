@@ -230,6 +230,11 @@ divergir deles, eles ganham:
 | `/home/claude/docs/01_Seguranca_Login.md` | limite de tentativas, mensagem única, IP atrás do nginx |
 | `/home/claude/docs/02_Padrao_Visual.md` | paleta, menu escuro, tela de login, os 16px do iOS |
 
+🆕 11/12 — **Avisos de evento** (o cartão no canto superior direito, agenda do
+Google 30 e 5 min antes): mora na casca (`App.vue` → `AvisosDeEvento.vue`), ao
+lado do `Notificador` e do `AvisoVersao`. Regra, formato e como entra uma fonte
+nova: `docs/20_Avisos_de_Evento.md`.
+
 ---
 
 ## 14/10/2026 — o botão "Ficha" era recortado pelo nome do cliente (NO AR)

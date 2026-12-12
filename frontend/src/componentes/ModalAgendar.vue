@@ -24,6 +24,8 @@ import { agrupar, dataBr, horaBr, textosDoGrupo } from '../util/mensagem_agendam
 import CalendarioMes from './CalendarioMes.vue'
 import ModalKm from './ModalKm.vue'
 import EditarOrcamento from './EditarOrcamento.vue'
+import OsDaLinha from './OsDaLinha.vue'
+import ResultadoNaOs from './ResultadoNaOs.vue'
 /* 🚨 26/11: a conversão de pt-BR saiu de dentro deste arquivo (estava inline,
    em seis lugares, com três formas diferentes) e virou `util/dinheiro.js`, a
    mesma que a ficha do técnico já usava. O defeito que isso corrige: emitir
@@ -124,7 +126,7 @@ function linhaNova() {
   const padrao = catalogo.value[0] || { servico: '', unidade: 'un' }
   return { servico: padrao.servico, preco_unit: padrao.preco_unit || '',
            quantidade: '1', unidade: padrao.unidade,
-           daFicha: padrao.da_ficha === true }
+           daFicha: padrao.da_ficha === true, os: [] }
 }
 
 /* 🔵 04/11: o preço do serviço escolhido vem da FICHA do técnico, quando ele o
@@ -249,15 +251,20 @@ function linhasIniciais() {
   const km = catalogo.value.find((c) => c.unidade === 'km') || catalogo.value[0]
   const daFicha = catalogo.value.filter((c) => c.da_ficha === true)
   const base = km ? [{ servico: km.servico, preco_unit: km.preco_unit || '',
-                       quantidade: '0', unidade: km.unidade, daFicha: km.da_ficha === true }] : []
+                       quantidade: '0', unidade: km.unidade, daFicha: km.da_ficha === true, os: [] }] : []
   return base.concat(daFicha.map((c) => ({ servico: c.servico, preco_unit: c.preco_unit || '',
-                                            quantidade: '0', unidade: c.unidade, daFicha: true })))
+                                            quantidade: '0', unidade: c.unidade, daFicha: true, os: [] })))
 }
 const ehZero = (l) => comoNumero(l.quantidade) === 0
 const linhasQueVao = computed(() => linhas.value.filter((l) => !ehZero(l)))
 /* O KM tem CAMPO PRÓPRIO no topo: é a primeira linha por km. As outras por km
    (raras) continuam na tabela. */
 const linhaDoKm = computed(() => linhas.value.find((l) => l.unidade === 'km') || null)
+
+/* 🆕 11/12, dele: salvar o orçamento grava o valor na OS. Com mais de uma OS
+   no orçamento, cada linha diz a OS dela (`OsDaLinha`). */
+const ordensDoOrcamento = computed(() => osDoOrcamento.value
+  .split(/[\s,;]+/).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))
 
 const podeEmitir = computed(() =>
   linhasQueVao.value.length > 0 &&
@@ -298,7 +305,7 @@ async function emitirOrcamento() {
         return
       }
       itens.push({ servico: l.servico, unidade: l.unidade, preco_unit,
-                   quantidade })
+                   quantidade, os: (l.os || []).filter((o) => ordens.includes(o)) })
     }
     orcamentoEmitido.value = await api.post(
       `/api/conversas/${props.conversaId}/orcamento`, { ordens, itens })
@@ -967,6 +974,9 @@ onMounted(() => {
               <b>{{ orcamentoEmitido.tecnico_nome }}</b>.
             </p>
 
+            <!-- 🆕 11/12: o que foi gravado na OS (ou por que não foi). -->
+            <ResultadoNaOs :resultado="orcamentoEmitido.os" :orcamento-id="orcamentoEmitido.id"
+                           @gravado="(r) => { orcamentoEmitido = { ...orcamentoEmitido, os: r } }" />
             <div v-if="!(orcamentoEmitido.enviado && orcamentoEmitido.enviado.ok)"
                  class="agm__acoes">
               <button class="botao botao--primario" type="button"
@@ -1068,6 +1078,15 @@ onMounted(() => {
                 </template>
               </tbody>
             </table>
+
+            <!-- 🆕 11/12: com mais de uma OS, cada linha que vai diz a OS dela. -->
+            <div v-if="ordensDoOrcamento.length > 1 && linhasQueVao.length" class="agm__os-das-linhas">
+              <p class="agm__dica">De qual OS é cada linha. Linha em mais de uma OS reparte o valor por igual.</p>
+              <p v-for="(l, i) in linhasQueVao" :key="'os' + i" class="agm__os-da-linha">
+                <span>{{ l.servico }}</span>
+                <OsDaLinha v-model="l.os" :ordens="ordensDoOrcamento" :rotulo="`OS de ${l.servico}`" />
+              </p>
+            </div>
 
             <div class="agm__linha">
               <button class="botao botao--contorno" type="button"
@@ -1608,6 +1627,9 @@ onMounted(() => {
 .agm__num { width: 110px; font-size: var(--txt-campo); }
 .agm__dica { margin: 0; color: var(--texto-fraco); font-size: var(--txt-sm); }
 .agm__linha { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); }
+/* 🆕 11/12: de qual OS é cada linha do orçamento (mais de uma OS). */
+.agm__os-das-linhas { display: flex; flex-direction: column; gap: var(--e-1); }
+.agm__os-da-linha { margin: 0; display: flex; align-items: center; gap: var(--e-2); flex-wrap: wrap; font-size: var(--txt-sm); }
 .agm__total { font-size: var(--txt-md); }
 .agm__acoes { display: flex; gap: var(--e-2); justify-content: flex-end; flex-wrap: wrap; }
 /* 🆕 10/12 — KM com campo próprio, linhas da ficha, resumo do dia, últimos orçamentos */

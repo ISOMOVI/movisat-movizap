@@ -45,6 +45,7 @@ import logging  # noqa: E402
 logging.disable(logging.CRITICAL)  # o log do pool não pode sujar a saída
 
 from movizap import banco  # noqa: E402
+from movizap import canal_vigia_regras as regras  # noqa: E402
 from movizap.config import settings  # noqa: E402
 
 AVISAR = "--avisar-whatsapp" in sys.argv
@@ -106,12 +107,16 @@ linhas: list[str] = []
 # exatamente o spam que eu disse ter evitado. O comentário estava certo e o
 # código fazia o contrário. Agora cada régua carimba o seu código ao disparar.
 codigos: set[str] = set()
+# 🆕 11/12: o par (código, texto), para decidir DEPOIS quais linhas vão para o
+# WhatsApp dele (`canal_vigia_regras.o_que_ainda_avisa`).
+achados: list[tuple[str, str]] = []
 
 
 def achou(codigo: str, texto: str) -> None:
     """Registra um achado: o texto vai para a saída, o código para a assinatura."""
     linhas.append(texto)
     codigos.add(codigo)
+    achados.append((codigo, texto))
 
 
 def _log_do_container(minutos: int) -> str | None:
@@ -187,12 +192,13 @@ try:
     # backlog operacional conhecido, não sinal vivo.
     PISO_PRESA = 60
     corte = agora - timedelta(minutes=MIN_PRESA)
-    presas = banco.varios(
-        "SELECT m.id, m.conversa_id, m.criada_em "
-        "FROM mensagem m "
-        "WHERE m.direcao = 'saida' AND m.entrega = 'enviada' "
-        "  AND m.criada_em < %s AND m.criada_em > %s "
-        "ORDER BY m.id", (corte, agora - timedelta(minutes=PISO_PRESA)))
+    # 🆕 11/12, dele: *"erros de mensagens para grupos, acho que não
+    # precisamos"*. 📏 As 17 saídas para grupo dos últimos 7 dias estão TODAS
+    # em 'enviada': grupo não devolve recibo de entrega neste canal, e a régua
+    # acusava surdez sempre que alguém escrevia num grupo (8 dos 12 avisos de
+    # 11/12). A consulta sem grupo mora em `canal_vigia_regras.SQL_PRESAS`.
+    presas = banco.varios(regras.SQL_PRESAS,
+                          (corte, agora - timedelta(minutes=PISO_PRESA)))
     if presas:
         mais_velha = min(p["criada_em"] for p in presas).astimezone(br)
         achou("r3-presa",
@@ -260,6 +266,16 @@ try:
                 "WHERE direcao = 'entrada' AND id_externo IS NOT NULL "
                 "  AND criada_em BETWEEN %s AND %s", (de_r6, ate_r6))}
         sumidas = [(k, v) for k, v in no_evo.items() if k not in no_painel]
+        # 🆕 11/12 (noite): a cópia em alta definição de uma mídia que JÁ ESTÁ
+        # no painel não é mensagem perdida (`regras.copias_com_original`). Só
+        # sai da conta com a original provada; sem prova, continua avisando.
+        copias = regras.copias_com_original(
+            banco, [k for k, v in sumidas if v[1] == regras.TIPO_COPIA])
+        if copias:
+            sumidas = [(k, v) for k, v in sumidas if k not in copias]
+            if DIVERGENCIA:
+                diga(f"({len(copias)} cópia(s) em alta definição de mídia que já "
+                     f"está no painel: fora da divergência.)")
         if sumidas:
             quem = ", ".join(sorted({v[0] for _, v in sumidas}))
             achou("r6-divergencia",
@@ -439,26 +455,62 @@ def _teste_de_recibo(evo, numero: str) -> str:
             f"de cliente não estão chegando ao painel.")
 
 
-texto = "MoviZap - Canal de atendimento\n\n" + "\n".join(linhas)
-whatsapp_serve = estado_atendimento == "open"
-if whatsapp_serve and codigos & REGUAS_DE_SURDEZ:
-    try:
-        from movizap import evolution as evo_t
-        resultado = _teste_de_recibo(evo_t, numero)
-    except Exception as e:  # noqa: BLE001
-        resultado = f"Teste de recibo: falhou ao enviar ({e.__class__.__name__}: {e})."
-    diga(resultado)
-    texto += "\n\n" + resultado
-    if "SURDO" in resultado or "falhou" in resultado:
-        whatsapp_serve = False  # o aviso vai também pela segunda via
-
-
 def _gravar_marca() -> None:
     try:
         _marca.parent.mkdir(parents=True, exist_ok=True)
         _marca.write_text(f"{agora.isoformat()}\n{assinatura}", encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass  # não gravar a marca só causa repetição, não perde alerta
+
+
+# 🆕 11/12, dele: *"se o vigia consegue validar e depois já retorna se for
+# cliente, acho que ambas não precisam chegar a mim - só quando não for de
+# cliente ... não é eliminar a ação, é ter a necessidade de me avisar"*.
+# 📏 Em 11/12, 4 avisos de "N min sem entrada" saíram com o teste de recibo, na
+# MESMA mensagem, dizendo que o canal ouvia.
+#   1. Antes de mandar o teste, procura-se a mesma prova no que JÁ CHEGOU: um
+#      recibo recebido nos últimos minutos é o canal ouvindo, sem mandar nada.
+#   2. Sem esse recibo, o teste ativo de 09/12 continua (uma mensagem curta).
+#   3. Canal ouvindo: silêncio e saída presa ficam NO LOG e não vão para ele.
+#      As outras réguas seguem avisando (`regras.o_que_ainda_avisa`).
+#   4. Canal que NÃO ouve (ou teste que falhou): tudo como antes, e-mail junto.
+a_avisar = list(achados)
+whatsapp_serve = estado_atendimento == "open"
+resultado = ""
+if whatsapp_serve and codigos & REGUAS_DE_SURDEZ:
+    canal_ouvindo = False
+    mandou_teste = False
+    try:
+        prova = regras.recibo_recente(banco)
+    except Exception:  # noqa: BLE001 -- sem a prova passiva, vale o teste ativo
+        prova = None
+    if prova:
+        canal_ouvindo = True
+        resultado = (f"Recibo recebido às {prova['recebido_em'].astimezone(br):%H:%M:%S} "
+                     f"({prova['st']}) -- o canal ESTÁ ouvindo; o silêncio é falta de cliente.")
+    else:
+        mandou_teste = True
+        try:
+            from movizap import evolution as evo_t
+            resultado = _teste_de_recibo(evo_t, numero)
+        except Exception as e:  # noqa: BLE001
+            resultado = f"Teste de recibo: falhou ao enviar ({e.__class__.__name__}: {e})."
+        canal_ouvindo = "RECIBO VOLTOU" in resultado
+    diga(resultado)
+    a_avisar = regras.o_que_ainda_avisa(achados, canal_ouvindo)
+    if canal_ouvindo and not a_avisar:
+        diga("(o canal está ouvindo: é falta de cliente, não surdez. Registrado, sem aviso.)")
+        if mandou_teste:
+            # ⚠️ a marca vale para o teste também: sem ela, o teste (que é uma
+            # mensagem) se repetiria a cada 10 min enquanto durasse o silêncio.
+            _gravar_marca()
+        sys.exit(0)
+    if "SURDO" in resultado or "falhou" in resultado:
+        whatsapp_serve = False  # o aviso vai também pela segunda via
+
+texto = "MoviZap - Canal de atendimento\n\n" + "\n".join(t for _, t in a_avisar)
+if resultado:
+    texto += "\n\n" + resultado
 
 
 avisado = False

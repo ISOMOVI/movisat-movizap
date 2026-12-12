@@ -50,9 +50,11 @@ const atendenteId = ref('')
 const soComPdf = ref(false)
 const pagina = ref(1)
 
-/* Um PDF aberto por vez. Cada blob é memória presa até o revoke, e abrir dez
-   abas de orçamento não é o que ninguém quer. */
-const pdfAberto = ref({ id: null, url: '' })
+/* 🆕 11/12, dele: *"quando clicar em abrir o orçamento no painel, abra ele em
+   outra aba no leitor de PDF e não embaixo na mesma tela"*. Cada blob é
+   memória presa até o revoke: as urls abertas são soltas ao sair da tela (a
+   aba do PDF que já carregou continua mostrando o documento). */
+const urlsAbertas = []
 
 const vazio = computed(() => !carregando.value && !dados.value.itens.length)
 
@@ -112,18 +114,36 @@ onMounted(async () => {
 
 onUnmounted(() => soltarPdf())
 
+/* 🆕 11/12: `os_gravacao` é o que o servidor guardou da última gravação na OS. */
+function osNaoAtualizada(o) {
+  const g = o.os_gravacao
+  return Boolean(g && g.ligado && !o.cancelado_em && (g.motivo || (g.os || []).some((l) => !l.ok)))
+}
+function motivoDaOs(o) {
+  const g = o.os_gravacao || {}
+  return [g.motivo, ...(g.os || []).filter((l) => !l.ok).map((l) => `OS ${l.numero_os}: ${l.motivo}`)]
+    .filter(Boolean).join(' · ')
+}
+
 function soltarPdf() {
-  if (pdfAberto.value.url) URL.revokeObjectURL(pdfAberto.value.url)
-  pdfAberto.value = { id: null, url: '' }
+  while (urlsAbertas.length) URL.revokeObjectURL(urlsAbertas.pop())
 }
 
 async function abrirPdf(o) {
-  if (pdfAberto.value.id === o.id) return soltarPdf()
-  soltarPdf()
+  /* 🚨 A ABA NASCE NO CLIQUE, antes do `await`: aberta depois da resposta, o
+     navegador a trata como pop-up e bloqueia -- e o clique pareceria não
+     fazer nada. O PDF chega e a aba, que já existe, vai até ele. */
+  const aba = window.open('', '_blank')
   try {
     const blob = await pedirBlob(`/api/midia/${o.midia_id}/ver`)
-    pdfAberto.value = { id: o.id, url: URL.createObjectURL(blob) }
+    /* ⚠️ O tipo é dito aqui: sem `application/pdf` o navegador baixa o
+       arquivo em vez de abrir no leitor. */
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+    urlsAbertas.push(url)
+    if (aba) aba.location.href = url
+    else erro.value = 'O navegador bloqueou a nova aba. Permita pop-ups para o painel e clique em abrir de novo.'
   } catch (e) {
+    if (aba) aba.close()
     erro.value = e instanceof ErroDeApi
       ? e.message
       : 'Não consegui abrir o PDF deste orçamento.'
@@ -359,6 +379,11 @@ function data(iso) {
                   </span>
                 </template>
                 <span v-else class="apagado pequeno">sem OS</span>
+                <!-- 🆕 11/12: o valor do orçamento não chegou à OS. O detalhe e
+                     o "gravar de novo" estão no editar. -->
+                <span v-if="osNaoAtualizada(o)" class="orc__os-pendente" :title="motivoDaOs(o)">
+                  <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> OS não atualizada
+                </span>
               </td>
               <td>
                 <template v-if="o.agendamento">
@@ -380,12 +405,8 @@ function data(iso) {
                     type="button"
                     @click="abrirPdf(o)"
                   >
-                    <i
-                      class="bi"
-                      :class="pdfAberto.id === o.id ? 'bi-x-lg' : 'bi-file-earmark-pdf'"
-                      aria-hidden="true"
-                    ></i>
-                    {{ pdfAberto.id === o.id ? 'fechar' : 'abrir' }}
+                    <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
+                    abrir
                   </button>
                   <button
                     class="botao botao--pequeno botao--contorno"
@@ -419,18 +440,8 @@ function data(iso) {
         </table>
       </div>
 
-      <!-- O PDF abre DENTRO da tela, abaixo do grid: nova aba com blob é
-           bloqueada por bloqueador de pop-up em alguns navegadores, e aí o
-           clique não faria nada e pareceria defeito. -->
-      <div v-if="pdfAberto.url" class="orc__visor">
-        <div class="linha">
-          <strong class="pequeno">Orçamento aberto</strong>
-          <button class="botao botao--pequeno botao--contorno" type="button" @click="soltarPdf">
-            fechar
-          </button>
-        </div>
-        <iframe :src="pdfAberto.url" title="PDF do orçamento"></iframe>
-      </div>
+      <!-- 🆕 11/12, dele: o PDF abre em OUTRA ABA, no leitor do navegador. O
+           visor que ficava aqui embaixo saiu. -->
 
       <nav v-if="dados.paginas > 1" class="linha orc__paginacao">
         <button
@@ -527,16 +538,11 @@ function data(iso) {
   display: flex; flex-direction: column; gap: var(--e-2);
 }
 .orc__dialogo-acoes { justify-content: flex-end; gap: var(--e-2); }
-
-.orc__visor { padding: var(--e-3); border-top: 1px solid var(--borda); }
-.orc__visor iframe {
-  width: 100%;
-  height: 70vh;
-  border: 1px solid var(--borda);
-  border-radius: var(--r-md);
-  margin-top: var(--e-2);
-  background: var(--superficie-2);
+.orc__os-pendente {
+  display: inline-flex; align-items: center; gap: var(--e-1);
+  color: var(--aviso-texto); font-size: var(--txt-xs); font-weight: var(--peso-forte);
 }
+
 
 .orc__paginacao { justify-content: center; gap: var(--e-3); padding: var(--e-3); }
 </style>

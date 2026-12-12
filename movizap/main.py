@@ -947,6 +947,9 @@ class ItemDeOrcamento(BaseModel):
     preco_unit: str = Field(min_length=1, max_length=20)
     quantidade: str = Field(min_length=1, max_length=20)
     unidade: str = Field(default="un", max_length=4)
+    # 🆕 11/12 (migração 149): de qual OS do orçamento é esta linha. Vazio = a
+    # regra decide (`orcamento.valores_por_os`).
+    os: list[int] = Field(default_factory=list, max_length=30)
 
 
 class OrcamentoEntrada(BaseModel):
@@ -1045,6 +1048,12 @@ def convites_desta_conversa(
     }
 
 
+def _orcamento_os():
+    """Import tardio: o módulo só existe para a emissão e a edição."""
+    from . import orcamento_os
+    return orcamento_os
+
+
 @app.post("/api/conversas/{conversa_id}/orcamento")
 def emitir_orcamento(conversa_id: int, entrada: OrcamentoEntrada,
                      usuario: dict = Depends(auth.requer_tela("ATD_1.2"))):
@@ -1110,6 +1119,9 @@ def emitir_orcamento(conversa_id: int, entrada: OrcamentoEntrada,
             itens=[i.model_dump() for i in entrada.itens],
             criado_por=usuario.get("id"),
             enviar_na_conversa=enviar,
+            # 🆕 11/12, dele: salvar o orçamento já grava o valor na OS (com o
+            # interruptor `orcamento_escreve_os` ligado). Nunca derruba a emissão.
+            gravar_na_os=lambda oid: _orcamento_os().gravar(oid, por=usuario.get("nome")),
         )
         emitido["tecnico_nome"] = nome_no_documento
         emitido["tecnico_do_harmonit"] = cadastro
@@ -9112,6 +9124,7 @@ from .rotas_grupo_1012 import router as _rotas_grupo_1012  # noqa: E402
 from .rotas_chamado_os_1012 import router as _rotas_chamado_os_1012  # noqa: E402
 from .rotas_pagamento_tecnicos_1012 import router as _rotas_pagamento_tecnicos_1012  # noqa: E402
 from .rotas_orcamento_1012 import router as _rotas_orcamento_1012  # noqa: E402
+from .rotas_avisos_1112 import router as _rotas_avisos_1112  # noqa: E402
 
 app.include_router(_rotas_financeiro_1012)
 app.include_router(_rotas_operacao_1012)
@@ -9121,6 +9134,7 @@ app.include_router(_rotas_grupo_1012)
 app.include_router(_rotas_chamado_os_1012)
 app.include_router(_rotas_pagamento_tecnicos_1012)
 app.include_router(_rotas_orcamento_1012)
+app.include_router(_rotas_avisos_1112)
 
 
 # ------------------------------------------------- a página pública do form

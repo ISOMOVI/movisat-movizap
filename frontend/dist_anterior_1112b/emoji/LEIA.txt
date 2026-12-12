@@ -1,0 +1,13 @@
+google-32-v15.png
+-----------------
+Folha de imagens dos emojis do seletor do Chat interno (09/12/2026).
+
+Origem: pacote npm emoji-datasource-google@15.0.1, arquivo
+img/google/sheets-256/32.png. A versão 15 é a MESMA dos dados do seletor
+(@emoji-mart/data 1.2.1, sets/15): versão diferente desalinha a folha.
+
+Licenças: o pacote emoji-datasource é MIT (Copyright (c) 2013 Cal Henderson);
+as imagens são do Noto Emoji do Google, Apache License 2.0
+(https://github.com/googlefonts/noto-emoji).
+
+Servida pelo próprio painel (sem CDN) e baixada só quando o seletor abre.

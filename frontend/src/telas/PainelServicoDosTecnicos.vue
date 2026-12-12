@@ -1716,9 +1716,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
 
                           <!-- LINHA 3 — os selos, e só quando há o que dizer. -->
                           <span v-if="a.status_str || casouPor(a)
-                                      || a.tecnico_provisorio
+                                      || a.tecnico_provisorio || a.antes_do_corte
                                       || a.semaforo === 'laranja'"
                                 class="artefato__selos">
+                            <!-- 🆕 11/12, dele: OS anterior à data de corte que
+                                 tem pedido do técnico aparece, *"mas informe
+                                 isso"*. Ícone E texto. -->
+                            <span v-if="a.antes_do_corte"
+                                  class="selo selo--amarelo">
+                              <i class="bi bi-calendar-x" aria-hidden="true"></i>
+                              anterior ao corte<template v-if="a.por_pedido"> &middot; {{ a.por_pedido }}</template>
+                            </span>
                             <!-- 🔵 25/11: o provisório TAMBÉM por artefato, porque
                                  o card fixo junta vários e a correção é de UMA
                                  OS por vez. ⚠️ Amarelo, não verde: identificado
@@ -1931,6 +1939,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                       </p>
 
                       <p class="artefato__selos">
+                        <!-- 🆕 11/12: o mesmo aviso do corte, dentro do lote. -->
+                        <span v-if="a.antes_do_corte"
+                              class="selo selo--amarelo">
+                          <i class="bi bi-calendar-x" aria-hidden="true"></i>
+                          anterior ao corte<template v-if="a.por_pedido"> &middot; {{ a.por_pedido }}</template>
+                        </span>
                         <!-- 🚨 Ícone E texto: cor sozinha não é portadora. -->
                         <span v-if="a.semaforo" class="selo"
                               :class="'selo--' + a.semaforo">

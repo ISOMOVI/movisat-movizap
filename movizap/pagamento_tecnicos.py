@@ -239,6 +239,11 @@ def conferir_pedido(p: dict, *, ficha: dict | None, orcamentos: dict,
             a = artefatos.get(x)
             if not a:
                 continue
+            # 🆕 11/12, dele: *"exiba ela neste, mas informe isso"*.
+            if a.get("antes_do_corte"):
+                info.append(f"OS {x} é anterior à data de corte do Serviço dos técnicos"
+                            + (f" ({a['data_os'][:10]})" if a.get("data_os") else "")
+                            + ": entrou pelo pedido do técnico")
             if a.get("tecnico_id") is None:
                 info.append(f"OS {x} sem técnico no ERP: o pedido aponta {p['nome'] or 'o técnico'}")
             elif ficha and ficha.get("harmonit_tecnico_id") and a["tecnico_id"] != ficha["harmonit_tecnico_id"]:
@@ -430,6 +435,59 @@ def _artefatos_do_erp() -> dict | None:
     return saida
 
 
+# 🆕 11/12, dele: *"Se tiver alguma OS antes [do corte] exiba ela neste, mas
+# informe isso - e se houver pedido de técnico de OS antes da data corte,
+# consulte apenas ela - para as próximas"*. Pedido ABERTO NA COLUNA cuja OS não
+# está no Serviço dos técnicos faz o MoviZap pedir ao FPSL só aquela OS.
+# ⚠️ OS que o FPSL não tem (sem valor, fora do cache, número errado) seria
+# pedida de novo a cada abertura da tela: a memória abaixo espera 10 min.
+_PEDIDAS: dict[int, float] = {}
+_ESPERA_S = 600
+
+
+def _trazer_os_dos_pedidos(solicitacoes: list[dict], estados: dict,
+                           artefatos: dict | None, etapa: int | None,
+                           agora: float | None = None) -> dict | None:
+    """Devolve os artefatos, relidos se alguma OS de pedido entrou no quadro.
+    🚨 Nunca levanta: a tela do pagamento não cai porque a ponte falhou."""
+    if artefatos is None or not etapa:
+        return artefatos
+    import time
+    agora = time.monotonic() if agora is None else agora
+    por_pedido: dict[int, list[int]] = {}
+    for s in solicitacoes:
+        if s.get("etapa_id") != etapa or s.get("desfecho"):
+            continue
+        if ((estados.get(s["id"]) or {}).get("estado") or "aberto") in FORA_DA_SOMA + ("pago",):
+            continue
+        p = normalizar(s)
+        if eh_teste(p):
+            continue
+        for n in p["os"]:
+            if n not in artefatos and agora - _PEDIDAS.get(n, -1e12) > _ESPERA_S:
+                por_pedido.setdefault(s["id"], []).append(n)
+    if not por_pedido:
+        return artefatos
+    from . import fpsl_ponte
+    entrou = False
+    for pedido_id, numeros in por_pedido.items():
+        for n in numeros:
+            _PEDIDAS[n] = agora
+        try:
+            r = fpsl_ponte.trazer_os_do_pedido(numeros, pedido=f"pedido #{pedido_id}",
+                                               por="pagamento técnicos")
+        except Exception as e:  # noqa: BLE001
+            log.warning("pedido %s: não consegui trazer as OS %s: %s", pedido_id, numeros, e)
+            continue
+        if not r.get("ok"):
+            log.warning("pedido %s: o FPSL não trouxe as OS %s: %s", pedido_id, numeros,
+                        r.get("motivo"))
+            continue
+        if "no_quadro" in (r.get("os") or {}).values():
+            entrou = True
+    return _artefatos_do_erp() if entrou else artefatos
+
+
 def carregar() -> dict:
     """Lê o banco e o ERP no formato que `montar` recebe."""
     solicitacoes = banco.varios(
@@ -461,8 +519,9 @@ def carregar() -> dict:
     if _tem_tabela():
         estados = {e["solicitacao_id"]: e for e in banco.varios(
             "SELECT solicitacao_id, estado, motivo, substituido_por FROM pagamento_pedido")}
+    artefatos = _trazer_os_dos_pedidos(solicitacoes, estados, _artefatos_do_erp(), etapa_id())
     return {"solicitacoes": solicitacoes, "fichas": fichas, "orcamentos": orcamentos,
-            "artefatos": _artefatos_do_erp(), "internos": internos, "estados": estados}
+            "artefatos": artefatos, "internos": internos, "estados": estados}
 
 
 def grupos(hoje: dt.date | None = None) -> dict:

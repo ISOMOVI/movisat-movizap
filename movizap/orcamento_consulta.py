@@ -51,7 +51,8 @@ _ITENS = """(SELECT json_agg(json_build_object(
                     'ordem', i.ordem, 'servico', i.servico,
                     'quantidade', i.quantidade, 'unidade', i.unidade,
                     'preco_unit_centavos', i.preco_unit_centavos,
-                    'valor_centavos', i.valor_centavos)
+                    'valor_centavos', i.valor_centavos,
+                    'ordens_os', i.ordens_os)
                   ORDER BY i.ordem)
                 FROM orcamento_item i WHERE i.orcamento_id = o.id) AS itens"""
 
@@ -164,6 +165,7 @@ def consultar(pagina: int = 1, por_pagina: int = POR_PAGINA, **filtros) -> dict:
 
     itens = banco.varios(
         f"""SELECT o.id, o.numero, o.criado_em, o.total_centavos, o.ordens_os,
+                   o.os_gravacao, o.os_gravada_em,
                    o.midia_id, o.conversa_id, o.tecnico_contato_id,
                    o.criado_por, a.nome AS atendente{campos_cancela},
                    {_TECNICO}, {_ITENS}, {_AGENDAMENTO}

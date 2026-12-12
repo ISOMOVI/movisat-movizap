@@ -429,9 +429,13 @@ class TestRotas:
                            and r.methods & {"POST", "PUT", "PATCH", "DELETE"}})
         # 🆕 10/12, dele: EDITAR o orçamento (versão +1, motivo, log, trava da
         # etapa 1 da aba 2 do Financeiro) -- PUT em `/api/orcamentos/{id}`.
+        # 🆕 11/12, dele: salvar o orçamento grava o valor na OS, e a rota
+        # `gravar-na-os` é o "gravar de novo" quando a OS não foi atualizada.
+        # Não muda o conteúdo do orçamento: escreve na OS e guarda o resultado.
         assert caminhos == ["/api/orcamentos/{orcamento_id}",
-                            "/api/orcamentos/{orcamento_id}/cancelar"], caminhos
-        assert sorted(escrita) == ["POST", "PUT"], f"a aba ganhou outra escrita: {escrita}"
+                            "/api/orcamentos/{orcamento_id}/cancelar",
+                            "/api/orcamentos/{orcamento_id}/gravar-na-os"], caminhos
+        assert sorted(escrita) == ["POST", "POST", "PUT"], f"a aba ganhou outra escrita: {escrita}"
 
 
 # ---------------------------------------------------------------------------
