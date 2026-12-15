@@ -17,5 +17,8 @@ import '../src/estilo/base.css'
 import '../src/estilo/componentes.css'
 
 import FormularioPublico from './FormularioPublico.vue'
+import ChecklistPublico from './ChecklistPublico.vue'
 
-createApp(FormularioPublico).mount('#app')
+/* 🆕 14/12: `/f/checklist?c=<token>` é o checklist do técnico pelo link da OS; todo o resto segue sendo formulário. */
+const pagina = (window.location.pathname.split('/f/')[1] || '').split(/[?#/]/)[0]
+createApp(pagina === 'checklist' ? ChecklistPublico : FormularioPublico).mount('#app')

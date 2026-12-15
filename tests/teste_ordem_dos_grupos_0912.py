@@ -13,7 +13,8 @@ from movizap import telas  # noqa: E402
 
 # 🆕 09/12 (tarde): "Estoque" entre Cadastro e Configuração (o grupo do
 # Estoque, EST_1.x, telas do FPSL pela ponte).
-ORDEM = ["Início", "Atendimento", "Painéis", "Financeiro", "Contratual",
+# 🆕 14/12: "Operacional" depois de Painéis (o grupo do FPSL interno, OPE_1.x).
+ORDEM = ["Início", "Atendimento", "Painéis", "Operacional", "Financeiro", "Contratual",
          "Cadastro", "Estoque", "Configuração", "Relatórios"]
 
 

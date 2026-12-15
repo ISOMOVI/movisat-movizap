@@ -117,6 +117,9 @@ class TestIntegridadeDoRegistro:
     def test_todo_codigo_segue_o_formato(self):
         for t in telas.TELAS:
             modulo, _, numero = t["codigo"].partition("_")
+            # OPE entrou em 14/12 com o FPSL interno: veículo do cliente, termo,
+            # inventário e checklist do técnico não são painel de etapa (PNL) nem
+            # cadastro -- têm serviço e banco próprios, atrás de outra passagem.
             # INI entrou em 10/08 com a tela inicial: é a porta de entrada,
             # não atendimento nem cadastro. Prefixo novo se registra AQUI --
             # é este teste que impede código inventado passar despercebido.
@@ -150,7 +153,7 @@ class TestIntegridadeDoRegistro:
             # compra" e "quem executa".
             # 09/12: REC, CAR, COB, FIN e CTR vieram do FPSL com o código de lá
             # (telas migradas do Financeiro e do Contratual; docs/03).
-            assert modulo in {"INI", "EML", "ATD", "CAD", "CFG", "LIG", "REL",
+            assert modulo in {"INI", "EML", "OPE", "ATD", "CAD", "CFG", "LIG", "REL",
                               "FRM", "PNL", "ORC", "TEC",
                               "REC", "CAR", "COB", "FIN", "CTR",
                               # 09/12 (tarde): EST, o grupo Estoque.

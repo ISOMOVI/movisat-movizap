@@ -24,6 +24,8 @@ import { useRouter } from 'vue-router'
 
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import { fpsl } from '../../api/fpsl.js'
+import { interno } from '../../api/fpslInterno.js'
+import { codigosPermitidos } from '../../estado/sessao.js'
 
 const roteador = useRouter()
 
@@ -166,6 +168,22 @@ const aberto = ref(null)          // cnpj
 const nomeAberto = ref('')
 const ficha = ref(null)
 const erroFicha = ref('')
+/* 🆕 14/12: o INVENTÁRIO DO CLIENTE (dele: "esses dados é para o contratual,
+   para o inventário do cliente lá dentro"). Vem do FPSL interno, pelo documento
+   do cliente; carrega só quando a aba é aberta. */
+const inventario = ref(null)
+/* Só quem alcança o FPSL interno (tela do grupo Operacional) vê a aba: para os demais ela não existe. */
+const veInventario = computed(() => ['OPE_1.1', 'OPE_2.1', 'OPE_3.1'].some((c) => codigosPermitidos.value.has(c)))
+const erroInventario = ref('')
+const dinCent = (c) => (c == null ? '—' : 'R$ ' + (c / 100).toFixed(2).replace('.', ','))
+async function abrirInventario() {
+  aba.value = 'inventario'
+  if (inventario.value) return
+  erroInventario.value = ''
+  try {
+    inventario.value = await interno.get('cliente/' + encodeURIComponent(aberto.value) + '/inventario')
+  } catch (e) { erroInventario.value = (e && e.message) || String(e) }
+}
 const msgFicha = ref('')
 const msgFichaErro = ref(false)
 /* o recado do cache da WESO fica à parte: a releitura depois de uma ação
@@ -187,6 +205,8 @@ async function abrirGaveta(cnpj, foco) {
   aberto.value = cnpj
   nomeAberto.value = (itens.value.find((i) => i.cnpj === cnpj) || {}).nome || ''
   ficha.value = null
+  inventario.value = null
+  erroInventario.value = ''
   carteira.value = null
   aderencia.value = {}
   fila.value = null
@@ -527,6 +547,42 @@ onMounted(carregarGrid)
           <div class="abas" role="tablist">
             <button type="button" class="aba" role="tab" :aria-selected="aba === 'contrato'" @click="aba = 'contrato'">Contrato</button>
             <button type="button" class="aba" role="tab" :aria-selected="aba === 'auditoria'" @click="aba = 'auditoria'">Auditoria</button>
+            <button v-if="veInventario" type="button" class="aba" role="tab" :aria-selected="aba === 'inventario'" @click="abrirInventario">Inventário</button>
+          </div>
+
+          <!-- ── Inventário do cliente (FPSL interno, 14/12) ── -->
+          <div v-show="aba === 'inventario'">
+            <p v-if="erroInventario" class="aviso aviso--erro" role="alert">{{ erroInventario }}</p>
+            <p v-else-if="!inventario" class="apagado">Carregando o inventário…</p>
+            <template v-else>
+              <section class="cartao bloco">
+                <div class="cartao__cabecalho"><span>Veículos · {{ inventario.ativos }} ativo(s) · mensal {{ dinCent(inventario.mensal_cent) }}</span></div>
+                <div class="cartao__corpo rolo">
+                  <p v-if="!inventario.veiculos.length" class="apagado">Nenhum veículo.</p>
+                  <table v-else class="tabela">
+                    <thead><tr><th>Veículo</th><th>Situação</th><th>Rastreador</th><th>Chip</th><th>Itens</th><th>Mensal</th></tr></thead>
+                    <tbody>
+                      <template v-for="v in inventario.veiculos" :key="v.id">
+                        <tr>
+                          <td><strong>{{ v.ident }}</strong><div class="apagado">{{ v.descricao }}</div></td>
+                          <td>{{ v.situacao === 'ATIVO' ? 'Ativo' : 'Encerrado' }}</td>
+                          <td>{{ v.rastreador_serie || '—' }}<div class="apagado">{{ v.rastreador_modelo }}</div></td>
+                          <td>{{ v.chip_numero || '—' }}<div class="apagado">{{ v.chip_operadora }}</div></td>
+                          <td>{{ v.itens.filter((i) => i.situacao === 'VIGENTE').length }}</td>
+                          <td>{{ dinCent(v.itens.filter((i) => i.natureza === 'MENSAL' && i.situacao === 'VIGENTE').reduce((s, i) => s + (i.valor_mensal_cent || 0), 0)) }}</td>
+                        </tr>
+                        <tr v-for="i in v.itens.filter((x) => x.situacao === 'VIGENTE')" :key="'i' + i.id">
+                          <td></td>
+                          <td colspan="3">{{ i.item }}</td>
+                          <td>{{ i.natureza === 'MENSAL' ? 'Mensal' : (i.natureza === 'TESTE' ? 'Teste' : 'Comodato') }} · termo {{ i.termo_entrada }}</td>
+                          <td>{{ i.natureza === 'MENSAL' ? dinCent(i.valor_mensal_cent) : '—' }}</td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </template>
           </div>
 
           <!-- ── Contrato ── -->

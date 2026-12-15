@@ -10360,3 +10360,161 @@ Mockup 4 aprovado no mesmo dia. **Fase 1**: o catálogo, a tela e a semente.
 - **"Concluir"** depois do "Agendado para…": fecha sem parecer cancelamento.
 - **A mensagem do agendamento:** a bolha do painel desenha o bloco entre crases como o WhatsApp (monoespaçado, sem as crases à vista — vale para qualquer mensagem); continuações alinhadas na coluna do valor. A DUPLICADA de 10/12 17:24 era o "Enviar ao cliente" + o "Escrever no compositor" ainda ativo: depois de enviar, o compositor trava.
 - Validado no Chromium: 31 "editar" na aba, o diálogo abre com KM + serviços da ficha; a bolha da mensagem de teste em monoespaçado sem crases.
+
+## OPE_1.1 — Ordem de serviço (FPSL interno, 14/12)
+
+`frontend/src/telas/operacional/OrdemDeServico.vue` (casca) e, na mesma pasta,
+`OsLista.vue`, `OsFicha.vue`, `OsImpressa.vue`, `OsGerarDoTermo.vue`,
+`OsRelatorio.vue`, `CadastroDaOS.vue`, `osUtil.js` e `os.css`. Dado e regra no
+FPSL interno (`~/fpsl_interno`: `fpsl_interno/ordem.py`, `bases.py`,
+`dominios.py`, `operacoes/rotas.py`, `app.py`). Só owner.
+
+🔵 Forma: a raspagem do hControl (`Raspagem_hControl_Ordem_de_Servico.md`) e o
+mockup aprovado por ele em 14/12 (`C:\code\fpsl_interno\mockup\`). Fora da
+tela por decisão dele: o Quadro (o painel segue no Harmonit), Obra/Imóvel,
+retenções, Vendedor, Zona/Partição, peso, Locação, Local do serviço e veículo
+na linha do técnico. A numeração SEGUE a do Harmonit (`meta.os_numero_base`,
+17236 em 14/12): a próxima OS é a 17237.
+
+- **Aba Lista** (a Lista e a Consulta de lá, juntas): filtros à vista —
+  abertura de/até (nasce no mês atual), fechamento de/até, cód. cliente,
+  nome/razão social, contato; **Filtros avançados** — nº da OS, tipo, problema,
+  prioridade, situação, status, produto/serviço, material/serviço, técnico,
+  status do técnico, agendamento de/até, placa, placa (oficina), cidade,
+  estado. Seletor **Todas / No prazo / Em atraso / Finalizadas** (pelo SLA da
+  prioridade), **Limpar**, **Colunas** (guarda a escolha), **Exportar** (CSV) e
+  **Buscar**. Visões: geral, por produto/serviço, por material/serviço, por
+  técnico e por hora, com as colunas da Consulta.
+- **Aba A OS:** seções que recolhem, cada uma com a sua cor e o resumo na
+  linha — Cabeçalho, Cliente (contato e local de prestação gravados na OS),
+  Veículo, Itens (**Comodato** e **Cobrar** são caixas de marcar), Técnicos
+  (agendar, reagendar, status, finalizar técnico), Equipamentos (adicionar,
+  instalado, trocar, desinstalar), Checklist do técnico, Anexos, Solução
+  técnica e Histórico. Cliente, veículo e item vêm das bases clonadas no FPSL
+  interno. Barra: **Salvar**, **Finalizar** (caixa de ciência "depois de
+  finalizada, a OS não pode mais ser alterada", com a flag **Enviar OS ao
+  Cliente**; Ok / Cancelar), **Reabrir** e **Excluir** (pedem a palavra
+  digitada e o motivo), **Imprimir** (a OS enxuta: logo, o serviço, o cliente e
+  o veículo, sem itens), **Enviar por WhatsApp** e **Enviar por e-mail** (para
+  o contato gravado na OS; rota `POST /api/operacional/os/<n>/enviar`,
+  `movizap/os_envio.py`).
+- **Aba Gerar do termo:** a aba Operações do FPSL atual, trazida para cá — as
+  etapas Documento, Cliente, Placas e Ordens de serviço, com a mesma trava de
+  ordem, o círculo numerado pela cor do estado e o rodapé Voltar / "Etapa N de
+  5" / o que falta / Avançar — mais a etapa nova **Itens por placa** (uma linha
+  por placa, os itens já marcados pela quantidade do termo, ajuste à mão; a
+  conta tem de bater para avançar). O cliente é conferido na base interna pelo
+  documento; a OS nasce interna; a escrita na WESO tem interruptor e está
+  desligada.
+- **Aba Relatório:** nome/razão social, período de abertura (atalhos), seletor
+  de prazo, a grade e o detalhe "Material/Serviço" por OS; Imprimir e Exportar.
+- **Aba Cadastros:** Prioridade, Problema, Tipo, Situação e Status, juntos.
+
+### Ajustes de 14/12 (tarde), depois de ele usar a tela
+
+- **Nova OS:** a OS em branco já traz Itens, **Técnicos e agendamento** (técnico, data inicial e
+  responsável, com o formulário aberto) e Equipamentos. Dele: *"não há campo de técnico na OS"*
+  -- a tela só os mostrava depois de salvar. O Salvar cria a OS e grava cada um; o topo da OS
+  mostra "agendada para dd/mm hh:mm · técnico".
+- **Gerar do termo:** nasce com o 1º tipo de operação escolhido e o campo do PDF à vista (aceita
+  arrastar), como no FPSL. Dele: *"onde foi parar o campo para anexar?"*.
+
+- **Gerar do termo → inventário:** ao **Gerar as OS**, o termo entra no inventário do cliente
+  (veículo que entra, sai ou troca; item mensal, comodato ou teste por placa; cobrança única na
+  variável do mês), com a marcação da etapa "Itens por placa". A tela mostra o resultado logo
+  abaixo das OS: "Inventário do cliente atualizado pelo termo N: ..." ou o motivo de não ter
+  mudado (operação que não muda inventário, termo já aplicado, placas da rodada diferentes das
+  lidas do termo), e cada pendência. É o que alimenta a aba Inventário da `CTR_1.1`.
+
+### Checklist do técnico pelo link da OS (14/12, tarde)
+
+🔵 Dele: *"cada técnico vai receber o link para preencher a OS no navegador"*, link *"específico
+para aquela OS"* que *"depois expirará"*; *"o operador clica em gerar link ... e em enviar ao
+técnico, ao fazer isso abre a conversa dele do movizap já com o link no corpo de texto"*;
+*"vários campos já podem ser preenchidos com dados da OS e não precisam aparecer nas etapas,
+precisa ser objetivo"*; as etapas *"nascem fechadas"* e o técnico preenche na ordem que quiser.
+
+- **Dentro da OS, seção "Checklist do técnico":** **Gerar link** (um por OS; pede técnico
+  agendado; vale 72 horas e morre ao enviar), **Copiar link**, **Enviar ao técnico** (abre
+  `/atendimento?numero=<telefone da ficha do técnico>&texto=<texto pronto>`: a Caixa de entrada
+  só põe o texto no campo, quem envia é a pessoa), **Preencher aqui** (o operador, na `OPE_3.1`)
+  e **Cancelar link**. Recebido o checklist, a seção mostra os DADOS: as respostas por etapa, as
+  fotos e as duas assinaturas, com **Aprovar** e **Devolver ao técnico** (pede motivo; devolvido,
+  gera-se outro link).
+- **Página do técnico:** `forms.movisat.com.br/f/checklist?c=<token>`, sem login, no bundle
+  público (`frontend/publico/ChecklistPublico.vue`). O que a OS já sabe (serviço, cliente, placa,
+  técnico, agendamento) vem no topo e NÃO é campo. Etapas: O serviço · O veículo antes · O serviço
+  feito · Quem acompanhou (nome, documento, assinatura na tela) · Técnico (assinatura dele). Cada
+  foto tem **Tirar foto** e **Escolher da galeria**; as fotos são reduzidas no aparelho. O rodapé
+  diz quantos itens faltam e leva até eles. Link inválido, vencido, usado ou cancelado mostra a
+  mesma frase ("Este link não vale mais.").
+- **Rotas:** públicas `GET` e `POST /api/publico/checklist/<token>` (o token é o segredo; o envio
+  é repassado ao FPSL interno como chegou, teto de 28 MB) e, com a tela `OPE_1.1`,
+  `POST /api/operacional/os/<n>/checklist/para-o-tecnico` (link, validade, telefone e texto).
+  Regras em `movizap/checklist_link.py`; quem guarda o link e a resposta é
+  `~/fpsl_interno/fpsl_interno/checklist.py`.
+- **No envio da OS ao cliente:** quando a OS tem checklist que não foi devolvido, o PDF dele
+  (respostas, fotos e assinaturas) segue junto do PDF da OS (`movizap/os_envio.py`).
+- Escolhas minhas, que ele pode trocar: 72 horas de validade; depois de enviado o técnico não
+  edita; quando é o operador que preenche, as duas assinaturas deixam de ser obrigatórias e a
+  resposta guarda quem preencheu.
+
+## OPE_2.1 — Hub Técnicos (FPSL interno, 14/12)
+
+`telas/operacional/HubTecnicos.vue`. Aba **OS do técnico** (dado do FPSL
+interno: técnico, abertas, finalizadas, total, próxima; Abrir lista as OS dele)
+e o caminho para as telas que já existem e não mudam: Técnicos, Agenda,
+Orçamentos e Serviços e pagamento.
+
+## OPE_3.1 — Checklist interno (FPSL interno, 14/12)
+
+`telas/operacional/ChecklistInterno.vue` (`fpsl_interno/checklist.py`).
+- **Respostas:** grade com filtro de estado; Abrir mostra valores e fotos;
+  **Aprovar** ou **Devolver** (com motivo).
+- **Checklist técnico:** é o "Preencher aqui" da OS — o operador preenche com as fotos que o
+  técnico mandou. O número da OS carrega veículo, cliente e técnico; as fotos são escolhidas do
+  computador; as duas assinaturas (quem acompanhou e o técnico) são opcionais aqui e a resposta
+  guarda quem preencheu. O técnico não usa esta tela: ele preenche pelo link da OS (ver `OPE_1.1`).
+- **Perguntas** (aba **Perguntas**, `ChecklistPerguntas.vue`; dele, 14/12: *"editar as perguntas do
+  checklist do técnico, adicionar, remover, editar, se tiver imagem para pedir ou não, etc -- e daí
+  salvar por tipo de OS"*): escolhe-se o **tipo de OS** (Padrão, Instalação, Retirada, Entrega de
+  item, Substituição, Manutenção; **Novo tipo** cria outro, com as perguntas do padrão) e edita-se,
+  etapa por etapa: o texto da pergunta, a **resposta** (Texto, Texto longo, Número, Escolha única,
+  Múltipla escolha, **Foto**), as opções, se é **obrigatória**, se aceita várias fotos, a ordem
+  (↑ ↓), **Remover** e **Adicionar pergunta**. **Salvar perguntas** grava o tipo; **Desfazer** volta
+  ao salvo; "Ativo" tira o tipo das escolhas sem apagar. Quatro perguntas são do sistema e não saem
+  nem mudam de tipo: nome e documento de quem acompanhou, a assinatura dele e a do técnico. O
+  "Padrão" vale para a OS cujo tipo não tem checklist próprio. Editar um tipo não muda a leitura dos
+  checklists já recebidos (a resposta guarda o retrato das perguntas do dia).
+- **Perguntas, 2º desenho (14/12, aprovado por ele em mockup:** *"pode ter um grid com os checklists
+  internos e daí botão de editar ou excluir, daí botão de novo tipo e abre tela para criar ou duplicar
+  a partir de 1 -- tela inicial mais limpa"***).** A aba tem três vistas, uma por vez: (1) a **grade**
+  "Checklists por tipo de OS" (Tipo de OS, Perguntas, Fotos, Obrigatórias, Situação, Alterado) com
+  **Editar** e **Excluir** por linha e o botão **Novo tipo**; (2) **Novo tipo de checklist**: nome e
+  "Começar com" **Em branco** (só as 4 perguntas do sistema) ou **Duplicar de um checklist**; (3) a
+  **edição** do tipo: cabeçalho de uma linha (nome, Ativo, Desfazer, Salvar), lista de LEITURA por
+  etapa (que recolhe) e a edição de UMA pergunta por vez no painel ao lado (texto, resposta, opções
+  como etiquetas, obrigatória, várias fotos, etapa, Remover). "Voltar aos checklists" avisa se há
+  alteração não salva. **Excluir** pede confirmação na própria linha; o Padrão não se exclui; no
+  servidor é marca (`excluido_em`), não apagamento: as OS do tipo passam a usar o Padrão e os
+  checklists já recebidos continuam legíveis. Vale este desenho; a descrição acima (lista suspensa de
+  tipos e tabela de campos editáveis) é a 1ª versão, que saiu.
+- **Qual tipo vale para a OS:** o tipo ativo cujo nome aparece no serviço, no problema ou no tipo da
+  OS; senão o padrão. Na OS, ao lado de **Gerar link**, o operador vê o tipo escolhido e pode trocar;
+  no preenchimento do operador há o mesmo seletor ("Tipo de checklist").
+- 🚨 Esta tela é SÓ do checklist do técnico. O **Checklist de Cards** (`CFG_17.1`) é o checklist das
+  ETAPAS do Painel de Operação, mora em Configurações e é outra coisa: a aba "Por etapa" que
+  apontava para lá saiu em 14/12 (dele: *"acho que confundiu o Checklist das etapas do painel
+  operacional com o checklist do técnico"*). A `CFG_17.1` não mudou.
+
+## CTR_1.1 — aba Inventário na ficha do cliente (14/12)
+
+Na gaveta do cliente da Gestão de Contratos, a terceira aba **Inventário** lê
+`cliente/<documento>/inventario` do FPSL interno: os veículos do cliente, cada
+um com rastreador, chip e os itens vigentes (mensal, comodato, teste, com o
+termo de entrada), o número de ativos e o total mensal. Carrega só ao abrir a
+aba; quem não tem tela do grupo Operacional recebe a recusa da passagem.
+
+Testes: `tests/teste_ponte_fpsl_interno_1412.py`, `tests/teste_os_envio_1412.py`,
+`tests/teste_checklist_link_1412.py` e `frontend/src/operacional_1412.teste.js` (MoviZap);
+`~/fpsl_interno/tests/` (inclui `teste_os.py`, `teste_gerar_do_termo.py` e `teste_checklist_link.py`).

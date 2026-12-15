@@ -616,6 +616,43 @@ TELAS = [
         "permissao": "owner",
         "fase": 1,
     },
+    # ---- 🆕 14/12: OPERACIONAL (OPE_1.1, 2.1, 3.1) -- dados no FPSL INTERNO (o
+    # novo, `~/fpsl_interno`), pela passagem `/api/fpsl-interno`. 🔵 Dele: o grupo
+    # tem TRÊS itens -- Ordem de serviço · Hub Técnicos · Checklist interno --,
+    # *"inicialmente somente owner"*; o FPSL atual não participa. ⚠️ O inventário
+    # do cliente NÃO é daqui: é do Contratual (aba na ficha do cliente, CTR_1.1).
+    # A primeira versão de 14/12 era UMA tela com cartões e abas que ninguém
+    # pediu (Veículos/Termo/Pendências); ele mandou refazer no mesmo dia.
+    {
+        "codigo": "OPE_1.1",
+        "titulo": "Ordem de serviço",
+        "rota": "/operacional/os",
+        "icone": "bi-clipboard-check",
+        "descricao": "As OS: lista, ficha, itens, técnico, finalizar e reabrir; gerar do termo.",
+        "grupo": "Operacional",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "OPE_2.1",
+        "titulo": "Hub Técnicos",
+        "rota": "/operacional/tecnicos",
+        "icone": "bi-person-gear",
+        "descricao": "As OS de cada técnico, e o caminho para Técnicos, Agenda, Orçamentos e pagamento.",
+        "grupo": "Operacional",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
+        "codigo": "OPE_3.1",
+        "titulo": "Checklist interno",
+        "rota": "/operacional/checklist",
+        "icone": "bi-card-checklist",
+        "descricao": "O checklist do técnico (respostas e preenchimento) e a conferência por etapa.",
+        "grupo": "Operacional",
+        "permissao": "owner",
+        "fase": 1,
+    },
     # ---- 🆕 09/12: ESTOQUE (EST_1.x) -- dados no FPSL (`/painel/api/estoque`),
     # pela passagem `/api/fpsl/estoque`. 🔵 Dele: "seguindo a mesma lógica das
     # demais"; nascem `owner` e entram na página "Estoque" da CFG_15.1.
@@ -1338,6 +1375,9 @@ GRUPOS = {
     "Início": [],
     "Atendimento": [],
     "Painéis": [],
+    # 🆕 14/12: o grupo do FPSL interno (OPE_1.x). ⚠️ Em 22/10 saiu daqui um
+    # SUBGRUPO "Operacional" que nunca teve tela; este é GRUPO, e tem a OPE_1.1.
+    "Operacional": [],
     "Financeiro": [],
     "Contratual": [],
     "Cadastro": [],

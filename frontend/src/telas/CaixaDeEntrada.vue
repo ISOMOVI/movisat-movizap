@@ -2591,6 +2591,9 @@ onMounted(async () => {
      do `+` já preenchido. Sem isto, o botão levaria à caixa de entrada
      genérica e a pessoa teria de procurar o número que acabou de clicar. */
   const numeroPedido = route.query.numero
+  /* 🆕 14/12: quem manda para cá pode trazer o TEXTO pronto junto do número (a OS, ao enviar o link do
+     checklist ao técnico). O texto só é posto no campo; quem envia é a pessoa, depois de conferir. */
+  const textoPedido = route.query.texto ? String(route.query.texto) : ''
   if (numeroPedido) {
     busca.value = String(numeroPedido)
   }
@@ -2612,10 +2615,14 @@ onMounted(async () => {
   else if (numeroPedido) {
     /* A busca já rodou com o número: se achou exatamente uma, abre; se não
        achou nenhuma, oferece começar a conversa com ele. */
-    if (lista.value.length === 1) await abrir(lista.value[0].id)
+    if (lista.value.length === 1) {
+      await abrir(lista.value[0].id)
+      if (textoPedido && !resposta.value.trim()) resposta.value = textoPedido      // não passa por cima de rascunho que já estava ali
+    }
     else if (!lista.value.length) {
       abrirNova()
       novoNumero.value = String(numeroPedido)
+      if (textoPedido) novoTexto.value = textoPedido
     }
   }
   // A fila é consumida a cada 5s no servidor; a tela reflete isso sem F5.

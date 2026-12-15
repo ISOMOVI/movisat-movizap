@@ -207,6 +207,9 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `CAD_3.3` | Parceiros | `/cadastro/parceiros` | `owner` | 1 |
 | `CAD_3.4` | Interno | `/cadastro/interno` | `owner` | 1 |
 | `CAD_3.5` | Catálogo | `/cadastro/catalogo` | `owner` | 1 |
+| `OPE_1.1` | Ordem de serviço | `/operacional/os` | `owner` | 1 |
+| `OPE_2.1` | Hub Técnicos | `/operacional/tecnicos` | `owner` | 1 |
+| `OPE_3.1` | Checklist interno | `/operacional/checklist` | `owner` | 1 |
 | `EST_1.1` | Resumo (Estoque) | `/estoque/resumo` | `owner` | 1 |
 | `EST_1.2` | Compras (Estoque) | `/estoque/compras` | `owner` | 1 |
 | `EST_1.3` | Inventário (Estoque) | `/estoque/inventario` | `owner` | 1 |
@@ -333,6 +336,9 @@ O campo **`icone`** deste registro é o que o menu desenha, e ele é **a fonte
 | `CAD_3.3` Parceiros | `bi-person-badge` | menu (migrada do FPSL, 09/12) |
 | `CAD_3.4` Interno | `bi-house-gear` | menu (migrada do FPSL, 09/12) |
 | `CAD_3.5` Catálogo | `bi-collection` | menu (10/12, nova) |
+| `OPE_1.1` Ordem de serviço | `bi-clipboard-check` | menu (14/12, nova) |
+| `OPE_2.1` Hub Técnicos | `bi-person-gear` | menu (14/12, nova) |
+| `OPE_3.1` Checklist interno | `bi-card-checklist` | menu (14/12, nova) |
 | `EST_1.1` Resumo (Estoque) | `bi-box-seam` | menu (09/12, nova) |
 | `EST_1.2` Compras (Estoque) | `bi-cart-plus` | menu (09/12, nova) |
 | `EST_1.3` Inventário (Estoque) | `bi-clipboard-data` | menu (09/12, nova) |
@@ -935,3 +941,24 @@ para o MoviZap"*. Dados no FPSL (`/painel/api/estoque`, doc dono
 `docs/fpsl/36_Estoque.md`), pela passagem `/api/fpsl/estoque`. Nascem `owner`,
 página "Estoque" na `CFG_15.1`. Padrão dele para as cinco: cabeçalho + grade +
 ficha na gaveta, **sem cartões no topo**.
+
+## 🆕 14/12 — o grupo Operacional (OPE_1.1, OPE_2.1, OPE_3.1) e o FPSL interno
+
+🔵 Dele, 14/12: a OS, o checklist do técnico e o termo nascem no **FPSL interno**
+(o novo: `~/fpsl_interno`, serviço próprio em `127.0.0.1:8016`, banco próprio) e
+vêm para o MoviZap como o grupo **Operacional**, com TRÊS itens — Ordem de
+serviço · Hub Técnicos · Checklist interno —, *"inicialmente somente owner"*.
+**O FPSL atual não se mexe e não participa.**
+
+🚨 A primeira versão do mesmo dia era UMA tela "Operacional" com cartões de
+resumo e abas Veículos/Termo/Pendências. Ele mandou refazer: *"não pedi resumo
+de itens nenhum"* e *"esses dados é para o contratual, para o inventário do
+cliente lá dentro"*. Por isso o inventário do cliente (veículos, rastreador,
+chip e itens) é a aba **Inventário** da ficha do cliente na `CTR_1.1`.
+
+As três estão na tabela única de telas e na de ícones, acima. Dados pela
+passagem `/api/fpsl-interno/<caminho>` (`movizap/ponte_fpsl_interno.py`), que é
+OUTRA em relação a `/api/fpsl` (essa continua falando com o FPSL atual). A chave
+do serviço é lida do arquivo dele (`~/fpsl_interno/.chave`, 600): não entra em
+`.env` nem em `Settings`. O grupo fica depois de "Painéis" e ainda não é
+concedível na `CFG_15.1`.

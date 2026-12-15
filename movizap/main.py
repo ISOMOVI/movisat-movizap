@@ -63,6 +63,9 @@ from . import email_contas
 from . import gmail_extra
 from . import email_agendado
 from . import ponte_painel_fpsl
+from . import ponte_fpsl_interno
+from . import os_envio
+from . import checklist_link
 from . import ponte_interno
 from . import ponte_cadastro
 from . import orcamento as orcamento_mod
@@ -1350,6 +1353,94 @@ async def passagem_painel_fpsl(caminho: str, request: Request,
         cab["Content-Disposition"] = r.headers["content-disposition"]
     return Response(content=r.content, status_code=r.status_code,
                     media_type=r.headers.get("content-type"), headers=cab)
+
+# 🆕 14/12: a passagem para o FPSL INTERNO (o novo; serviço próprio, 127.0.0.1).
+# O FPSL atual segue pela rota acima e não se mexe. Regras em
+# `movizap/ponte_fpsl_interno.py`.
+@app.api_route("/api/fpsl-interno/{caminho:path}",
+               methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def passagem_fpsl_interno(caminho: str, request: Request,
+                                usuario: dict = Depends(auth.get_usuario)):
+    try:
+        ponte_fpsl_interno.conferir(usuario, caminho)
+    except ponte_fpsl_interno.CaminhoInvalido:
+        raise HTTPException(status_code=404, detail="Caminho inválido.")
+    except ponte_fpsl_interno.SemTela:
+        raise HTTPException(status_code=403, detail="Sem permissão para esta tela.")
+    corpo = await request.body()
+    try:
+        r = await run_in_threadpool(
+            ponte_fpsl_interno.repassar, usuario, request.method, caminho,
+            request.url.query, corpo, request.headers.get("content-type"))
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="O FPSL interno não respondeu no tempo.")
+    except (httpx.HTTPError, OSError):
+        raise HTTPException(status_code=502, detail="Não foi possível falar com o FPSL interno.")
+    cab = {}
+    if r.headers.get("content-disposition"):
+        cab["Content-Disposition"] = r.headers["content-disposition"]
+    return Response(content=r.content, status_code=r.status_code,
+                    media_type=r.headers.get("content-type"), headers=cab)
+
+
+# 🆕 14/12: enviar a OS ao cliente, por WhatsApp ou e-mail (tela OPE_1.1).
+# 🔵 Dele: "como botões apenas, que enviam para o contato do cliente que vem na
+# OS -igual do harmonit-", e a flag "Enviar OS ao Cliente" do Finalizar. O
+# destino é o contato GRAVADO NA OS; o PDF é a OS enxuta (sem itens). Regras em
+# `movizap/os_envio.py`.
+class EnvioDaOS(BaseModel):
+    por: str = Field(max_length=20)
+
+
+@app.post("/api/operacional/os/{numero}/enviar")
+def operacional_enviar_os(numero: int, corpo: EnvioDaOS,
+                          usuario: dict = Depends(auth.requer_tela("OPE_1.1"))):
+    try:
+        return os_envio.enviar(usuario, numero, corpo.por,
+                               _atendente_do_usuario(usuario))
+    except os_envio.Recusa as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except (httpx.HTTPError, OSError):
+        raise HTTPException(status_code=502,
+                            detail="Não foi possível falar com o FPSL interno.")
+
+
+# 🆕 14/12: o checklist do técnico pelo LINK da OS (`movizap/checklist_link.py`).
+# 🔵 Dele: "cada técnico vai receber o link para preencher a OS no navegador", "específico para
+# aquela OS e depois expirará"; "o operador clica em gerar link ... e em enviar ao técnico, ao
+# fazer isso abre a conversa dele do movizap já com o link no corpo de texto".
+# 🚨 As duas rotas `/api/publico/checklist/...` NÃO pedem login: o token é o segredo, e link
+# inválido, vencido, usado ou cancelado devolve a MESMA frase. Quem guarda tudo é o FPSL interno.
+def _checklist_do_link(f, *args):
+    try:
+        return f(*args)
+    except checklist_link.NaoVale:
+        raise HTTPException(status_code=404, detail=checklist_link.NAO_VALE)
+    except checklist_link.Recusa as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except (httpx.HTTPError, OSError):
+        raise HTTPException(status_code=502, detail="Não foi possível concluir agora. Tente de novo em instantes.")
+
+
+@app.get("/api/publico/checklist/{token}")
+def checklist_publico_abrir(token: str):
+    return _checklist_do_link(checklist_link.abrir, token)
+
+
+@app.post("/api/publico/checklist/{token}")
+async def checklist_publico_responder(token: str, request: Request):
+    corpo = await request.body()
+    return await run_in_threadpool(_checklist_do_link, checklist_link.responder, token, corpo,
+                                   request.headers.get("content-type"))
+
+
+@app.post("/api/operacional/os/{numero}/checklist/para-o-tecnico")
+def operacional_checklist_para_o_tecnico(numero: int, modelo: str = "",
+                                         usuario: dict = Depends(auth.requer_tela("OPE_1.1"))):
+    # 🆕 14/12: `modelo` = o TIPO de checklist escolhido na OS (as perguntas são por tipo de OS);
+    # vazio = o tipo que vale para a OS. Quem valida é o FPSL interno.
+    return _checklist_do_link(checklist_link.para_o_tecnico, usuario, numero, modelo[:60])
+
 
 class OrdemDoAgendamento(BaseModel):
     numero_os: int

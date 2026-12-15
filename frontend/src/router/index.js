@@ -435,6 +435,25 @@ const rotas = [
     component: () => import('../telas/Catalogo.vue'),
     meta: { codigo: 'CAD_3.5', titulo: 'Catálogo', largo: true },
   },
+  // 🆕 14/12: Operacional (OPE_1.1, 2.1, 3.1), telas do FPSL INTERNO pela ponte própria.
+  {
+    path: '/operacional/os',
+    name: 'OPE_1.1',
+    component: () => import('../telas/operacional/OrdemDeServico.vue'),
+    meta: { codigo: 'OPE_1.1', titulo: 'Ordem de serviço', largo: true },
+  },
+  {
+    path: '/operacional/tecnicos',
+    name: 'OPE_2.1',
+    component: () => import('../telas/operacional/HubTecnicos.vue'),
+    meta: { codigo: 'OPE_2.1', titulo: 'Hub Técnicos', largo: true },
+  },
+  {
+    path: '/operacional/checklist',
+    name: 'OPE_3.1',
+    component: () => import('../telas/operacional/ChecklistInterno.vue'),
+    meta: { codigo: 'OPE_3.1', titulo: 'Checklist interno', largo: true },
+  },
   // 🆕 09/12: Estoque (EST_1.x), telas do FPSL pela ponte.
   {
     path: '/estoque/resumo',
