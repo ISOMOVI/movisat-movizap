@@ -51,6 +51,9 @@ class Resp:
 
 def _limpar():
     banco.executar("DELETE FROM pipeline_card WHERE titulo = %s", (TITULO,))
+    # 15/12: a OS nascida (fingida, 99901) ganha a linha de origem do chamado
+    banco.executar("DELETE FROM os_observacao WHERE numero_os = 99901 "
+                   "AND texto LIKE '[sistema] OS gerada do chamado #%%'")
 
 
 @pytest.fixture(scope="module", autouse=True)

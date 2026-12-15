@@ -136,6 +136,10 @@ def repassar(usuario: dict, metodo: str, sub: str, query: str,
 
 # ── a conversão do chamado ────────────────────────────────────────────────
 _PLACA = re.compile(r"\b([A-Z]{3})-?(\d[A-Z0-9]\d{2})\b")
+# 🔵 15/12: o cliente escreveu "GGA 5B15" no campo da placa e o modal não
+# reconheceu. O ESPAÇO só vale no campo da placa: no texto livre "dia 0912"
+# viraria placa.
+_PLACA_NO_CAMPO = re.compile(r"\b([A-Z]{3})[-\s]?(\d[A-Z0-9]\d{2})\b")
 
 
 def _primeiro(v) -> str:
@@ -148,9 +152,10 @@ def _so_digitos(v: str) -> str:
     return re.sub(r"\D", "", v or "")
 
 
-def placas_do_texto(texto: str) -> list[str]:
+def placas_do_texto(texto: str, campo_de_placa: bool = False) -> list[str]:
     vistas: list[str] = []
-    for a, b in _PLACA.findall((texto or "").upper()):
+    regra = _PLACA_NO_CAMPO if campo_de_placa else _PLACA
+    for a, b in regra.findall((texto or "").upper()):
         p = a + b
         if p not in vistas:
             vistas.append(p)
@@ -183,7 +188,7 @@ def converter(card: dict, cliente: dict | None, respostas: list[dict],
     placas: list[str] = []
     for chave, valor in por_chave.items():
         if "placa" in chave:
-            for p in placas_do_texto(valor):
+            for p in placas_do_texto(valor, campo_de_placa=True):
                 if p not in placas:
                     placas.append(p)
     descricao = achar("descri", "problema", "defeito", "relato", "mensagem",
@@ -223,6 +228,90 @@ def dados_do_chamado(card_id: int) -> dict:
     return converter(card, cliente, respostas)
 
 
+# ── o que o chamado leva para a OS (15/12) ────────────────────────────────
+# 🔵 15/12, dele (a Erika achou: o chamado 9311 virou a OS 17239 e os prints
+# que o Thiago pôs nas observações do chamado não apareciam na OS): *"manter
+# como está mas trazer o log também, indicando quem colocou e quando, origem
+# também"*.
+#   · cada observação do chamado é COPIADA para a OS com o mesmo texto, autor e
+#     horário; os anexos apontam para o MESMO arquivo no disco (apagar uma
+#     observação só a marca -- ninguém apaga o arquivo);
+#   · uma linha `[sistema]` na OS diz a origem (chamado e formulário), quem
+#     gerou e, de cada observação trazida, quem a colocou e quando;
+#   · o formulário ganha o número da OS (`numero_ordem`, só se vazio), e a
+#     ficha da OS passa a mostrar os "Dados do chamado".
+# 🚨 NÃO grava `pipeline_card.numero_os` no chamado: é a identidade do card de
+# OS (índice único por aba), e o chamado se passaria pela OS.
+# 🚨 `solicitacao_os` também fica de fora: é a fila de "gerar OS do
+# formulário", e uma linha ali seria pedido de nova geração.
+MARCA_DA_GERADA = "OS gerada por este chamado:"
+
+
+def _quando(em) -> str:
+    return em.strftime("%d/%m %H:%M") if em else "?"
+
+
+def texto_da_origem(card: dict, formulario: dict | None, origens: list[dict],
+                    quem_gerou: str | None) -> str:
+    texto = f"[sistema] OS gerada do chamado #{card['id']}"
+    if formulario:
+        texto += f" (formulário {formulario.get('titulo') or '?'} nº {formulario['id']})"
+    if quem_gerou:
+        texto += f" por {quem_gerou}"
+    texto += "."
+    if origens:
+        itens = " · ".join(f"{o.get('quem') or 'sem autor'} {_quando(o.get('em'))}"
+                           for o in origens)
+        texto += (f" {len(origens)} observação(ões) trazida(s) do chamado, "
+                  f"com quem colocou e quando: {itens}.")
+    return texto
+
+
+def levar_ao_nascer(card: dict, numeros: list[int], usuario: dict) -> int:
+    """Copia as observações do chamado para cada OS nascida, deixa o log de
+    origem em cada uma e liga o formulário à OS. Uma transação: ou vai tudo,
+    ou nada. Devolve quantas observações foram trazidas (por OS)."""
+    sol = card.get("solicitacao_id")
+    origens: list[dict] = []
+    formulario = None
+    if sol:
+        origens = banco.varios(
+            """SELECT o.id, o.texto, o.atendente_id, o.em, a.nome AS quem
+                 FROM os_observacao o
+                 LEFT JOIN atendente a ON a.id = o.atendente_id
+                WHERE o.solicitacao_id = %s AND o.apagada_em IS NULL
+                  AND o.texto NOT LIKE %s
+                ORDER BY o.em, o.id""", (sol, MARCA_DA_GERADA + "%"))
+        formulario = banco.um(
+            """SELECT s.id, f.titulo FROM formulario_solicitacao s
+                 JOIN formulario f ON f.id = s.formulario_id
+                WHERE s.id = %s""", (sol,))
+    log_origem = texto_da_origem(card, formulario, origens, usuario.get("nome"))
+    with banco.cursor() as cur:
+        for numero in numeros:
+            for o in origens:
+                cur.execute(
+                    """INSERT INTO os_observacao (numero_os, texto, atendente_id, em)
+                       VALUES (%s, %s, %s, %s) RETURNING id""",
+                    (int(numero), o["texto"], o["atendente_id"], o["em"]))
+                novo = cur.fetchone()["id"]
+                cur.execute(
+                    """INSERT INTO os_observacao_arquivo
+                              (observacao_id, nome_original, caminho, bytes, mime, criado_em)
+                       SELECT %s, nome_original, caminho, bytes, mime, criado_em
+                         FROM os_observacao_arquivo WHERE observacao_id = %s
+                        ORDER BY id""", (novo, o["id"]))
+            cur.execute(
+                "INSERT INTO os_observacao (numero_os, texto, atendente_id) VALUES (%s, %s, %s)",
+                (int(numero), log_origem, usuario.get("id")))
+        if sol and numeros:
+            cur.execute(
+                """UPDATE formulario_solicitacao SET numero_ordem = %s
+                    WHERE id = %s AND numero_ordem IS NULL""",
+                (str(numeros[0]), sol))
+    return len(origens)
+
+
 # ── a geração ─────────────────────────────────────────────────────────────
 def gerar(card_id: int, usuario: dict, corpo: bytes) -> tuple[int, dict]:
     """Gera as OS no FPSL e, se alguma nasceu, finaliza o chamado.
@@ -254,11 +343,21 @@ def gerar(card_id: int, usuario: dict, corpo: bytes) -> tuple[int, dict]:
         d["chamado_finalizado"] = True
     except Exception:  # noqa: BLE001 -- a OS já nasceu; o card se resolve à mão
         log.exception("chamado %s: OS %s nasceu e o finalizar falhou", card_id, numeros)
+    # 🔵 15/12: o chamado leva as observações (e o log de origem) para a OS.
+    # ⚠️ A OS já nasceu: falha aqui não vira erro da geração, mas fica DITA
+    # na resposta e no log -- calar seria repetir o que a Erika achou.
+    try:
+        d["observacoes_levadas"] = levar_ao_nascer(
+            card, [c["numero_ordem"] for c in nascidas], usuario)
+    except Exception:  # noqa: BLE001
+        d["observacoes_levadas"] = None
+        log.exception("chamado %s: OS %s nasceu e as observações NÃO foram levadas",
+                      card_id, numeros)
     if card.get("solicitacao_id"):
         banco.executar(
             "INSERT INTO os_observacao (solicitacao_id, texto, atendente_id) "
             "VALUES (%s, %s, %s)",
-            (card["solicitacao_id"], f"OS gerada por este chamado: {numeros} ({rotulo}).",
+            (card["solicitacao_id"], f"{MARCA_DA_GERADA} {numeros} ({rotulo}).",
              usuario.get("id")))
     d["os_geradas"] = [c["numero_ordem"] for c in nascidas]
     log.info("chamado %s virou OS %s (%s) por %s", card_id, numeros, rotulo,
