@@ -1,2 +1,0 @@
-import{T as c,U as i,J as r}from"./index-b6xvMVen.js";const l="/api/fpsl/",o=e=>l+String(e).replace(/^\/+/,"").replace(/^painel\/api\//,""),s={get:e=>r.get(o(e)),post:(e,a)=>r.post(o(e),a),put:(e,a)=>r.put(o(e),a),del:e=>r.del(o(e)),enviar:(e,a)=>i(o(e),a),async baixar(e,a){const p=await c(o(e)),t=document.createElement("a");t.href=URL.createObjectURL(p),t.download=a||"arquivo",document.body.appendChild(t),t.click(),t.remove(),setTimeout(()=>URL.revokeObjectURL(t.href),1e3)}};export{s as f};
-//# sourceMappingURL=fpsl-DU8A64ru.js.map

@@ -56,3 +56,8 @@ backups/
 # 🚨 Le e envia e-mail de QUALQUER pessoa do dominio. Nunca versionar.
 .google_sa.json
 *-sa.json
+
+# ---- builds guardados para volta atras (16/12/2026) ----
+# Pastas de troca do build do frontend: sao copia do dist, que ja nao se versiona.
+frontend/dist*anterior*/
+frontend/dist_novo/
