@@ -107,7 +107,9 @@ class TestOQueGanhouValidacao:
         acontece -- e passa calada. É o elo *quem devolve → quem lê*."""
         usadas = {c["validacao"] for c in campos() if c["validacao"]}
         conhecidas = set(formularios._TAMANHO_DO_DOCUMENTO) | {
-            "email", "telefone", "placa"}
+            "email", "telefone", "placa",
+            # 15/12: o par "Sai → Entra" e a quantidade contada pelo servidor
+            formularios.REGRA_PARES, formularios.REGRA_CONTA}
         assert usadas <= conhecidas, usadas - conhecidas
 
 

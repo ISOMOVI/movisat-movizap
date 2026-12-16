@@ -27,7 +27,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from movizap import banco, formularios, paineis, pipeline  # noqa: E402
 
-REENDERECADAS = (15746, 15695, 16492)
+# 🔵 15/12: eram tres. A 15695 (Pos venda) saiu da lista com a eliminacao do
+# painel Pos-venda (migracao 154): sem painel de destino, ela nao e mais
+# "reenderecada" -- cai em `fora_do_quadro`, contada com o numero cru.
+REENDERECADAS = (15746, 16492)
+ELIMINADA = 15695
+
+# 🔵 15/12: os quatro formularios que apontavam para o Pos-venda ficam sem
+# fila -- a resposta entra em Solicitacoes, sem card.
+SEM_FILA = ("ces", "contato", "ideias-sugestoes", "nps")
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +52,7 @@ class TestAsTresSairamDaOperacao:
 
     def test_nenhuma_das_tres_e_coluna_da_operacao(self):
         ids = {sid for sid, _ in paineis.SITUACOES}
-        assert ids.isdisjoint(REENDERECADAS)
+        assert ids.isdisjoint(REENDERECADAS + (ELIMINADA,))
         nomes = {nome for _, nome in paineis.SITUACOES}
         assert "Financeiro" not in nomes
         assert "Pós venda" not in nomes
@@ -74,10 +82,16 @@ class TestCadaUmaTemDESTINO:
         assert d[15746]["codigo_tela"] == "PNL_1.4"
         assert d[15746]["titulo"] == "Nova solicitação"
 
-    def test_a_de_pos_venda_vai_para_NOVA_SOLICITACAO_do_Pos_venda(self):
-        d = {e["recebe_situacao"]: e for e in pipeline.etapas_que_recebem()}
-        assert d[15695]["codigo_tela"] == "PNL_1.3"
-        assert d[15695]["titulo"] == "Nova solicitação"
+    def test_a_de_pos_venda_NAO_tem_mais_destino_nem_e_coluna(self):
+        """🔵 15/12: o painel Pós-venda foi eliminado por ele. 🚨 A 15695 não
+        volta a ser coluna da Operação (a decisão de 11/11 continua) e não é
+        mais reendereçada: uma OS posta nela no ERP é CONTADA em
+        `fora_do_quadro`, com o número cru -- não some e a tela não diz
+        "noutro painel" de um painel que não existe."""
+        d = {e["recebe_situacao"] for e in pipeline.etapas_que_recebem()}
+        assert ELIMINADA not in d
+        assert ELIMINADA not in paineis.SITUACOES_REENDERECADAS
+        assert ELIMINADA not in {sid for sid, _ in paineis.SITUACOES}
 
     def test_a_contratual_vai_para_a_PRIMEIRA_etapa_do_Contratual(self):
         """🔴 ESTA É A QUE ESPERA ELE: o Contratual **não tem** "Nova
@@ -124,47 +138,37 @@ class TestOFormularioDizOndeOCardNasce:
         assert d["codigo_tela"] == "PNL_1.1"
         assert d["titulo"] == "Chamados"
 
-    def test_as_duas_PESQUISAS_vao_para_Pos_venda_e_nao_Treinamentos(self):
-        """🚨 O EMPATE QUE A REGRA DERIVADA ERROU: o painel Pós-venda tem duas
-        abas, e *"a primeira por ordem"* entregava CES e NPS na fila de
-        **Treinamentos**. Pesquisa não é treinamento. ⚠️ Derivação com empate
-        precisa de desempate nomeado, não do acaso da `ordem`."""
-        for codigo in ("ces", "nps"):
-            d = formularios.etapa_de_destino(codigo)
-            assert d["codigo_tela"] == "PNL_1.3", codigo
+    def test_os_quatro_do_antigo_Pos_venda_ficam_SEM_fila(self):
+        """🚨 ESTA TRAVA FOI INVERTIDA DUAS VEZES, e cada inversão é o registro
+        de uma decisão dele.
 
-    def test_o_CONTATO_e_o_IDEIAS_vao_para_a_fila_do_Pos_venda(self):
-        """🚨 ESTA TRAVA FOI INVERTIDA EM 12/11, e a inversão é o registro de
-        uma decisão dele, não um conserto.
+        Até 11/11: Contato e IDEIAS sem fila. 🔵 12/11: *"pode gerar card para
+        Pós-venda"* (migração 108), e as duas pesquisas com desempate nomeado
+        para a `PNL_1.3`. 🔵 15/12: o painel Pós-venda foi ELIMINADO -- *"pode
+        eliminar, nada nasce ali ... vai parar no CRM externo"* (migração 154).
+        Os quatro voltam a não ter fila: a resposta entra em Solicitações e
+        não nasce card.
 
-        Até 11/11 ela afirmava o contrário -- *"`None` não é defeito: o
-        Contato e o IDEIAS não têm fila, e inventar uma os colocaria numa
-        coluna que ninguém olha"*. 🔵 Em 12/11 ele decidiu: *"pode gerar card
-        para Pós-venda"* e, sobre a etapa, *"isso, nova solicitação"*. A
-        migração 108 é quem mudou o banco.
-
-        ⚠️ Inverti em vez de apagar: sem trava, o destino podia voltar a ser
-        nulo por descuido e ninguém veria -- o envio entraria na lista de
-        Solicitações e não nasceria card em painel nenhum.
+        ⚠️ Nomeados um a um: formulário NOVO sem destino continua sendo
+        defeito (`test_TODO_formulario_tem_para_onde_mandar_o_card`).
         """
-        for codigo in ("contato", "ideias-sugestoes"):
-            d = formularios.etapa_de_destino(codigo)
-            assert d is not None, codigo
-            assert d["codigo_tela"] == "PNL_1.3", codigo
-            assert d["titulo"] == "Nova solicitação", codigo
+        for slug in SEM_FILA:
+            assert formularios.etapa_de_destino(slug) is None, slug
+            linha = banco.um(
+                "SELECT painel, etapa_destino_id FROM formulario "
+                " WHERE slug = %s", (slug,))
+            assert linha is not None, slug
+            assert linha["painel"] is None, slug
+            assert linha["etapa_destino_id"] is None, slug
 
-    def test_o_IDEIAS_tem_destino_mesmo_DESLIGADO(self):
-        """⚠️ Destino e interruptor são coisas separadas, e confundi-los seria
-        o defeito: o `ideias-sugestoes` está `ativo = false` até ele ligar, e
-        isso NÃO pode apagar o destino. Se apagasse, ligar o formulário um dia
-        o faria nascer sem fila outra vez."""
+    def test_o_IDEIAS_continua_DESLIGADO(self):
+        """⚠️ Ligar o formulário é ato dele; a eliminação do painel não ligou
+        nem desligou nada."""
         linha = banco.um(
-            "SELECT ativo, painel, etapa_destino_id FROM formulario "
-            " WHERE slug = %s", ("ideias-sugestoes",))
+            "SELECT ativo FROM formulario WHERE slug = %s",
+            ("ideias-sugestoes",))
         assert linha["ativo"] is False, (
             "ligar o formulario e ato dele; se ja esta ligado, atualize esta trava")
-        assert linha["painel"] == "pos_venda"
-        assert linha["etapa_destino_id"] is not None
 
     def test_todo_formulario_COM_painel_tem_destino(self):
         """🚨 A trava simétrica: formulário com painel e sem destino é uma
@@ -339,8 +343,10 @@ class TestORastreioDaOrigemNaoSePerde:
             """SELECT slug FROM formulario
                 WHERE painel IS NULL OR etapa_destino_id IS NULL
                 ORDER BY slug""")
-        assert not sem_destino, (
-            "formulario sem destino de card: "
+        # 🔵 15/12: os quatro do antigo Pos-venda ficam sem fila por decisao
+        # dele (migracao 154). A lista e EXATA: nem um a mais, nem um a menos.
+        assert [f["slug"] for f in sem_destino] == sorted(SEM_FILA), (
+            "formulario sem destino de card fora da lista decidida: "
             + ", ".join(f["slug"] for f in sem_destino))
 
     def test_o_destino_de_cada_formulario_e_uma_etapa_QUE_EXISTE(self):

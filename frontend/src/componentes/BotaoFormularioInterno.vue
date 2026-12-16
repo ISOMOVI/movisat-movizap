@@ -187,7 +187,7 @@ function teclado(evento) {
    nunca em branco. */
 const PAINEIS = {
   compras: 'Compras', financeiro: 'Financeiro', contratual: 'Contratual',
-  pos_venda: 'Pós-venda', operacao: 'Operação',
+  operacao: 'Operação',
 }
 const painelPorExtenso = computed(
   () => PAINEIS[feito.value?.painel] || feito.value?.painel || '')

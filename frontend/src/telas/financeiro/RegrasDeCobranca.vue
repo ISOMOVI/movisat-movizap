@@ -233,7 +233,8 @@ onMounted(carregar)
 .tela__cabecalho { display: flex; align-items: center; gap: var(--e-2); }
 .tela__cabecalho h1 { margin: 0; font-size: var(--txt-xl); }
 .regras__nova { margin-left: auto; }
-.regras__rolo { overflow-x: auto; }
+/* 15/12 (UX, item 13): `position: relative` para segurar o rótulo `.so-leitor` da última coluna, que rolava a PÁGINA no celular. */
+.regras__rolo { overflow-x: auto; position: relative; max-width: 100%; }
 .regras__col-ativa { width: 70px; text-align: center; }
 .regras__col-acao { width: 90px; text-align: right; }
 .regras__previa { max-width: 520px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

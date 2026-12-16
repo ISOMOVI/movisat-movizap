@@ -38,8 +38,14 @@ MAPA = RAIZ / "dados" / "formularios_bitrix" / "mapa_bruto.json"
 # mover um formulário de painel é editar esta tabela e rodar a carga: sem
 # migração, sem deploy. `None` = *"SEM PAINEL — Contato"*, decisão dele.
 NOSSOS = [
-    ("CES",                 "70",  "ces",                    "Pesquisa CES",                          "Qualidade", "pos_venda"),
-    ("NPS",                 "64",  "nps",                    "Pesquisa NPS",                          "Qualidade", "pos_venda"),
+    # 🔵 15/12: o painel Pos-venda foi ELIMINADO (dele: *"pode eliminar, nada
+    # nasce ali ... vai parar no CRM externo"*). As duas pesquisas ficam SEM
+    # PAINEL, como o Contato: a resposta fica so em Solicitacoes, sem card.
+    # ⚠️ A migracao 154 tirou `pos_venda` do CHECK de `formulario.painel`:
+    # voltar a escrever a palavra aqui faz a carga parar com erro, nao criar
+    # card em fila que nao existe.
+    ("CES",                 "70",  "ces",                    "Pesquisa CES",                          "Qualidade", None),
+    ("NPS",                 "64",  "nps",                    "Pesquisa NPS",                          "Qualidade", None),
     ("SUPORTE",             "32",  "suporte",                "Suporte",                               "Suporte", "operacao"),
     ("DEMONSTRACAO",        "220", "demonstracao",           "Solicitação de demonstração",           "Comercial", "operacao"),
     ("TESTE_GRATUITO",      "96",  "teste-gratuito",         "Teste gratuito",                        "Comercial", "operacao"),
@@ -468,6 +474,14 @@ VALIDACOES = {
         "cpf": "cpf",
         "e-mail": "email",
         "telefone": "telefone",
+        # 🆕 15/12 (migracoes 152 e 153, mockup aprovado por ele): o campo dos veiculos
+        # vira PARES "Sai: ... → Entra: ..." e a quantidade e contada pelo
+        # servidor (`movizap/formularios.py`, REGRA_PARES e REGRA_CONTA).
+        # ⚠️ `formulario_campo.validacao` e varchar(16): a marca tem de caber.
+        # 🚨 ESTE arquivo e a fonte: sem as duas linhas, a proxima carga
+        # devolveria o campo ao texto livre, calada.
+        "substituicao-de-veiculos": "par_sai_entra",
+        "quantidade-de-veiculos-que-serao-substit": "conta_pares",
     },
     "TESTE_GRATUITO": {
         "cnpj": "cnpj",

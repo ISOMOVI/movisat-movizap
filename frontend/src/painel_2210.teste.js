@@ -231,8 +231,12 @@ describe('as colunas', () => {
   it('clicar no cabeçalho FECHA uma coluna, e e escolha de quem usa', async () => {
     /* ⚠️ Colapsar continua existindo -- o que saiu foi o AUTOMATICO por estar
        vazia. A coluna nasce aberta, e o clique a fecha. */
-    const tela = await abrir(quadro())
-    const vazia = tela.findAll('.coluna').find((c) => c.text().includes('Contratual'))
+    /* 🔵 15/12: a coluna VAZIA deixou de fechar (virou faixa estreita, com corpo);
+       quem fecha no clique é a que TEM card. */
+    const tela = await abrir(quadro({
+      cards: { s15746: [card({ id: 9, situacao_id: 15746 })] },
+    }))
+    const vazia = tela.findAll('.coluna').find((c) => c.text().includes('Financeiro'))
     expect(vazia.classes()).not.toContain('coluna--fechada')
     /* ⚠️ ESTA TRAVA MEDIA A COLUNA ABERTA PELO TEXTO *"situação N no
        Harmonit"*, e em 11/11 ele mandou tirar essa frase (*"voltou a aparecr
@@ -246,15 +250,19 @@ describe('as colunas', () => {
     expect(vazia.find('.coluna__corpo').exists()).toBe(false)
   })
 
-  it('🚨 o alvo da coluna vazia CONVIDA a soltar quando se pode mover', async () => {
+  it('🔵 15/12: o alvo da coluna vazia existe e NÃO traz frase (a tela não comenta o dado)', async () => {
     const tela = await abrir(quadro({ podeMover: true }))
     const vazia = tela.findAll('.coluna').find((c) => c.text().includes('Contratual'))
-    expect(vazia.find('.coluna__alvo-vazio').text()).toContain('solte um card aqui')
+    expect(vazia.find('.coluna__alvo-vazio').exists()).toBe(true)
+    expect(vazia.find('.coluna__alvo-vazio').text()).toBe('')
+    expect(tela.text()).not.toContain('solte um card aqui')
   })
 
   it('⚠️ e NAO convida quando nao se pode mover', async () => {
     const tela = await abrir(quadro({ podeMover: false }))
     const vazia = tela.findAll('.coluna').find((c) => c.text().includes('Contratual'))
+    // 15/12: na faixa estreita não cabe texto; alargada (um clique), diz o estado.
+    await vazia.find('.coluna__botao').trigger('click')
     expect(vazia.find('.coluna__alvo-vazio').text()).toContain('sem OS nesta etapa')
   })
 })

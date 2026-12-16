@@ -291,10 +291,15 @@ class TestOQuadro:
         """⚠️ Não é 404: 404 faria parecer erro de digitação. A frase diz que a
         tela ainda não existe."""
         cab = {"Authorization": f"Bearer {token}"}
-        for painel in ("pos_venda", "contratual", "financeiro"):
+        for painel in ("contratual", "financeiro"):
             r = cliente.get(f"/api/paineis/{painel}", headers=cab)
             assert r.status_code == 400, r.text
             assert "ainda não existe" in r.text
+        # 🔵 15/12: o Pós-venda foi eliminado por ele (migração 154): é painel
+        # desconhecido, e a frase não promete tela.
+        r = cliente.get("/api/paineis/pos_venda", headers=cab)
+        assert r.status_code == 400, r.text
+        assert "ainda não existe" not in r.text
 
     def test_painel_desconhecido_recusa(self, cliente, token):
         r = cliente.get("/api/paineis/marte",

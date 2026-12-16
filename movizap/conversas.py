@@ -34,6 +34,38 @@ from . import (automacao, banco, bitrix, cadastro, ia, midia as midia_mod,
 
 log = logging.getLogger("movizap.conversas")
 
+
+def motivo_do_envio(e) -> dict:
+    """O que a tela diz quando o WhatsApp não aceitou o envio: a CAUSA e se vale tentar de novo.
+
+    🔵 15/12 (UX, item 2). 📏 Em 7 dias, 23 dos 30 erros de botão foram `enviar_mensagem`, e 18
+    deles chegaram como "O WhatsApp recusou: Bad Request" -- a pessoa não sabia se era o número,
+    o canal ou ela. Apurado: 10 dos 18 eram conversas cujo "telefone" não tem WhatsApp (o
+    identificador `@lid` da importação de 09/12); os outros 8 eram números com WhatsApp, numa
+    recusa que o Evolution não explicou e que passou sozinha (as mesmas conversas enviaram antes
+    e depois, no mesmo dia).
+
+    🚨 NADA SE ADIVINHA: só vira causa o que o corpo do Evolution diz (`e.causa`) ou o que o
+    status prova (0 = não respondeu; 5xx = falhou do lado de lá). O resto é a frase honesta.
+    `tentar_de_novo` = a falha pode ser passageira; a tela oferece o botão e MANTÉM o texto.
+    """
+    causa = getattr(e, "causa", "") or ""
+    status = getattr(e, "status", 0) or 0
+    if causa == "sem_whatsapp":
+        return {"causa": causa, "tentar_de_novo": False,
+                "motivo": "Este número não tem WhatsApp. A mensagem não saiu: confira o telefone do contato."}
+    if causa == "canal_fora":
+        return {"causa": causa, "tentar_de_novo": True,
+                "motivo": "O canal do WhatsApp está desconectado. A mensagem não saiu."}
+    if status == 0:
+        return {"causa": "sem_resposta", "tentar_de_novo": True,
+                "motivo": "O canal do WhatsApp não respondeu. A mensagem não saiu."}
+    if status >= 500:
+        return {"causa": "falha_do_canal", "tentar_de_novo": True,
+                "motivo": "O canal do WhatsApp falhou ao enviar. A mensagem não saiu."}
+    return {"causa": "nao_informada", "tentar_de_novo": True,
+            "motivo": "O WhatsApp recusou o envio e não disse o motivo. A mensagem não saiu."}
+
 # 5s: a caixa de entrada precisa parecer "ao vivo" sem que ninguém dependa de
 # apertar F5. O custo é um SELECT em índice quando não há nada pendente.
 INTERVALO_SEG = 5
@@ -1555,6 +1587,16 @@ def listar(estado: str | None = None, atendente_id: int | None = None,
         SELECT c.id, c.estado, c.telefone_e164, c.contato_id, c.canal_id,
                c.tipo, c.grupo_jid, c.grupo_nome,
                c.ultima_atividade_em, c.criada_em, c.atendente_id,
+               -- 🔵 15/12 (UX, item 12): 📏 516 respostas 404 de
+               -- `/api/conversas/N/foto` numa semana. `sem_foto` = a foto de
+               -- perfil deste número foi procurada nas últimas 24 h (a mesma
+               -- validade do `foto.VALIDADE`) e a pessoa NÃO tem. A tela usa
+               -- isso para nem pedir. Falso também quando nunca se procurou:
+               -- aí a tela pede, como sempre pediu. ⚠️ Não leva parâmetro: a
+               -- ordem posicional dos parâmetros desta consulta não muda.
+               EXISTS (SELECT 1 FROM foto_perfil fp
+                        WHERE fp.e164 = c.telefone_e164 AND fp.sem_foto
+                          AND fp.buscada_em > now() - interval '1 day') AS sem_foto,
                -- 🔵 30/09: quando esta linha está ENCERRADA mas o mesmo grupo
                -- (ou número) tem outra conversa ABERTA, devolve o id dela --
                -- a tela marca a encerrada com um selo que leva à viva. Mesma
@@ -2542,7 +2584,7 @@ def responder(conversa_id: int, texto: str, atendente_id: int | None,
                          else None))
     except evolution.ErroEvolution as e:
         log.warning("conversa %s: envio recusado pelo Evolution: %s", conversa_id, e)
-        return {"ok": False, "motivo": f"O WhatsApp recusou: {e}"}
+        return {"ok": False, **motivo_do_envio(e)}
 
     with banco.cursor() as cur:
         cur.execute(

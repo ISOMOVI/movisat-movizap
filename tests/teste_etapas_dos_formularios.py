@@ -178,7 +178,7 @@ class TestAValidacaoContinuaDePE:
         """
         assert banco.um(
             "SELECT count(*) n FROM formulario_campo "
-            "WHERE validacao IS NOT NULL")["n"] == 64
+            "WHERE validacao IS NOT NULL")["n"] == 66   # 64 + os dois da Substituição (par_sai_entra e conta_pares), migração 153 de 15/12
 
     def test_e_nenhum_campo_foi_criado_ou_removido(self):
         """🔵 *"não inventar - Só ajustar"*.

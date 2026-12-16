@@ -437,7 +437,7 @@ class TestOCardGeradoAbreOAnexo:
     def test_quem_nao_tem_NENHUMA_das_abas_continua_de_fora(
             self, cliente, cab, quem_pode, par_com_anexo):
         """⚠️ O alcance sai do PARENTESCO entre cards, não de um curinga."""
-        quem_pode["permitidas"] = {"PNL_1.3"}
+        quem_pode["permitidas"] = {"PNL_1.7"}
         r = cliente.get("/api/solicitacoes/%d/arquivo/1"
                         % par_com_anexo["solicitacao_id"], headers=cab)
         assert r.status_code == 403, r.text[:200]

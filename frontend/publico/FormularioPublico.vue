@@ -450,6 +450,7 @@ onMounted(carregar)
         :recados="recados"
         :sugestoes="sugestoes"
         :placas="placasConferidas"
+        :mostrar-erros="avisos.length > 0"
         @arquivo="guardarArquivo"
         @buscar="buscarCliente"
         @placa="conferirPlaca"

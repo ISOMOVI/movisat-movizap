@@ -49,9 +49,30 @@ SETTINGS_PADRAO = {
 class ErroEvolution(Exception):
     """Falha ao falar com o Evolution. Carrega o status para a rota decidir."""
 
-    def __init__(self, mensagem: str, status: int = 0):
+    def __init__(self, mensagem: str, status: int = 0, causa: str = ""):
         super().__init__(mensagem)
         self.status = status
+        # 🔵 15/12 (UX, item 2): a CAUSA que o corpo do Evolution traz e a mensagem perdia.
+        # 📏 18 recusas de envio numa semana chegaram à tela como "Bad Request" e nada mais.
+        # "" = o Evolution não disse (ou não reconheci): ninguém adivinha.
+        self.causa = causa
+
+
+def causa_do_corpo(corpo_erro) -> str:
+    """A causa que dá para LER no corpo de erro do Evolution. Só o que o corpo diz.
+
+    · `response.message` com `exists: false` -> o número não tem WhatsApp;
+    · `response.message` com "Connection Closed" -> a instância está desconectada.
+    """
+    resposta = corpo_erro.get("response") if isinstance(corpo_erro, dict) else None
+    mensagens = resposta.get("message") if isinstance(resposta, dict) else None
+    if not isinstance(mensagens, list):
+        mensagens = [mensagens] if mensagens else []
+    if any(isinstance(m, dict) and m.get("exists") is False for m in mensagens):
+        return "sem_whatsapp"
+    if any("connection closed" in str(m).lower() for m in mensagens):
+        return "canal_fora"
+    return ""
 
 
 def _cliente() -> httpx.Client:
@@ -81,14 +102,17 @@ def _pedir(metodo: str, caminho: str, corpo: dict | None = None,
 
     if r.status_code >= 400:
         detalhe = ""
+        causa = ""
         try:
             corpo_erro = r.json()
             detalhe = str(corpo_erro.get("message") or corpo_erro.get("error") or "")[:200]
-        except ValueError:
+            causa = causa_do_corpo(corpo_erro)
+        except (ValueError, AttributeError):
             detalhe = r.text[:200]
-        log.warning("evolution %s %s -> %s", metodo, caminho, r.status_code)
+        log.warning("evolution %s %s -> %s%s", metodo, caminho, r.status_code,
+                    f" ({causa})" if causa else "")
         raise ErroEvolution(detalhe or f"Evolution respondeu {r.status_code}.",
-                            r.status_code)
+                            r.status_code, causa)
 
     try:
         return r.json()

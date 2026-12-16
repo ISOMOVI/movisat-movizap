@@ -35,6 +35,7 @@ import { api, ErroDeApi } from '../api/cliente.js'
 import { baixarArquivo } from '../util/baixar.js'
 import BalaoDeRecado from './BalaoDeRecado.vue'
 import GerarOsDoChamado from './GerarOsDoChamado.vue'
+import RegistrarCompra from './RegistrarCompra.vue'
 import { sessao } from '../estado/sessao.js'
 
 const props = defineProps({
@@ -158,6 +159,15 @@ const finalizando = ref(false)
 /* 🆕 10/12 (F14): o "Gerar OS" do Finalizar, na Operação. O `virou_os` é
    gravado pelo SERVIDOR quando a OS nasce; aqui só se relê o card. */
 const gerandoOs = ref(false)
+/* 🆕 15/12, dele: *"para a coluna de comprado e botão final de vincular a compra a qual item do
+   inventário, adicionar comprovante e depois entra como gasto no financeiro"*. O botão existe SÓ no
+   painel Compras e SÓ com o card na coluna Comprado (o servidor confere de novo). */
+const ABA_DE_COMPRAS = 'PNL_1.7'
+const registrandoCompra = ref(false)
+async function aoRegistrarCompra() {
+  await carregarFicha()
+  emit('mudou')
+}
 async function aoGerarOs() {
   perguntandoDesfecho.value = false
   await carregarFicha()
@@ -263,6 +273,8 @@ async function baixarAnexoDoFormulario(anexo) {
 }
 const etapas = computed(() => ficha.value?.etapas || [])
 const etapaAtual = computed(() => ficha.value?.card?.etapa_id ?? null)
+const podeRegistrarCompra = computed(() => props.aba === ABA_DE_COMPRAS
+  && ((etapas.value.find((e) => e.id === etapaAtual.value) || {}).titulo || '').trim().toLowerCase() === 'comprado')
 
 /* ⚠️ A FICHA PRIMEIRO, O CARD DEPOIS: a ficha é o retrato fresco (ela é relida
    a cada passagem de etapa), mas ela chega por rede e o botão existe antes
@@ -1035,6 +1047,8 @@ async function salvarRecado() {
           <!-- 🔵 04/12: *"via botão do card aberto"*.
                🚨 SÓ ONDE HÁ SOLICITAÇÃO: card criado à mão não veio de
                formulário, e o botão ali prometeria o que não existe. -->
+          <button v-if="podeRegistrarCompra" class="botao botao--primario" type="button"
+                  data-e="registrar-compra" @click="registrandoCompra = true">Registrar compra</button>
           <button v-if="temFichaDeTecnico" class="botao botao--contorno"
                   type="button" :disabled="abrindoFicha"
                   @click="abrirFichaDoTecnico">
@@ -1177,6 +1191,8 @@ async function salvarRecado() {
   </div>
     <!-- 🆕 10/12 (F14): o modal de gerar a OS de manutenção (Teleport para o
          body, por cima deste card). -->
+    <RegistrarCompra v-if="registrandoCompra" :card="card"
+                     @fechar="registrandoCompra = false" @registrada="aoRegistrarCompra" />
     <GerarOsDoChamado v-if="gerandoOs" :card="card"
                       @fechar="gerandoOs = false" @gerada="aoGerarOs" />
     <!-- ====== O MODAL DE COMPARAÇÃO DA FICHA DO TÉCNICO (04/12) ======

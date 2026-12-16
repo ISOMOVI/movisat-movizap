@@ -215,30 +215,11 @@ const rotas = [
     meta: { codigo: 'PNL_1.1', titulo: 'Operação', largo: true },
   },
 
-  // 🔵 05/11: as DUAS abas do Pos-venda, com as colunas que ele escreveu.
-  // 🚨 UMA TELA, DUAS ROTAS: as colunas vivem no BANCO (`pipeline_etapa`,
-  // migracao 094), nao no codigo -- entao a tela e a mesma e o que muda e o
-  // `meta.aba`. Uma tela por aba seria copiar o mesmo kanban por aba.
-  // ⚠️ Ja a ENTRADA no `telas.py` e uma por aba, e isso nao e redundancia:
-  // `permissao` e campo da entrada, e ele quer *"a Erika, apenas a aba 3"*.
-  // 🔵 05/11: *"so aba principal no menu. As demais sao dentro dela ja"*.
-  // A `PNL_1.2` e a rota do item de menu; a `PNL_1.3` tem `aba_de` no
-  // `telas.py` e por isso nao desenha item -- mas precisa de rota propria,
-  // porque e por ela que a aba de dentro navega e que o link direto abre.
-  {
-    path: '/paineis/pos-venda',
-    name: 'PNL_1.2',
-    component: PainelAba,
-    meta: { codigo: 'PNL_1.2', aba: 'PNL_1.2',
-            titulo: 'Pós-venda', largo: true },
-  },
-  {
-    path: '/paineis/pos-venda/realizado',
-    name: 'PNL_1.3',
-    component: PainelAba,
-    meta: { codigo: 'PNL_1.3', aba: 'PNL_1.3',
-            titulo: 'Pós-venda', largo: true },
-  },
+  // 🔵 15/12: as rotas `/paineis/pos-venda` (PNL_1.2) e
+  // `/paineis/pos-venda/realizado` (PNL_1.3) SAIRAM: o painel Pos-venda foi
+  // eliminado por ele (*"pode eliminar, nada nasce ali"*). Os dois codigos
+  // estao aposentados no `telas.py` e nao voltam. Quem abrir o endereco
+  // antigo cai na regra geral de rota desconhecida.
   {
     // 🔵 06/11, ele: *"conclua e exiba o financeiro no paniel para owner"*.
     // 🚨 MESMA `PainelAba` das abas do Pós-venda: as colunas vivem no banco

@@ -52,6 +52,49 @@ const todosOsCards = computed(() =>
 const carregando = ref(true)
 const erro = ref('')
 const abertas = ref({})
+/* 🔵 15/12 (UX, itens 1, 6 e 14 de `docs/ux_apuracao_151226.md`), aprovados por ele.
+   📏 O quadro da Operação media 5.763 px para 2 cards abertos, e mover passou de 1 s
+   em 75 ocasiões numa semana.
+
+   A COLUNA VAZIA É UMA FAIXA ESTREITA (nome na vertical e o zero). ⚠️ NÃO é a coluna
+   fechada de antes: ela CONTINUA com corpo e com o alvo de soltar -- a regra dele de
+   "sem as colunas, arrastar o card não vai para lugar algum" segue valendo. Ela alarga
+   ao clicar no título e quando um card passa por cima; o que alargou no arrasto só
+   volta quando o arrasto termina (voltar no meio faria o quadro pular sob o cursor). */
+const alargadas = ref({})
+const abertasNoArrasto = ref({})
+function vazia(coluna) {
+  return !coluna.total && !(coluna.cards || []).length
+}
+function estreita(coluna) {
+  /* ⚠️ A PRIMEIRA coluna é a fila de trabalho (a azul): nunca vira faixa. Painel de uma
+     coluna só, vazio no primeiro dia, ficaria reduzido a uma tira de 52 px. */
+  if ((quadro.value?.colunas || [])[0] === coluna) return false
+  return vazia(coluna) && !alargadas.value[coluna.chave] && !abertasNoArrasto.value[coluna.chave]
+}
+
+/* 🔵 15/12 (item 1): O CARD ANDA NA HORA. Devolve a função que o põe de volta, para a
+   recusa e para a falha. 🚨 A verdade continua sendo o `carregar()` do fim: isto só tira
+   a espera da frente de quem arrastou. Se o quadro já tiver sido recarregado, o "voltar"
+   não acha o card e não faz nada -- vale o que o servidor mandou. */
+function andarNaTela(card, paraColuna) {
+  const colunas = quadro.value?.colunas || []
+  const de = colunas.find((c) => (c.cards || []).includes(card))
+  if (!de || !paraColuna || de === paraColuna) return () => {}
+  const posicao = de.cards.indexOf(card)
+  de.cards.splice(posicao, 1)
+  de.total = Math.max(0, (de.total || 0) - 1)
+  paraColuna.cards.unshift(card)
+  paraColuna.total = (paraColuna.total || 0) + 1
+  return () => {
+    const i = paraColuna.cards.indexOf(card)
+    if (i < 0) return
+    paraColuna.cards.splice(i, 1)
+    paraColuna.total = Math.max(0, (paraColuna.total || 0) - 1)
+    de.cards.splice(Math.min(posicao, de.cards.length), 0, card)
+    de.total = (de.total || 0) + 1
+  }
+}
 
 
 /* 🔵 D9: o interruptor nasce LIGADO -- ver o comentário no `template`. */
@@ -120,6 +163,13 @@ async function carregar() {
 }
 
 function alternar(coluna) {
+  /* 15/12: na coluna vazia o clique alarga e estreita a faixa; o corpo (o alvo de
+     soltar) não some. Na que tem card, fecha e abre como sempre. */
+  if (vazia(coluna)) {
+    alargadas.value[coluna.chave] = !alargadas.value[coluna.chave]
+    abertas.value[coluna.chave] = true
+    return
+  }
   abertas.value[coluna.chave] = !abertas.value[coluna.chave]
 }
 
@@ -888,6 +938,7 @@ function comecarArrasto(card, evento) {
 function terminarArrasto() {
   arrastando.value = null
   colunaAlvo.value = null
+  abertasNoArrasto.value = {}
   /* ⚠️ A marca sobrevive ao `dragend` por um instante, porque o clique que o
      navegador gera chega DEPOIS. */
   arrastouAgora = Date.now()
@@ -937,6 +988,7 @@ function fecharChamado() {
 function sobreAColuna(coluna) {
   if (!arrastando.value) return
   colunaAlvo.value = coluna.chave
+  if (vazia(coluna)) abertasNoArrasto.value[coluna.chave] = true
 }
 
 function saiuDaColuna(coluna) {
@@ -947,6 +999,7 @@ async function soltarNaColuna(coluna) {
   const card = arrastando.value
   arrastando.value = null
   colunaAlvo.value = null
+  abertasNoArrasto.value = {}
   /* ⚠️ Marca o arrasto também no solto: o clique sintético que alguns
      navegadores geram depois do `drop` abriria o card por cima. */
   arrastouAgora = Date.now()
@@ -993,12 +1046,19 @@ async function soltarNaColuna(coluna) {
 async function pousarNaEtapaNossa(card, coluna) {
   erroDeMover.value = ''
   movendo.value = card.numero_ordem
+  const voltar = andarNaTela(card, coluna)
   try {
-    await api.post('/api/paineis/operacao/etapa-nossa', {
+    const r = await api.post('/api/paineis/operacao/etapa-nossa', {
       numero_os: card.numero_ordem,
       etapa_id: coluna.etapa_id,
     })
+    /* 🚨 Recusa que chega SEM erro (o caso do `ok` de 10/12) também desfaz. */
+    if (r && r.ok === false) {
+      voltar()
+      erroDeMover.value = r.motivo || 'Não consegui pôr esta OS nesta etapa.'
+    }
   } catch (e) {
+    voltar()
     erroDeMover.value = e instanceof ErroDeApi
       ? e.message : 'Não consegui pôr esta OS nesta etapa.'
   } finally {
@@ -1051,6 +1111,11 @@ async function mover(card, paraSituacao) {
      variável porque a caixa só abre no fim, depois do `carregar()`: aberta
      antes, ela ficaria na frente de um quadro que ainda vai se redesenhar. */
   let aPerguntar = null
+  /* 🔵 15/12 (item 1): o card já aparece na coluna nova, com a marca "gravando".
+     ⚠️ `situacao_esperada` continua sendo a de ANTES: o `card.situacao_id` não é
+     mexido aqui, só a coluna em que o card está desenhado. */
+  const voltar = andarNaTela(card, (quadro.value?.colunas || []).find(
+    (c) => c.situacao_id != null && c.situacao_id === paraSituacao))
   try {
     const r = await api.post('/api/paineis/operacao/mover', {
       numero_os: card.numero_ordem,
@@ -1059,6 +1124,8 @@ async function mover(card, paraSituacao) {
       situacao_esperada: card.situacao_id,
     })
     if (!r.ok) {
+      /* 🚨 NUNCA fica como movido o que o servidor recusou: volta ANTES do aviso. */
+      voltar()
       erroDeMover.value = r.motivo || 'Não consegui mover este card.'
     } else {
     if (r.pendente) {
@@ -1136,6 +1203,7 @@ async function mover(card, paraSituacao) {
     }
     }
   } catch (e) {
+    voltar()
     erroDeMover.value = e instanceof ErroDeApi
       ? e.message : 'Não consegui mover este card.'
   } finally {
@@ -1522,6 +1590,7 @@ function focarColuna(coluna) {
      abrir vem antes de rolar. ⚠️ `abertas` só é escrito quando `undefined`
      no `carregar()`, então isto sobrevive à atualização seguinte. */
   abertas.value[coluna.chave] = true
+  alargadas.value[coluna.chave] = true   // 15/12: a apontada pelo link não fica em faixa
   /* ⚠️ `nextTick` não basta aqui: a coluna pode ter acabado de ganhar corpo, e
      o `scrollIntoView` precisa do elemento já medido. O `requestAnimationFrame`
      entrega isso sem número mágico de milissegundos. */
@@ -1851,6 +1920,7 @@ onBeforeUnmount(() => {
           :key="coluna.chave"
           class="coluna"
           :class="{ 'coluna--fechada': !abertas[coluna.chave],
+                    'coluna--estreita': estreita(coluna),
                     'coluna--fila': indice === 0,
                     'coluna--vazia': !coluna.total,
                     'coluna--alvo': colunaAlvo === coluna.chave,
@@ -1869,7 +1939,8 @@ onBeforeUnmount(() => {
             <button
               class="coluna__botao"
               type="button"
-              :aria-expanded="abertas[coluna.chave] ? 'true' : 'false'"
+              :aria-expanded="(vazia(coluna) ? !estreita(coluna) : abertas[coluna.chave]) ? 'true' : 'false'"
+              :title="estreita(coluna) ? coluna.titulo : null"
               @click="alternar(coluna)"
             >
               <span class="coluna__nome">{{ coluna.titulo }}</span>
@@ -1924,6 +1995,10 @@ onBeforeUnmount(() => {
               <CorpoDoCard :card="card" mostrar-pendencia
                            :segundos-de-espera="segundosDeEspera(card)"
                            @abrir="cliqueNoCard" />
+              <!-- 🔵 15/12 (item 1): o card já está na coluna nova e a gravação
+                   ainda não voltou. Recusou ou falhou, ele volta para onde estava. -->
+              <span v-if="movendo !== null && movendo === card.numero_ordem"
+                    class="card__gravando" role="status">gravando…</span>
               <!-- 🆕 10/12 (preventivo 5): só quando alguma etapa ligada EXIGE o
                    termo e a OS não tem. O porquê vai no `title` aqui; no card
                    aberto, no "?". -->
@@ -1944,11 +2019,10 @@ onBeforeUnmount(() => {
                  soltar e o convite. Um "Vazia." de uma linha não dava altura
                  para acertar o solto, e era parte do arrasto "não ir a lugar
                  algum". -->
+            <!-- 🔵 15/12 (item 14): saiu a frase "solte um card aqui...". A tela não
+                 comenta o dado; o tracejado e a coluna que acende dizem onde soltar. -->
             <p v-if="!coluna.cards.length" class="coluna__alvo-vazio">
-              <template v-if="quadro.pode_mover">
-                solte um card aqui para mover para esta etapa
-              </template>
-              <template v-else>sem OS nesta etapa</template>
+              <template v-if="!quadro.pode_mover && !estreita(coluna)">sem OS nesta etapa</template>
             </p>
           </div>
         </section>
@@ -2756,6 +2830,21 @@ onBeforeUnmount(() => {
 /* ⚠️ A fechada acompanha, mas nao proporcionalmente: ela so mostra o nome
    da etapa e o contador, e 280px ja sobra para o nome mais comprido das 17. */
 .coluna--fechada { flex: 0 0 280px; }
+/* 🔵 15/12 (item 6): a coluna SEM card é uma faixa estreita -- nome na vertical e o zero.
+   ⚠️ Continua com corpo e com o alvo de soltar (altura mínima abaixo): é destino que
+   existe. Vem DEPOIS da `--fechada`, porque a vazia nunca fica fechada. */
+.coluna--estreita { flex: 0 0 52px; }
+.coluna--estreita .coluna__botao {
+  flex-direction: column-reverse; justify-content: flex-end; align-items: center;
+  gap: var(--e-2); padding: var(--e-2) var(--e-1); min-height: 180px;
+}
+.coluna--estreita .coluna__nome {
+  writing-mode: vertical-rl; white-space: nowrap;
+  max-height: 240px; overflow: hidden; text-overflow: ellipsis;
+  font-weight: var(--peso-normal); color: var(--texto-fraco);
+}
+.coluna--estreita .coluna__corpo { padding: var(--e-1); }
+.coluna--estreita .coluna__alvo-vazio { min-height: 96px; padding: 0; }
 
 .coluna__titulo { margin: 0; font-size: var(--txt-sm); }
 .coluna__botao {
@@ -2865,7 +2954,16 @@ onBeforeUnmount(() => {
 .card__prazo { display: inline-flex; align-items: center; gap: 4px; }
 .card__prazo--atrasado { color: var(--erro); font-weight: 600; }
 
-.card--movendo { opacity: .55; pointer-events: none; }
+/* 15/12 (item 1): o card em gravação já está na coluna nova; fica um pouco apagado e
+   não aceita outro gesto até a resposta. */
+.card--movendo { opacity: .8; pointer-events: none; }
+.card__gravando {
+  display: inline-flex; align-items: center; margin-top: var(--e-1);
+  padding: 1px var(--e-2); border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--acento-borda);
+  background: var(--acento-suave); color: var(--acento);
+  font-size: var(--txt-xs); font-weight: var(--peso-forte);
+}
 .card__mover { display: block; margin-top: var(--e-1); }
 .card__mover select {
   width: 100%;

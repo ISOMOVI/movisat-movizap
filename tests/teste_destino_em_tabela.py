@@ -61,11 +61,14 @@ class TestAsSituacoesREENDERECADASTodasTemDestino:
     valendo. Esta aqui diz a mesma coisa olhando o banco direto, porque uma
     verdade desse tamanho merece as duas perguntas."""
 
-    def test_as_tres_reenderecadas_tem_destino(self):
+    def test_as_reenderecadas_tem_destino(self):
+        """🔵 15/12: eram três. A 15695 saiu com a eliminação do painel
+        Pós-venda (migração 154) -- e NÃO pode sobrar destino dela."""
         tem = {r["situacao"] for r in
                banco.varios("SELECT DISTINCT situacao FROM pipeline_destino")}
-        faltam = sorted({15746, 15695, 16492} - tem)
+        faltam = sorted({15746, 16492} - tem)
         assert faltam == [], f"situacao sem destino: {faltam}"
+        assert 15695 not in tem
 
 
 class TestORessarcimentoNaMesmaColuna:

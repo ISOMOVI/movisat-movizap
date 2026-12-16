@@ -12,7 +12,7 @@
   número que vale é o do servidor, mostrado no resumo antes de gravar.
 =========================================================================== -->
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { fpsl } from '../../api/fpsl.js'
 import { deCentavos, din, isoCurto, textoDoErro } from './formatos.js'
 
@@ -96,6 +96,23 @@ function porCliente(lista) {
   return [...grupos.values()]
 }
 const clientes = computed(() => porCliente(dados.value.placas))
+
+/* 🔵 15/12 (UX, item 8): 📏 este bloco desenhava os 91 clientes e as 323 placas de uma
+   vez -- 31.919 px no desktop e 51.650 px no celular, dentro do Gerar. Agora os
+   CLIENTES vêm em páginas, no padrão da grade do Financeiro (10, 25, 50, 100, Todos,
+   nascendo em 10). 🚨 SÓ O DESENHO é paginado: o que está marcado, a soma do rodapé e
+   o que vai no "Incluir na cobrança" continuam saindo da lista INTEIRA (`escolhidas`
+   lê `dados`, não a página nem a busca). */
+const POR_PAGINA = [10, 25, 50, 100, 0]   // 0 = todos
+const porPagina = ref(10)
+const pagina = ref(1)
+const paginas = computed(() => Math.max(1, Math.ceil(clientes.value.length / (porPagina.value || clientes.value.length || 1))))
+const inicio = computed(() => (porPagina.value ? (Math.min(pagina.value, paginas.value) - 1) * porPagina.value : 0))
+const clientesDaPagina = computed(() => (porPagina.value
+  ? clientes.value.slice(inicio.value, inicio.value + porPagina.value) : clientes.value))
+const faixa = computed(() => (clientes.value.length
+  ? `${inicio.value + 1}–${inicio.value + clientesDaPagina.value.length} de ${clientes.value.length} clientes` : '0 de 0'))
+watch(busca, () => { pagina.value = 1 })
 const clientesSeparados = computed(() => porCliente(dados.value.separadas))
 
 const podeMarcar = (p) => dezMil(valores[chave(p)]) != null
@@ -200,7 +217,7 @@ onMounted(carregar)
     <template v-else>
       <p v-if="!clientes.length && !clientesSeparados.length" class="apagado psc__vazio">Nenhuma placa para incluir.</p>
 
-      <div v-for="g in clientes" :key="g.cnpj" class="psc__cliente">
+      <div v-for="g in clientesDaPagina" :key="g.cnpj" class="psc__cliente">
         <div class="psc__cliente-topo">
           <label class="psc__marca">
             <input type="checkbox" :checked="clienteTodo(g)" :aria-label="'Todas de ' + g.cliente" @change="todosDoCliente(g)">
@@ -231,6 +248,20 @@ onMounted(carregar)
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div v-if="clientes.length" class="psc__paginas" data-e="psc-paginas">
+        <label>
+          Exibir
+          <select v-model.number="porPagina" name="pscPorPagina" @change="pagina = 1">
+            <option v-for="n in POR_PAGINA" :key="n" :value="n">{{ n || 'Todos' }}</option>
+          </select>
+        </label>
+        <span class="psc__faixa" data-e="psc-faixa">{{ faixa }}</span>
+        <button type="button" class="botao botao--icone botao--pequeno" aria-label="Página anterior"
+                :disabled="!porPagina || pagina <= 1" @click="pagina = Math.min(pagina, paginas) - 1">‹</button>
+        <button type="button" class="botao botao--icone botao--pequeno" aria-label="Próxima página"
+                :disabled="!porPagina || pagina >= paginas" @click="pagina++">›</button>
       </div>
 
       <section v-if="clientesSeparados.length" class="psc__parte">
@@ -312,6 +343,8 @@ onMounted(carregar)
 .psc__placa { font-family: var(--fonte-mono); white-space: nowrap; }
 .psc__linha--marcada { background: var(--acento-suave); }
 .psc__parte { display: flex; flex-direction: column; gap: var(--e-2); }
+.psc__paginas { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--e-3); font-size: var(--txt-sm); }
+.psc__faixa { color: var(--texto-fraco); font-variant-numeric: tabular-nums; }
 .psc__rodape {
   position: sticky; bottom: 0; z-index: 1;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e-3);

@@ -329,11 +329,78 @@ def _canonico(texto: str, regra: str) -> str:
 _TAMANHO_DO_DOCUMENTO = {"cnpj": 14, "cpf": 11, "cep": 8}
 
 
+# ---- 🆕 15/12: O PAR "SAI → ENTRA" DA SUBSTITUIÇÃO ----
+# 🔵 Dele, 15/12: *"formulario de substituição, precisa ter veiculo que saira e
+# que entrara, pode ser um ao lado do outro ... para quando os dados entrarem
+# ficarem 'sai: -> Entra:'"*. Mockup aprovado no mesmo dia.
+#
+# 📏 O campo era texto livre "1 por linha", e os 9 pedidos recebidos mostram o
+# resultado: "Sim", "1", "11180", uma placa só -- e UM cliente que escreveu por
+# conta própria "Sai: EYU 1B67 / Entra: FWC 5G60".
+#
+# · O VALOR CONTINUA SENDO A LISTA DE TEXTOS que o campo já era, uma linha por
+#   par, sempre nesta forma: `Sai: ABC1D23 · FIAT/STRADA → Entra: XYZ9Z99 · VW/SAVEIRO`
+#   (placa em maiúscula, sem espaço nem hífen; "· modelo" só quando há). A ficha
+#   da solicitação, o card e a descrição da OS recebem o texto pronto.
+# · QUEM LIGA É O DADO (`formulario_campo.validacao`), não o slug:
+#   `par_sai_entra` no campo dos pares e `conta_pares` no campo da quantidade,
+#   que passa a ser CONTADA pelo servidor (os pares do MESMO formulário).
+#   ⚠️ A coluna é `varchar(16)`: as duas marcas cabem, e marca nova tem de caber.
+# · Só a placa é obrigatória, nos dois lados; o lado que entra não aceita "a
+#   definir". A placa NÃO é conferida contra a frota do cliente (pendência).
+REGRA_PARES = "par_sai_entra"
+REGRA_CONTA = "conta_pares"
+TETO_PLACA_DO_PAR = 17      # cabe o chassi
+TETO_MODELO_DO_PAR = 60
+_PAR = re.compile(r"^\s*Sai:\s*(.*?)\s*(?:→|->)\s*Entra:\s*(.*?)\s*$",
+                  re.IGNORECASE | re.DOTALL)
+
+
+def _lado_do_par(texto: str) -> tuple[str, str]:
+    """`"abc-1d23 · Fiat Strada"` -> `("ABC1D23", "FIAT STRADA")`."""
+    partes = str(texto or "").split("·", 1)
+    placa = re.sub(r"[^A-Za-z0-9]", "", partes[0]).upper()
+    modelo = " ".join(partes[1].split()).upper() if len(partes) > 1 else ""
+    return placa, modelo[:TETO_MODELO_DO_PAR]
+
+
+def placa_que_sai(linha: str) -> str:
+    """A placa de saída de uma linha já validada (ou vazio)."""
+    m = _PAR.match(str(linha or ""))
+    return _lado_do_par(m.group(1))[0] if m else ""
+
+
+def _um_par(campo: dict, texto: str) -> str:
+    rotulo = campo["rotulo"]
+    m = _PAR.match(texto)
+    if not m:
+        raise DadoInvalido(f"{rotulo}: informe a placa que sai e a placa que entra.")
+    (sai, sai_modelo), (entra, entra_modelo) = _lado_do_par(m.group(1)), _lado_do_par(m.group(2))
+    if not sai:
+        raise DadoInvalido(f"{rotulo}: informe a placa do veículo que sai.")
+    if not entra:
+        raise DadoInvalido(f"{rotulo}: informe a placa do veículo que entra.")
+    if len(sai) > TETO_PLACA_DO_PAR or len(entra) > TETO_PLACA_DO_PAR:
+        raise DadoInvalido(f"{rotulo}: placa com mais de {TETO_PLACA_DO_PAR} caracteres.")
+    # 🔵 Decisão dele (mockup de 15/12): o lado que entra EXIGE placa e não
+    # aceita "a definir". ⚠️ Não se cobra o formato brasileiro (há chassi e
+    # placa estrangeira): só que pareça placa -- 5+ caracteres e algum dígito.
+    for placa, qual in ((sai, "sai"), (entra, "entra")):
+        if len(placa) < 5 or not any(c.isdigit() for c in placa):
+            raise DadoInvalido(f"{rotulo}: confira a placa do veículo que {qual} ({placa}).")
+    if sai == entra:
+        raise DadoInvalido(f"{rotulo}: a placa que entra ({entra}) é a mesma que sai.")
+    lado = lambda placa, modelo: placa + (f" · {modelo}" if modelo else "")   # noqa: E731
+    return f"Sai: {lado(sai, sai_modelo)} → Entra: {lado(entra, entra_modelo)}"
+
+
 def _um_valor(campo: dict, bruto) -> str:
     tipo = campo["tipo"]
     texto = str(bruto).strip()
 
     regra = campo.get("validacao")
+    if regra == REGRA_PARES:
+        return _um_par(campo, texto)
     if regra in _TAMANHO_DO_DOCUMENTO:
         limpo = _canonico(texto, regra)
         if len(limpo) != _TAMANHO_DO_DOCUMENTO[regra]:
@@ -448,6 +515,10 @@ def validar(d: dict, valores: dict, arquivos: dict | None = None) -> dict:
                 raise DadoInvalido(f"{campo['rotulo']}: anexe o arquivo.")
             continue
 
+        # 🆕 15/12: a QUANTIDADE que o servidor conta não se lê do envio.
+        if campo.get("validacao") == REGRA_CONTA:
+            continue
+
         bruto = valores.get(nome)
         if isinstance(bruto, list):
             partes = [_um_valor(campo, v) for v in bruto if str(v).strip() != ""]
@@ -457,6 +528,29 @@ def validar(d: dict, valores: dict, arquivos: dict | None = None) -> dict:
             limpo[nome] = _um_valor(campo, bruto)
 
         if campo["obrigatorio"] and nome not in limpo:
+            raise DadoInvalido(f"{campo['rotulo']}: preencha este campo.")
+
+        # 🆕 15/12: a mesma placa não SAI em duas substituições do mesmo pedido.
+        if campo.get("validacao") == REGRA_PARES and nome in limpo:
+            pares = limpo[nome] if isinstance(limpo[nome], list) else [limpo[nome]]
+            vistas: set[str] = set()
+            for linha in pares:
+                placa = placa_que_sai(linha)
+                if placa in vistas:
+                    raise DadoInvalido(
+                        f"{campo['rotulo']}: a placa {placa} sai em mais de uma substituição.")
+                vistas.add(placa)
+
+    # 🆕 15/12: `conta_pares` -- a quantidade é o número de pares que passaram,
+    # contado AQUI. O que a tela mandou nesse campo não é lido.
+    for campo in d["campos"]:
+        if campo.get("validacao") != REGRA_CONTA or campo["nome"] not in de_pe:
+            continue
+        alvo = next((c for c in d["campos"] if c.get("validacao") == REGRA_PARES), None)
+        contados = limpo.get(alvo["nome"]) if alvo else None
+        if contados:
+            limpo[campo["nome"]] = str(len(contados) if isinstance(contados, list) else 1)
+        elif campo["obrigatorio"]:
             raise DadoInvalido(f"{campo['rotulo']}: preencha este campo.")
 
     return limpo
@@ -1260,18 +1354,17 @@ def contar_novas() -> int:
     return int(linha["n"] if linha else 0)
 
 
-# 🚨 O DESEMPATE NOMEADO DO POS-VENDA. O destino de um formulario e a
-# PRIMEIRA etapa do painel dele -- regra derivada, e nao 16 linhas escritas a
-# mao. A derivacao acerta tres paineis e empata num: o Pos-venda tem DUAS abas
-# (Treinamentos e Pos-venda), e "a primeira por ordem" entrega as duas
-# PESQUISAS na fila de Treinamentos. Pesquisa nao e treinamento.
+# 🚨 O DESEMPATE NOMEADO DE ABA. O destino de um formulario e a PRIMEIRA etapa
+# do painel dele -- regra derivada, e nao 16 linhas escritas a mao. Quando um
+# painel tem MAIS DE UMA aba e o formulario deve nascer numa que nao e a
+# primeira, o desempate e NOMEADO aqui, nao deixado ao acaso da `ordem`.
 #
-# ⚠️ Derivacao com empate precisa de desempate NOMEADO, nao do acaso da
-# `ordem`. 🔴 E a escolha e dele: mudar e editar esta linha.
-ABA_POR_FORMULARIO = {
-    "CES": "PNL_1.3",
-    "NPS": "PNL_1.3",
-}
+# 🔵 15/12: nasceu para o Pos-venda (CES e NPS iam para a `PNL_1.3`, a segunda
+# aba). O painel foi ELIMINADO por ele (*"pode eliminar, nada nasce ali ... vai
+# parar no CRM externo"*; migracao 154) e as duas pesquisas ficaram sem painel:
+# a resposta fica so em Solicitacoes. O mapa fica vazio e continua valendo para
+# o proximo painel com duas abas. 🔴 A escolha e dele: mudar e editar aqui.
+ABA_POR_FORMULARIO: dict[str, str] = {}
 
 
 def destino_padrao(painel: str | None, codigo: str | None = None) -> int | None:

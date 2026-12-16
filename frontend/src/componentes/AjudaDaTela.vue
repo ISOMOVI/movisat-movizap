@@ -43,8 +43,12 @@ defineProps({
 .ajuda__gatilho {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  /* 🔵 15/12 (UX, item 9): o alvo era de 22 px em TODA tela. A área de clique
+     passa a 32 px; a margem negativa devolve os 5 px de cada lado, então o
+     cabeçalho não muda de altura nem o título de lugar. */
+  width: 32px;
+  height: 32px;
+  margin: -5px;
   padding: 0;
   border: 0;
   border-radius: var(--r-full);

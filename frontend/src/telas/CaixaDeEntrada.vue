@@ -44,6 +44,26 @@ const router = useRouter()
 const lista = ref([])
 const resumo = ref(null)
 const aberta = ref(null)
+/* 🔵 15/12 (UX, item 4): ABRIR MOSTRA NA HORA O QUE A TELA JÁ SABE.
+   📏 `GET /api/conversas/N` passou de 1 s 444 vezes em 7 dias (pior 24,5 s), e nesse
+   intervalo a tela continuava mostrando a conversa ANTERIOR.
+   · `abrindo` = a linha da lista da conversa que está chegando: nome, telefone, dono e
+     prévia aparecem já; some quando a resposta chega.
+   · `cacheDeConversas` = a última resposta completa de cada conversa aberta nesta
+     sessão (as 12 mais recentes). Reabrir pinta essa na hora e a resposta nova a
+     SUBSTITUI quando chega -- nunca fica dado velho como atual.
+   · `pedidoDeAbrir` = a senha da vez: resposta de um clique antigo que chega depois de
+     outro clique é descartada (a corrida que pintava a conversa errada). */
+const abrindo = ref(null)
+const CACHE_DE_CONVERSAS_MAX = 12
+const cacheDeConversas = new Map()
+let pedidoDeAbrir = 0
+function guardarNoCache(c) {
+  if (!c || c.id == null) return
+  cacheDeConversas.delete(c.id)
+  cacheDeConversas.set(c.id, c)
+  while (cacheDeConversas.size > CACHE_DE_CONVERSAS_MAX) cacheDeConversas.delete(cacheDeConversas.keys().next().value)
+}
 /* 🔵 25/09, celular: *"verifique a compatibilidade ... via navegador mobile,
    os mesmos recursos, porém somente os chats"*. Abaixo de 860 px a tela é
    UMA COISA POR VEZ -- lista OU conversa (o CSS lê `painel--com-conversa`).
@@ -83,6 +103,24 @@ const semMouse = typeof window !== 'undefined' && window.matchMedia
 const carregando = ref(true)
 const erro = ref('')
 const recado = ref('')
+/* 🔵 15/12 (UX, itens 2 e 3): a AÇÃO que resolve o erro mostrado, no lugar de só recusar --
+   "Tentar de novo", "Ir para a conversa #N", "Entrar e concluir". `{ rotulo, fazer }` ou null.
+   ⚠️ Morre junto com o erro: qualquer troca do texto de `erro` zera a ação (por isso o
+   `flush: 'sync'` -- quem põe a ação põe DEPOIS de escrever o erro). */
+const erroAcao = ref(null)
+/* 🚨 A ATUALIZAÇÃO AUTOMÁTICA APAGAVA O ERRO (achado na sonda de 15/12): `carregar()` roda sozinha
+   a cada poucos segundos e fazia `erro.value = ''` no sucesso -- a frase da falha de envio sumia
+   antes de a pessoa terminar de ler, e levaria junto o "Tentar de novo". Agora a passada
+   silenciosa só limpa erro SEM ação pendente e mostrado há mais de `ERRO_FICA_MS`. */
+const ERRO_FICA_MS = 15000
+let erroDesde = 0
+watch(erro, (v) => { erroAcao.value = null; erroDesde = v ? Date.now() : 0 }, { flush: 'sync' })
+async function fazerErroAcao() {
+  const acao = erroAcao.value
+  if (!acao) return
+  erro.value = ''
+  await acao.fazer()
+}
 const filtro = ref('todas')
 const busca = ref('')
 
@@ -354,7 +392,20 @@ async function conversarCom(linha) {
    para provar sondando rotas. */
 const citando = ref(null)
 
+/* 🔵 15/12 (UX, item 3): 📏 "Só dá para citar mensagem desta conversa" apareceu 4 vezes numa
+   semana. A troca de conversa já limpava a citação, mas os balões da conversa ANTERIOR ficam
+   na tela enquanto a nova carrega, e citar nessa janela levava a mensagem velha para a
+   conversa nova. Agora a citação é recusada NA ORIGEM e cai sozinha se a conversa mudar. */
+function ehDestaConversa(m) {
+  return Boolean(m && aberta.value && (m.conversa_id == null || m.conversa_id === aberta.value.id))
+}
+
+watch(() => aberta.value?.id, () => {
+  if (citando.value && !ehDestaConversa(citando.value)) citando.value = null
+})
+
 function citar(m) {
+  if (!ehDestaConversa(m)) return
   citando.value = m
   /* Foco no campo: citar e não poder escrever em seguida obriga a um clique
      que não existe no WhatsApp. */
@@ -901,6 +952,10 @@ const souDono = ref(false)
    Vem da rota de participantes (`eu`), que já existia. */
 const meuId = ref(null)
 const souParticipante = ref(false)
+/* 🔵 15/12 (noite): de QUAL conversa o `souDono`/`souParticipante` acima falam. Eles só mudam quando
+   a rota de participantes responde; até lá guardam o papel da conversa ANTERIOR. O "Entrar" do
+   cabeçalho só aparece quando o papel é o DESTA conversa -- senão piscaria na minha própria. */
+const papelSabidoDe = ref(null)
 /* Vários de uma vez (12/08): era um <select> de um só, e chamar três pessoas
    custava três idas ao painel. */
 const convidados = ref([])
@@ -981,7 +1036,9 @@ function podeApagar(m) {
   return minhaEnviada(m) && idadeMin(m) <= JANELA_APAGAR_MIN
 }
 function abrirEdicao(m) {
-  editando.value = { id: m.id, texto: m.conteudo || '', nota: m.tipo === 'nota' }
+  // 🔵 15/12 (UX, item 3): guarda o texto de antes -- "Salvar" só acende quando ele muda
+  // (a rota recusava com "O texto não mudou").
+  editando.value = { id: m.id, texto: m.conteudo || '', original: m.conteudo || '', nota: m.tipo === 'nota' }
 }
 async function salvarEdicao() {
   const e = editando.value
@@ -1084,6 +1141,7 @@ async function carregarParticipantes(id) {
     souDono.value = Boolean(r.sou_dono)
     souParticipante.value = Boolean(r.sou_participante)
     meuId.value = r.eu ?? null
+    papelSabidoDe.value = id
   } catch {
     // A conversa abre mesmo se isto falhar: participante é informação a mais,
     // não pré-requisito para atender.
@@ -1167,6 +1225,10 @@ async function convidar() {
    ⚠️ Esconder o botão NÃO é a trava: a rota recusa com 409. Isto aqui é para
    a tela não oferecer o que vai ser negado. */
 const posso = computed(() => souDono.value || souParticipante.value)
+/* 🔵 15/12 (noite), ponto 5: a barra "Ações" tem botão para quem está NA conversa; para quem está
+   de fora, só na aba Time ("Encerrar para todos"). Sem botão, o "Ações" não aparece. */
+const barraTemAcao = computed(() => !!aberta.value && aberta.value.estado !== 'resolvida'
+  && (posso.value || filtro.value === 'time'))
 
 async function entrarNaConversa() {
   mexendo.value = true
@@ -1540,13 +1602,17 @@ async function carregar({ silencioso = false } = {}) {
   clearTimeout(avisoDemora)
   avisoDemora = setTimeout(() => { buscaDemorada.value = true }, DEMORA_ATE_AVISAR_MS)
   try {
-    const [conversas, r] = await Promise.all([
-      api.get(`/api/conversas?${parametros()}`),
-      api.get('/api/conversas/resumo'),
-    ])
+    /* 🔵 15/12 (UX, item 4): a lista e o resumo num pedido só (`com_resumo=1`).
+       Se a resposta vier como lista pura (servidor ainda sem o parâmetro), o resumo
+       é pedido à parte, como antes. */
+    const q = parametros()
+    let conversas = await api.get(`/api/conversas?${q ? q + '&' : ''}com_resumo=1`)
+    let r
+    if (Array.isArray(conversas)) r = await api.get('/api/conversas/resumo')
+    else { r = conversas.resumo; conversas = conversas.conversas }
     casarNaLista(conversas)
     resumo.value = r
-    erro.value = ''
+    if (!silencioso || (!erroAcao.value && Date.now() - erroDesde > ERRO_FICA_MS)) erro.value = ''
   } catch (e) {
     if (!silencioso) erro.value = e instanceof ErroDeApi ? e.message : 'Falha ao ler as conversas.'
   } finally {
@@ -1606,11 +1672,34 @@ async function abrir(id) {
     empresasAbertas.value = false
     buscaCliente.value = ''
     achadosCliente.value = []
-    aberta.value = await api.get(`/api/conversas/${id}`)
+    const pedido = ++pedidoDeAbrir
+    const guardada = cacheDeConversas.get(id)
+    if (guardada) {
+      aberta.value = guardada
+      abrindo.value = null
+      rolarParaOFim()
+    } else {
+      abrindo.value = lista.value.find((c) => c.id === id) || { id }
+      aberta.value = null
+    }
     /* 🔵 15/10: o compositor passa a nascer com o rascunho DESTA conversa --
        e vazio quando ela não tem nenhum, que é o que mata o vazamento de
-       texto de uma conversa para a outra. */
+       texto de uma conversa para a outra.
+       ⚠️ 15/12: ANTES de esperar o servidor -- quem começa a digitar com a conversa
+       já pintada não pode ter o texto trocado quando a resposta chega. */
     resposta.value = lerRascunho(id)
+    let completa
+    try {
+      completa = await api.get(`/api/conversas/${id}`)
+    } catch (e) {
+      if (pedido !== pedidoDeAbrir) return     // a falha é de um clique que já não vale
+      abrindo.value = null
+      throw e
+    }
+    guardarNoCache(completa)
+    if (pedido !== pedidoDeAbrir) return       // a pessoa já abriu outra: esta resposta não pinta
+    abrindo.value = null
+    aberta.value = completa
     // 🔵 07/10: semeia o rascunho do nome (editável quando o tipo for Lead).
     rascunhoNome.value = aberta.value?.empresa?.contato?.nome || ''
     carregarVinculoTecnico()
@@ -1661,7 +1750,11 @@ async function atualizarMensagens() {
        como lida. Antes marcava, e a mensagem que chegava com a pessoa fora da
        tela virava "lida" em até 8 s -- sem tocar, sem bolinha. */
     const ler = document.hidden ? 'false' : 'true'
-    const r = await api.get(`/api/conversas/${aberta.value.id}?ler=${ler}`)
+    const idRelido = aberta.value.id
+    const r = await api.get(`/api/conversas/${idRelido}?ler=${ler}`)
+    // 🚨 15/12: a pessoa trocou de conversa enquanto a releitura voava -- esta resposta
+    // é da ANTERIOR e não pode entrar na que está na tela.
+    if (!aberta.value || aberta.value.id !== idRelido) return
     aberta.value.estado = r.estado
     aberta.value.atendente_id = r.atendente_id
     aberta.value.atendente_nome = r.atendente_nome
@@ -1713,6 +1806,9 @@ async function assumir(id = null) {
     // 🚨 409 aqui é o caso projetado: outra pessoa clicou primeiro, ou este
     // número já tem outra conversa aberta e é nela que a resposta chega.
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui assumir.'
+    // 🔵 15/12 (UX, item 3): em vez de só recusar, leva à conversa que está aberta.
+    const viva = e instanceof ErroDeApi ? e.detalhe?.conversa_aberta_id : null
+    if (viva) erroAcao.value = { rotulo: `Ir para a conversa #${viva}`, fazer: () => abrir(viva) }
     relatarErroDeBotao('assumir', e, alvo)
   }
 }
@@ -1804,7 +1900,7 @@ async function enviar(interna = false) {
            recusaria a chave. */
         ...(interna
           ? { chamar: chamadosVivos.map((p) => p.id) }
-          : { citando_id: citando.value?.id ?? null,
+          : { citando_id: ehDestaConversa(citando.value) ? citando.value.id : null,
               mencionados: vivos.map((p) => p.jid) }),
       })
     resposta.value = ''
@@ -1833,6 +1929,11 @@ async function enviar(interna = false) {
     }
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui enviar.'
+    /* 🔵 15/12 (UX, item 2): o texto NÃO sai do campo (ele só é limpo no sucesso, acima), e a
+       falha que pode ser passageira ganha o botão. Sem resposta do servidor também é passageira. */
+    if (e instanceof ErroDeApi && (e.detalhe?.tentar_de_novo || e.status === 0)) {
+      erroAcao.value = { rotulo: 'Tentar de novo', fazer: () => enviar(interna) }
+    }
     relatarErroDeBotao('enviar_mensagem', e, aberta.value?.id)
   } finally {
     enviando.value = false
@@ -2439,7 +2540,19 @@ function pedirParaSair() {
 /* CONCLUIR ATENDIMENTO — era "Encerrar" até 25/08.
    ⚠️ A rota continua `/encerrar`: rótulo é da tela, e trocar o caminho
    derrubaria quem estivesse com o painel aberto no meio do deploy. */
+/* 🔵 15/12 (UX, item 3): quem está de fora não conclui (a rota recusa) -- a tela oferece o
+   caminho inteiro num gesto, em vez de mandar a pessoa descobrir o "Entrar". */
+async function entrarEConcluir() {
+  await entrarNaConversa()
+  if (posso.value) await encerrar()
+}
+
 async function encerrar() {
+  if (!posso.value && filtro.value !== 'time') {
+    erro.value = 'Você não está nesta conversa.'
+    erroAcao.value = { rotulo: 'Entrar e concluir', fazer: entrarEConcluir }
+    return
+  }
   try {
     const r = await api.post(`/api/conversas/${aberta.value.id}/encerrar`, {
       // 🚨 `Number('')` é 0, e 0 não é "sem classificação" -- é um id que
@@ -2468,6 +2581,9 @@ async function encerrar() {
     erro.value = e instanceof ErroDeApi
       ? e.message
       : 'Não consegui concluir o atendimento.'
+    if (e instanceof ErroDeApi && /não está nesta conversa/i.test(e.message)) {
+      erroAcao.value = { rotulo: 'Entrar e concluir', fazer: entrarEConcluir }
+    }
     relatarErroDeBotao('concluir', e, aberta.value?.id)
   }
 }
@@ -2563,7 +2679,8 @@ function atalho(evento) {
     evento.preventDefault()
     pedirParaAssumir()
   }
-  if (evento.key === tecla('concluir') && aberta.value.estado !== 'resolvida') {
+  if (evento.key === tecla('concluir') && aberta.value.estado !== 'resolvida'
+      && (posso.value || filtro.value === 'time')) {
     evento.preventDefault()
     abrirPainel('encerrar')
   }
@@ -3015,6 +3132,11 @@ function soltarFoto() {
 async function carregarFoto(conversa) {
   soltarFoto()
   if (!conversa || conversa.tipo === 'grupo') return
+  // 🔵 15/12 (UX, item 12): 📏 516 respostas 404 desta rota numa semana. A lista
+  // já diz quando a foto foi procurada HOJE e a pessoa não tem (`sem_foto`):
+  // aí o navegador nem pede. Sem a informação, pede como sempre pediu.
+  const naLista = lista.value.find((c) => c.id === conversa.id)
+  if (conversa.sem_foto === true || (naLista && naLista.sem_foto === true)) return
   try {
     const blob = await pedirBlob(`/api/conversas/${conversa.id}/foto`)
     fotoUrl.value = URL.createObjectURL(blob)
@@ -3220,6 +3342,8 @@ function carregarMidiasDaConversa(c) {
     <p v-if="erro" class="aviso aviso--erro" role="alert">
       <i class="bi bi-exclamation-octagon aviso__icone" aria-hidden="true"></i>
       <span>{{ erro }}</span>
+      <button v-if="erroAcao" class="botao botao--pequeno botao--contorno" type="button"
+              data-e="erro-acao" @click="fazerErroAcao">{{ erroAcao.rotulo }}</button>
     </p>
     <p v-if="recado" class="aviso aviso--ok" role="status">
       <i class="bi bi-check-circle aviso__icone" aria-hidden="true"></i>
@@ -3300,7 +3424,7 @@ function carregarMidiasDaConversa(c) {
                  em 25/08. É o único lugar do painel onde se escolhe para quem
                  mandar: em todo o resto o destino sai da conversa. -->
             <button
-              class="botao botao--pequeno botao--primario botao--icone"
+              class="botao botao--pequeno botao--contorno botao--icone"
               type="button"
               title="Nova mensagem para um número"
               aria-label="Nova mensagem para um número"
@@ -3441,7 +3565,7 @@ function carregarMidiasDaConversa(c) {
               </div>
 
               <button
-                class="botao botao--primario botao--icone"
+                class="botao botao--contorno botao--icone"
                 type="button"
                 title="Buscar conversa"
                 aria-label="Buscar conversa"
@@ -3689,7 +3813,7 @@ function carregarMidiasDaConversa(c) {
                  antes. Encerrada, assumir REABRE -- por isso o rótulo muda. -->
             <button
               v-else-if="!c.atendente_id || c.estado === 'resolvida'"
-              class="botao botao--pequeno botao--primario conversas__assumir"
+              class="botao botao--pequeno botao--contorno conversas__assumir"
               type="button"
               :title="c.estado === 'resolvida'
                 ? 'Reabrir este atendimento e passar a responder por ele'
@@ -3704,11 +3828,18 @@ function carregarMidiasDaConversa(c) {
                  tinha botão nenhum aqui e "assumir" respondia "já foi assumida
                  por X" (beco sem saída). Entrar acompanha sem tirar de quem
                  atende. -->
+            <!-- 🔵 15/12, dele: *"as conversas que já tem dono não precisam de botão de entrar
+                 novamente na aba 'minhas' não faz sentido -- botões em excesso não são bons"*.
+                 Em "Minhas" a pessoa já responde ou acompanha; e em qualquer aba, quem é a
+                 dona da conversa não "entra" nela. -->
+            <!-- 🔵 15/12 (noite), botões da conversa, ponto 1: quem JÁ ACOMPANHA a conversa
+                 (`c.acompanho`, o mesmo dado da marca "você acompanha") também não "entra" nela. -->
             <button
-              v-else-if="c.atendente_id && c.estado !== 'resolvida'"
+              v-else-if="c.atendente_id && c.estado !== 'resolvida' && filtro !== 'minhas' && c.atendente_id !== meuId && !c.acompanho"
               class="botao botao--pequeno conversas__assumir"
               type="button"
               title="Entrar para acompanhar — quem responde continua sendo o dono"
+              data-e="entrar-da-lista"
               @click="entrarDaLista(c)"
             >
               <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>
@@ -3722,7 +3853,22 @@ function carregarMidiasDaConversa(c) {
 
       <!-- ------------------------------------------------------- CONVERSA -->
       <section class="cartao coluna coluna--larga">
-        <div v-if="!aberta" class="vazio">
+        <!-- 🔵 15/12 (UX, item 4): enquanto a conversa chega, o que a lista já sabe dela. -->
+        <div v-if="!aberta && abrindo" class="abrindo" data-e="abrindo" aria-busy="true">
+          <header class="cartao__cabecalho abrindo__cabecalho">
+            <strong class="abrindo__nome">{{ quem(abrindo) || 'Conversa' }}</strong>
+            <p class="apagado pequeno mono abrindo__detalhe">
+              {{ abrindo.telefone_e164 }}
+              <span v-if="abrindo.atendente_nome"> · {{ abrindo.atendente_nome }}</span>
+              <span v-if="abrindo.estado"> · {{ abrindo.estado }}</span>
+            </p>
+          </header>
+          <p v-if="abrindo.ultima_mensagem" class="abrindo__previa">
+            <span v-if="abrindo.ultima_direcao === 'saida'" class="fraco">você: </span>{{ abrindo.ultima_mensagem }}
+          </p>
+          <p class="apagado pequeno abrindo__estado">Carregando as mensagens…</p>
+        </div>
+        <div v-else-if="!aberta" class="vazio">
           <i class="bi bi-chat-text vazio__icone" aria-hidden="true"></i>
           <p class="vazio__titulo">Escolha uma conversa</p>
         </div>
@@ -3857,10 +4003,14 @@ function carregarMidiasDaConversa(c) {
                  🔵 07/10: passa a valer TAMBÉM no computador (decisão dele) —
                  recolhida atrás de "Ações" nas duas pontas, pelo ganho de
                  tela. Por isso o `so-celular` saiu. -->
+            <!-- 🔵 15/12 (noite), ponto 5: "Ações" SÓ EXISTE QUANDO A BARRA TEM BOTÃO. Para quem
+                 está de fora, a barra só tem o "Encerrar para todos" da aba Time; fora dela o
+                 botão abria uma faixa vazia (medido em 15/12, conversa sem dono vista de fora). -->
             <button
-              v-if="aberta.estado !== 'resolvida'"
+              v-if="barraTemAcao"
               class="botao botao--contorno botao--pequeno"
               type="button"
+              data-e="abrir-acoes"
               :aria-expanded="acoesCelular"
               @click="acoesCelular = !acoesCelular"
             >
@@ -3878,7 +4028,21 @@ function carregarMidiasDaConversa(c) {
               <i class="bi" :class="aberta.estado === 'resolvida' ? 'bi-arrow-counterclockwise' : 'bi-hand-index-thumb'" aria-hidden="true"></i>
               {{ aberta.estado === 'resolvida' ? 'Reabrir e assumir' : 'Assumir' }}
             </button>
-            <span v-else class="chip chip--acento">
+            <!-- 🔵 15/12 (noite), ponto 4: o cabeçalho tem SEMPRE UMA ação de entrada, a um clique:
+                 "Assumir" (sem dono), "Reabrir e assumir" (encerrada) ou "Entrar" (tem dono e eu
+                 estou de fora). O "Entrar" morava dentro da barra "Ações", a dois cliques. -->
+            <button
+              v-else-if="!posso && papelSabidoDe === aberta.id"
+              class="botao botao--pequeno botao--primario"
+              type="button"
+              data-e="entrar-do-cabecalho"
+              :disabled="mexendo"
+              title="Entrar para acompanhar — quem responde continua sendo o dono"
+              @click="entrarNaConversa"
+            >
+              <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Entrar
+            </button>
+            <span v-if="aberta.atendente_id && aberta.estado !== 'resolvida'" class="chip chip--acento">
               <span class="estado-bolinha" aria-hidden="true"
                     :style="{ background: corDoEstado(aberta.atendente_estado) }"></span>
               {{ aberta.atendente_nome }}
@@ -3893,8 +4057,10 @@ function carregarMidiasDaConversa(c) {
             <span class="apagado">acompanhando:</span>
             <span v-for="p in acompanham" :key="p.atendente_id" class="chip chip--pequeno">
               {{ p.nome }}
+              <!-- 🔵 15/12 (noite), ponto 6: o "×" no MEU nome SAIU -- era um segundo caminho para
+                   o "Sair" da barra de ações. Nos outros nomes, só o dono tira. -->
               <button
-                v-if="souDono"
+                v-if="souDono && p.atendente_id !== meuId"
                 class="chip__x"
                 type="button"
                 :disabled="mexendo"
@@ -3927,15 +4093,7 @@ function carregarMidiasDaConversa(c) {
                 Você não está nesta conversa.
               </span>
               <span class="espaco"></span>
-              <button
-                v-if="aberta.atendente_id"
-                class="botao botao--pequeno botao--primario"
-                type="button"
-                :disabled="mexendo"
-                @click="entrarNaConversa"
-              >
-                <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Entrar
-              </button>
+              <!-- 🔵 15/12 (noite), ponto 4: o "Entrar" SAIU daqui e está no cabeçalho. -->
               <!-- 🆕 09/12: na aba Time a conversa está SEM DONO e quem olha
                    está de fora dela -- o "Encerrar para todos" mora aqui
                    também (o backend autoriza por ser do time). -->
@@ -4929,13 +5087,9 @@ function carregarMidiasDaConversa(c) {
                 <strong>Para voltar a responder, reabra.</strong>
               </span>
             </p>
-            <!-- 🚨 SEM ISTO, ENCERRAR ERA PORTA SÓ DE IDA. O `responder` recusa
-                 conversa resolvida, e a tela escondia a barra inteira: só o
-                 cliente escrevendo de novo trazia a conversa de volta. -->
-            <button class="botao botao--primario" type="button" @click="pedirParaAssumir">
-              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-              Reabrir e assumir
-            </button>
+            <!-- 🔵 15/12 (noite), ponto 2: o "Reabrir e assumir" daqui SAIU; fica o do cabeçalho,
+                 que aparece em toda conversa encerrada. 🚨 Ele não pode sumir de lá: o `responder`
+                 recusa conversa resolvida, e sem o botão encerrar seria porta só de ida. -->
           </div>
 
           <!-- DE FORA: nem o campo aparece. Poder escrever sem estar na
@@ -5404,7 +5558,8 @@ function carregarMidiasDaConversa(c) {
             Cancelar
           </button>
           <button class="botao botao--primario" type="button"
-                  :disabled="!editando.texto.trim() || mexendo" @click="salvarEdicao">
+                  :disabled="!editando.texto.trim() || editando.texto.trim() === (editando.original || '').trim() || mexendo"
+                  data-e="salvar-edicao" @click="salvarEdicao">
             <span v-if="mexendo" class="girando"></span>
             Salvar
           </button>
@@ -6899,6 +7054,13 @@ function carregarMidiasDaConversa(c) {
    A regra é uma só e vale para todos: ninguém cresce, exceto o fio. */
 .coluna--larga > * { flex: none; }
 .coluna--larga > .baloes { flex: 1 1 auto; min-height: 0; }
+/* 🔵 15/12: a conversa que está chegando -- cabeçalho com o que a lista já sabe. */
+.coluna--larga > .abrindo { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.abrindo__cabecalho { display: block; }
+.abrindo__nome { font-size: var(--txt-lg); }
+.abrindo__detalhe { margin: var(--e-1) 0 0; }
+.abrindo__previa { margin: var(--e-4); padding: var(--e-3) var(--e-4); max-width: 70ch; background: var(--superficie-2); border-radius: var(--r-md); overflow-wrap: anywhere; }
+.abrindo__estado { margin: 0 var(--e-4); }
 /* Sem conversa escolhida, o vazio ocupa a coluna em vez de virar uma tira. */
 .coluna--larga > .vazio {
   flex: 1 1 auto;
@@ -7449,4 +7611,10 @@ textarea.campo__entrada { resize: vertical; }
 .encerradas__item:hover { border-color: var(--acento-borda); }
 .encerradas__quem { font-weight: var(--peso-medio); }
 .encerradas__marca { display: block; }
+
+/* 🔵 15/12 (noite), dele: *"a tela de filas ficou muito grande, houveram reclamações, a tela a direita
+   com mais espaços para conversas deve ser retornada ao tamanho anterior"* · *"ficou com muito espaço
+   à toa"*. O bloco de tela grande do item 7 de UX (lista com 420 a 520 px e prévia em duas linhas, de
+   15/12 de manhã) FOI RETIRADO: a lista volta aos 348 px e à prévia de uma linha, em qualquer largura.
+   🚨 Não alargar de novo sem ele pedir. */
 </style>

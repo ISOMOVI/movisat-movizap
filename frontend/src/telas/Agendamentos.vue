@@ -752,7 +752,7 @@ onMounted(carregar)
         </span>
       </div>
       <div class="agd__pend-grade">
-        <article v-for="p in pendencias" :key="`${p.tipo}-${p.a.id}`"
+        <article v-for="(p, pi) in pendencias" :key="`${p.tipo}-${p.a.id}`"
                  class="agd__pend"
                  :class="p.tipo === 'atrasado' ? 'agd__pend--erro' : 'agd__pend--aviso'">
           <span class="agd__pend-rotulo">
@@ -774,18 +774,19 @@ onMounted(carregar)
           </span>
           <div class="agd__pend-acoes">
             <template v-if="p.tipo === 'atrasado'">
-              <button class="botao botao--primario botao--pequeno" type="button"
+              <!-- 15/12 (UX, item 10): um principal por tela -- o da primeira pendência. -->
+              <button class="botao botao--pequeno" :class="pi === 0 ? 'botao--primario' : 'botao--contorno'" type="button"
                       @click="pedirReagendar(p.a)">Reagendar</button>
               <button v-if="p.a.conversa_id" class="botao botao--contorno botao--pequeno"
                       type="button" @click="abrirConversa(p.a)">Abrir conversa</button>
             </template>
             <template v-else-if="p.tipo === 'aguardando'">
-              <button class="botao botao--primario botao--pequeno" type="button"
+              <button class="botao botao--pequeno" :class="pi === 0 ? 'botao--primario' : 'botao--contorno'" type="button"
                       @click="reenviarPelaFaixa(p.a)">Reenviar confirmação</button>
             </template>
             <template v-else>
               <!-- 🆕 09/12 (noite): repete SÓ as OS sem compromisso no Harmonit. -->
-              <button class="botao botao--primario botao--pequeno" type="button"
+              <button class="botao botao--pequeno" :class="pi === 0 ? 'botao--primario' : 'botao--contorno'" type="button"
                       :disabled="tentando === p.a.id" @click="tentarDeNovo(p.a)">
                 {{ tentando === p.a.id ? 'Tentando…' : 'Tentar de novo' }}
               </button>
@@ -818,7 +819,7 @@ onMounted(carregar)
             {{ naoVistosDaJanela.slice(0, 3).map((a) => `${a.cliente_nome} (${quandoCurto(a)})`).join(' · ') }}<template v-if="naoVistosDaJanela.length > 3"> · e mais {{ naoVistosDaJanela.length - 3 }}</template>
           </span>
           <div class="agd__pend-acoes">
-            <button class="botao botao--primario botao--pequeno" type="button"
+            <button class="botao botao--pequeno" :class="pendencias.length ? 'botao--contorno' : 'botao--primario'" type="button"
                     :disabled="marcandoTodos" @click="marcarTodosVistos">
               {{ naoVistosDaJanela.length === 1 ? 'Marcar como visto' : 'Marcar todos como vistos' }}
             </button>

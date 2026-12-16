@@ -95,16 +95,24 @@ function curto(n) {
 const mencoes = ref(0)
 let timerNaoLidas = null
 
+/* 🔵 15/12 (UX, item 4): UM pedido (`/api/chat/pendentes`) no lugar do par
+   `nao-lidas` + `mencoes`, que saía sempre junto. Se a resposta não vier no formato
+   novo (servidor ainda sem a rota), cai no par antigo -- o selo não some. */
+async function pendentesDoChat() {
+  let r = null
+  try { r = await api.get('/api/chat/pendentes') } catch { r = null }
+  if (r && typeof r.nao_lidas === 'number' && Array.isArray(r.mencoes)) return r
+  const [n, m] = await Promise.all([api.get('/api/chat/nao-lidas'), api.get('/api/chat/mencoes')])
+  return { nao_lidas: (n && n.nao_lidas) || 0, mencoes: Array.isArray(m) ? m : [] }
+}
+
 async function atualizarNaoLidas() {
   // Só chama quem tem a tela -- caso contrário é 403 certo, todo intervalo.
   if (!sessao.telas.some((t) => t.codigo === 'ATD_6.1')) return
   try {
-    const [r, m] = await Promise.all([
-      api.get('/api/chat/nao-lidas'),
-      api.get('/api/chat/mencoes'),
-    ])
+    const r = await pendentesDoChat()
     naoLidas.value = r.nao_lidas || 0
-    mencoes.value = (m || []).reduce((soma, s) => soma + Number(s.quantas || 0), 0)
+    mencoes.value = r.mencoes.reduce((soma, s) => soma + Number(s.quantas || 0), 0)
   } catch {
     // silencioso -- selo é conveniência, não pode gerar erro na tela toda
   }
@@ -207,10 +215,46 @@ function estaAberto(nome) {
   return !fechados.value.has(nome)
 }
 
+/* 🔵 15/12, dele: *"somente 1 menu aberto na aba lateral do movizap, evitando deixar
+   muito longa, então se tiver duas abertas e clicar em outro grupo, fecha os demais
+   grupos abertos - mas coloque interruptor nas configurações"* · *"o interruptor entra
+   em minha conta, cada um gere o seu"*.
+
+   Ligado (o padrão), ABRIR um grupo fecha os outros. O grupo da tela aberta agora
+   continua aberto (regra de 19/10: o menu não esconde o item em que a pessoa está).
+   Desligado, vale a decisão de 19/10: vários abertos.
+   O valor de verdade vem de `/api/eu/menu`; o `localStorage` só evita o menu piscar
+   no carregamento. Minha conta avisa a troca pelo evento `movizap:menu-um-grupo`. */
+const CHAVE_UM_GRUPO = 'movizap_menu_um_grupo'
+function lerUmGrupo() {
+  try { return localStorage.getItem(CHAVE_UM_GRUPO) !== '0' } catch { return true }
+}
+const umGrupo = ref(lerUmGrupo())
+function definirUmGrupo(ligado) {
+  umGrupo.value = ligado !== false
+  try { localStorage.setItem(CHAVE_UM_GRUPO, umGrupo.value ? '1' : '0') } catch { /* não lembra; segue */ }
+}
+function aoMudarUmGrupo(evento) { definirUmGrupo(evento.detail) }
+onMounted(async () => {
+  window.addEventListener('movizap:menu-um-grupo', aoMudarUmGrupo)
+  try {
+    const r = await api.get('/api/eu/menu')
+    if (r && typeof r.um_grupo === 'boolean') definirUmGrupo(r.um_grupo)
+  } catch {
+    // sem resposta: fica o que o navegador lembrava
+  }
+})
+onUnmounted(() => window.removeEventListener('movizap:menu-um-grupo', aoMudarUmGrupo))
+
 function alternarGrupo(nome) {
-  const proximo = new Set(fechados.value)
-  if (proximo.has(nome)) proximo.delete(nome)
-  else proximo.add(nome)
+  let proximo = new Set(fechados.value)
+  if (proximo.has(nome)) {
+    // abrindo: com o interruptor ligado, os outros grupos fecham
+    if (umGrupo.value) proximo = new Set(grupos.value.map((g) => g.nome).filter((n) => n !== nome))
+    else proximo.delete(nome)
+  } else {
+    proximo.add(nome)
+  }
   fechados.value = proximo
   gravarFechados()
 }

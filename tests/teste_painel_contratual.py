@@ -240,7 +240,8 @@ def teste_os_cinco_paineis_do_vocabulario_existem_agora():
     # painel ativo no banco e ausente dele é divergência, e é justamente isso
     # que a linha pega. ⚠️ O teste mudou de NOME junto com o número, porque
     # deixá-lo chamando-se "os quatro" seria o nome mentindo.
-    assert abas == {"operacao", "pos_venda", "contratual", "financeiro",
+    # 🔵 15/12: o `pos_venda` SAIU -- painel eliminado por ele (migração 154).
+    assert abas == {"operacao", "contratual", "financeiro",
                     "compras"}
     assert set(paineis.PAINEIS) == abas
 
@@ -261,7 +262,8 @@ def teste_o_contratual_aparece_na_aba_de_permissao_sem_uma_linha_de_codigo():
     # código na `CFG_15.1`: a lista sai do REGISTRO, e Compras nasce lá
     # porque `grupo_da(t) == "Painéis"`. 🔵 Ele, no mesmo dia: *"inserir na
     # tela de permissoes de acesso e depois eu defino quem verá"*.
-    assert codigos == ["PNL_1.1", "PNL_1.2", "PNL_1.3", "PNL_1.4",
+    # 🔵 15/12: saíram a `PNL_1.2` e a `PNL_1.3` (Pós-venda eliminado).
+    assert codigos == ["PNL_1.1", "PNL_1.4",
                        "PNL_1.5", "PNL_1.6", "PNL_1.7"]
     contratual = [t for t in grade["telas"] if t["codigo"] == CODIGO][0]
     assert contratual["aba_titulo"] == "Contratual"
@@ -279,7 +281,8 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # entradas de menu agora, e uma por ABA porque a
     # permissão é campo da entrada.
     # 🔵 27/11: SETE entradas -- entrou a `PNL_1.7` (Compras).
-    assert len(pnl) == 7
+    # 🔵 15/12: CINCO -- as duas do Pós-venda foram eliminadas por ele.
+    assert len(pnl) == 5
     sem_aba_de = [t["codigo"] for t in pnl if not t["aba_de"]]
     # 🚨 A `PNL_1.6` NÃO entra aqui, e eu errei isso primeiro: ela é a
     # SEGUNDA aba do Financeiro, então leva `aba_de: PNL_1.4` -- 🔵 *"só
@@ -289,7 +292,7 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # 🔵 27/11: CINCO itens de menu -- Compras entra como item porque não
     # tem `aba_de`. As duas sem item continuam sendo a `PNL_1.3` (dentro do
     # Pós-venda) e a `PNL_1.6` (dentro do Financeiro).
-    assert sem_aba_de == ["PNL_1.1", "PNL_1.2", "PNL_1.4", "PNL_1.5",
+    assert sem_aba_de == ["PNL_1.1", "PNL_1.4", "PNL_1.5",
                           "PNL_1.7"]
     # 🚨 A `PNL_1.3` é a única com `aba_de`, e é a de dentro do Pós-venda.
     # 🔵 18/11: passaram a ser DUAS as telas de painel com `aba_de` -- a
@@ -298,5 +301,5 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # 🚨 A regra é a dele, de 05/11: *"só aba principal no menu. As demais
     # são dentro dela já"*. Então painel com duas abas tem UM item de
     # menu, e a segunda aba se alcança pela tira de dentro.
-    assert [t["codigo"] for t in pnl if t["aba_de"]] == ["PNL_1.3",
-                                                         "PNL_1.6"]
+    # 🔵 15/12: sem o Pós-venda, a única com `aba_de` é a `PNL_1.6`.
+    assert [t["codigo"] for t in pnl if t["aba_de"]] == ["PNL_1.6"]

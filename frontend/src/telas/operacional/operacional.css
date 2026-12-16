@@ -109,3 +109,6 @@
 @media (max-width: 1100px) { .ope__ck-duas { grid-template-columns: 1fr; } .ope__ck-lista { border-right: 0; border-bottom: var(--borda-fina) solid var(--borda); } .ope__ck-conta { text-align: left; } }
 section > p:has(.ope__volta) { margin: 0 0 var(--e-3); }
 @media (max-width: 700px) { .ope__ck-mover { display: none; } .ope__ck-q--sel .ope__ck-mover { display: flex; } .ope__ck-acoes { white-space: normal; } }
+/* 🔵 15/12 (UX, item 15): no celular as abas passavam da largura (📏 466 px em 358) e a rolagem lateral não aparecia.
+   Em tela estreita elas QUEBRAM de linha e ganham a altura de toque. */
+@media (max-width: 700px) { .ope__abas { flex-wrap: wrap; overflow-x: visible; } .ope__aba { flex: 1 1 auto; min-height: var(--altura-toque); text-align: center; } }

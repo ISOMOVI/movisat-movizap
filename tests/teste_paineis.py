@@ -122,7 +122,9 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
         (r["painel"] or "sem_painel"): r["n"] for r in banco.varios(
             "SELECT painel, count(*) AS n FROM formulario GROUP BY painel")}
     assert por_painel.get("operacao") == 4
-    assert por_painel.get("pos_venda") == 4
+    # 🔵 15/12: o painel Pós-venda foi ELIMINADO por ele (*"pode eliminar,
+    # nada nasce ali ... vai parar no CRM externo"*; migração 154).
+    assert por_painel.get("pos_venda") is None
     assert por_painel.get("contratual") == 5
     assert por_painel.get("financeiro") == 3
 
@@ -133,10 +135,15 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
     # ⚠️ Formulário sem painel é exatamente o que some de toda fila sem
     # ninguém notar: o envio entra na lista de Solicitações e não nasce card
     # em lugar nenhum. Se um formulário novo nascer assim, fica vermelho aqui.
-    assert por_painel.get("sem_painel") is None, (
-        "formulario sem painel: "
-        + str(sorted(r["codigo"] for r in banco.varios(
-            "SELECT codigo FROM formulario WHERE painel IS NULL"))))
+    #
+    # 🔵 15/12: com a eliminação do Pós-venda, os QUATRO que apontavam para
+    # ele ficam sem painel por decisão dele -- a resposta entra em
+    # Solicitações, sem card. A lista é EXATA: um quinto sem painel é defeito.
+    sem_painel = sorted(r["codigo"] for r in banco.varios(
+        "SELECT codigo FROM formulario WHERE painel IS NULL"))
+    assert sem_painel == ["CES", "CONTATO", "IDEIAS", "NPS"], (
+        "formulario sem painel fora da lista decidida: " + str(sem_painel))
+    assert por_painel.get("sem_painel") == 4
 
     # ⚠️ Os dois que mudaram, nomeados: contar sozinho deixaria passar uma
     # troca que levasse o Contato para outro painel sem ninguém decidir isso.
@@ -144,7 +151,7 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
         linha = banco.um(
             "SELECT painel, ativo FROM formulario WHERE codigo = %s",
             (codigo,))
-        assert linha["painel"] == "pos_venda", (codigo, linha["painel"])
+        assert linha["painel"] is None, (codigo, linha["painel"])
 
     # ⚠️ O de 01/12, nomeado pela mesma razão: e junto com ele a FILA, porque
     # `destino_padrao` deriva o destino do painel e foi a fila que ele pediu
@@ -352,7 +359,17 @@ def teste_mover_existe_e_a_frase_antiga_nao_voltou():
     assert "porque_nao_move" not in q
 
 
-@pytest.mark.parametrize("painel", ["pos_venda", "contratual", "financeiro"])
+def teste_o_pos_venda_eliminado_e_painel_DESCONHECIDO():
+    """🔵 15/12: o painel foi eliminado (migração 154). Ele sai do vocabulário
+    e a recusa é a de painel inventado -- não a de "ainda não existe", que
+    prometeria uma tela que não vem."""
+    with pytest.raises(DadoInvalido) as e:
+        paineis.quadro("pos_venda")
+    assert "desconhecido" in str(e.value)
+    assert "ainda não existe" not in str(e.value)
+
+
+@pytest.mark.parametrize("painel", ["contratual", "financeiro"])
 def teste_os_tres_paineis_sem_tela_recusam_dizendo_o_que_sao(painel):
     """🚨 Não é 404: 404 faria parecer erro de digitação. A frase diz que o
     painel está desenhado e esperando decisão dele."""
@@ -404,15 +421,19 @@ def teste_o_grupo_paineis_deixou_de_nascer_vazio():
     # vive no FPSL.
     # 🔵 27/11: a `PNL_1.7`, Compras. 🚨 SEM `aba_de` -- ele escolheu item
     # proprio no menu, porque Compras nao e desdobramento de painel nenhum.
-    assert dentro == ["PNL_1.1", "PNL_1.2", "PNL_1.3", "PNL_1.4",
+    # 🔵 15/12: a `PNL_1.2` e a `PNL_1.3` (Pós-venda) foram eliminadas por ele.
+    assert dentro == ["PNL_1.1", "PNL_1.4",
                       "PNL_1.5", "PNL_1.6", "PNL_1.7"]
     # ⚠️ E a nova nasce SÓ OWNER como as outras, e aqui pesa mais: esta
     # tela move dinheiro e gera o arquivo que vai ao Procfy.
     assert telas.por_codigo("PNL_1.6")["permissao"] == "owner"
     # ⚠️ E AS DUAS NASCEM SO DO OWNER: *"todas hoje nascem somente para o
     # owner"*. Conceder e gesto dele.
+    # 🔵 15/12: as duas do Pós-venda não existem mais, e não voltam.
     for codigo in ("PNL_1.2", "PNL_1.3"):
-        assert telas.por_codigo(codigo)["permissao"] == "owner"
+        with pytest.raises(telas.CodigoDeTelaInvalido):
+            telas.por_codigo(codigo)
+        assert codigo in telas.CODIGOS_APOSENTADOS
 
 # ============================================================================
 # BLOCO B — o card é a OS, de qualquer origem (D8)

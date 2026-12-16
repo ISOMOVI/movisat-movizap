@@ -172,10 +172,30 @@ const erroFicha = ref('')
    para o inventário do cliente lá dentro"). Vem do FPSL interno, pelo documento
    do cliente; carrega só quando a aba é aberta. */
 const inventario = ref(null)
+/* 15/12 (noite): as pendências do inventário em dois grupos, pelo `tipo` que o FPSL interno devolve. Grupo vazio não
+   desenha; o que vier sem tipo (ou com tipo que esta tela não conhece) fica com as pendências, nunca de fora. */
+const gruposDePendencia = computed(() => {
+  const todas = inventario.value?.pendencias || []
+  const limite = todas.filter((p) => p.tipo === 'limite_do_cruzamento')
+  const resto = todas.filter((p) => p.tipo !== 'limite_do_cruzamento')
+  return [
+    { tipo: 'divergencia', titulo: 'Pendências', itens: resto },
+    { tipo: 'limite_do_cruzamento', titulo: 'Limite do cruzamento', itens: limite },
+  ].filter((g) => g.itens.length)
+})
 /* Só quem alcança o FPSL interno (tela do grupo Operacional) vê a aba: para os demais ela não existe. */
 const veInventario = computed(() => ['OPE_1.1', 'OPE_2.1', 'OPE_3.1'].some((c) => codigosPermitidos.value.has(c)))
 const erroInventario = ref('')
 const dinCent = (c) => (c == null ? '—' : 'R$ ' + (c / 100).toFixed(2).replace('.', ','))
+// 15/12: a base do cliente nasce de um termo de BASE, de número negativo (-8711 = o 8711 lido da Planilha Lei;
+// abaixo de -1.000.000.000 = veio só da WESO, sem termo). O termo de verdade continua positivo.
+function rotuloDoTermo(n) {
+  if (n == null) return 'sem termo'
+  if (n <= -1000000000) return 'sem termo · WESO'
+  if (n < 0) return 'termo ' + (-n) + ' · planilha'
+  return 'termo ' + n
+}
+
 async function abrirInventario() {
   aba.value = 'inventario'
   if (inventario.value) return
@@ -566,19 +586,31 @@ onMounted(carregarGrid)
                         <tr>
                           <td><strong>{{ v.ident }}</strong><div class="apagado">{{ v.descricao }}</div></td>
                           <td>{{ v.situacao === 'ATIVO' ? 'Ativo' : 'Encerrado' }}</td>
-                          <td>{{ v.rastreador_serie || '—' }}<div class="apagado">{{ v.rastreador_modelo }}</div></td>
-                          <td>{{ v.chip_numero || '—' }}<div class="apagado">{{ v.chip_operadora }}</div></td>
+                          <td><span class="mono inv-codigo">{{ v.rastreador_codigo || 'a definir' }}</span> {{ v.rastreador_serie || '' }}<div class="apagado">{{ v.rastreador_modelo }}</div></td>
+                          <td><span class="mono inv-codigo">{{ v.chip_codigo || 'a definir' }}</span> {{ v.chip_numero || '' }}<div class="apagado">{{ v.chip_operadora }}</div></td>
                           <td>{{ v.itens.filter((i) => i.situacao === 'VIGENTE').length }}</td>
                           <td>{{ dinCent(v.itens.filter((i) => i.natureza === 'MENSAL' && i.situacao === 'VIGENTE').reduce((s, i) => s + (i.valor_mensal_cent || 0), 0)) }}</td>
                         </tr>
                         <tr v-for="i in v.itens.filter((x) => x.situacao === 'VIGENTE')" :key="'i' + i.id">
                           <td></td>
-                          <td colspan="3">{{ i.item }}</td>
-                          <td>{{ i.natureza === 'MENSAL' ? 'Mensal' : (i.natureza === 'TESTE' ? 'Teste' : 'Comodato') }} · termo {{ i.termo_entrada }}</td>
+                          <td colspan="3"><span class="mono inv-codigo">{{ i.codigo || 'a definir' }}</span> {{ i.item }}</td>
+                          <td>{{ i.natureza === 'MENSAL' ? 'Mensal' : (i.natureza === 'TESTE' ? 'Teste' : 'Comodato') }} · {{ rotuloDoTermo(i.termo_entrada) }}</td>
                           <td>{{ i.natureza === 'MENSAL' ? dinCent(i.valor_mensal_cent) : '—' }}</td>
                         </tr>
                       </template>
                     </tbody>
+                  </table>
+                </div>
+              </section>
+              <!-- 15/12 (noite): a pendência tem TIPO. As duas listas ficam SEPARADAS e nenhuma some: a divergência é o
+                   que as fontes dizem diferente; o limite do cruzamento é o que não dava para casar (identificador que
+                   não é placa, cliente sem placa nos termos). Pendência sem tipo (servidor antigo) cai em Pendências. -->
+              <section v-for="g in gruposDePendencia" :key="g.tipo" class="cartao bloco" :data-pendencia="g.tipo">
+                <div class="cartao__cabecalho"><span>{{ g.titulo }} · {{ g.itens.length }}</span></div>
+                <div class="cartao__corpo rolo">
+                  <table class="tabela">
+                    <thead><tr><th>Origem</th><th>Pendência</th></tr></thead>
+                    <tbody><tr v-for="p in g.itens" :key="'p' + p.id"><td class="inv-origem">{{ rotuloDoTermo(p.termo) }}</td><td>{{ p.motivo }}</td></tr></tbody>
                   </table>
                 </div>
               </section>
@@ -864,6 +896,9 @@ onMounted(carregarGrid)
 .rolo { overflow-x: auto; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--fonte-mono); }
+/* 15/12: o código do item do inventário, à frente do rastreador, do chip e da linha de contrato */
+.inv-codigo { font-size: var(--txt-sm); color: var(--texto-fraco); margin-right: var(--e-1); }
+.inv-origem { white-space: nowrap; color: var(--texto-fraco); }
 .forte { font-weight: var(--peso-forte); }
 .nota-celula { font-size: var(--txt-sm); color: var(--texto-fraco); }
 .cor-erro { color: var(--erro); }

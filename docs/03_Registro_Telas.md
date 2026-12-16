@@ -962,3 +962,117 @@ OUTRA em relação a `/api/fpsl` (essa continua falando com o FPSL atual). A cha
 do serviço é lida do arquivo dele (`~/fpsl_interno/.chave`, 600): não entra em
 `.env` nem em `Settings`. O grupo fica depois de "Painéis" e ainda não é
 concedível na `CFG_15.1`.
+
+## 🆕 15/12 — o Inventário do estoque no MoviZap (EST_1.3) e o Catálogo no grupo Estoque
+
+🔵 Dele, 15/12: *"o catálogo deve ser movido para esse grupo do estoque e certificar
+que todo produto ou serviço mapeado tenha um código, cadastre os itens no inventário e
+use o mesmo código"* · *"toda base de estoque sai daqui"* · *"todos eles podem nascer com
+a quantidade 1"* · *"serviços não entram aqui"* · *"a aba 'inventário' das telas de gestão
+de contrato deve ter a mesma origem"* · *"itens de contrato ganham vínculo de nascimento
+do inventário"*. Mockup aprovado: `C:\code\fpsl_interno\mockup\estoque_inventario.html`.
+
+- **O item do estoque É o produto do catálogo** (`estoque_item.catalogo_id` único,
+  migração 150): o código (P-001) e o nome moram em `catalogo_item`. Item novo nasce no
+  Inventário e entra no catálogo na mesma transação (origem `estoque`).
+- **`EST_1.3` deixou de ler o FPSL atual**: dado do MoviZap, rotas `/api/estoque/inventario`
+  (`rotas_estoque_1512.py`, regra em `estoque_inventario.py`). Abas: Itens · O item ·
+  Contagem · Movimentos · Cadastros (tipo › grupo › subgrupo). As outras quatro `EST_1.x`
+  continuam lendo o FPSL atual (tabelas de lá vazias).
+- **`CAD_3.5` (Catálogo) mudou de GRUPO** para "Estoque", depois do Inventário. O código e
+  a rota `/cadastro/catalogo` ficaram (identidade das concessões).
+- **Carga inicial** (`scripts/semear_estoque_1512.py`, idempotente, base em
+  `dados/estoque_1512/itens.json`): 128 itens, 6 tipos, 24 grupos, 56 subgrupos; 22
+  produtos novos no catálogo (P-107 a P-128); cada item com saldo 1 em "novo", provisório.
+- **Contrato (FPSL interno)**: `fpsl_interno/amarracao.py`. O rastreador e o chip de cada
+  veículo e a linha de contrato (`inventario.codigo`) carregam o código do catálogo; a
+  reclonagem (`exportar_catalogo_movizap.py` + `clonar_bases.py`) recalcula. Sem vínculo =
+  sem código, e a tela mostra "a definir". Veículo sem equipamento continua ativo.
+- Testes: `tests/teste_estoque_inventario_1512.py`, `frontend/src/estoque_inventario_1512.teste.js`,
+  `~/fpsl_interno/tests/teste_amarracao.py`.
+
+## 🆕 15/12 (tarde) — Comprar ponta a ponta, menu de um grupo por vez, base do cliente
+
+**Comprar (migração 151).** 🔵 Dele: do pedido no Chat interno até o painel, *"para a coluna de comprado e
+botão final de vincular a compra a qual item do inventário, adicionar comprovante e depois entra como gasto no
+financeiro e entra no estoque de compras como registro e por fim como saldo"*.
+- No card do painel Compras (`PNL_1.7`), na etapa "Comprado", o botão **Registrar compra** (`RegistrarCompra.vue`,
+  aberto pelo `DialogoDeChamado.vue`): item do inventário pelo código (ou "sem item"), quantidade, valor,
+  fornecedor, comprovante obrigatório. Grava em `estoque_compra` e lança o gasto no Financeiro (FPSL atual, pela
+  ponte, sem mudar código de lá). Gasto que falha fica DITO na compra, com "Tentar o gasto de novo".
+- `EST_1.2` (Estoque › Compras) lê a base nova: `/api/estoque/compras` (`estoque_compras.py`,
+  `rotas_compras_1512.py`). "Receber" soma no saldo do item com movimento de origem `compra`.
+- Não feito: campo "item do inventário" no formulário de sugestão; "Nova compra" direto pela tela do Estoque;
+  séries no recebimento; chave contra gasto em dobro se a resposta do FPSL se perder.
+- Testes: `tests/teste_compras_1512.py`, `frontend/src/compras_1512.teste.js`, `compras_botao_no_card_1512.teste.js`.
+
+**Menu lateral.** 🔵 Dele: *"somente 1 menu aberto na aba lateral ... se tiver duas abertas e clicar em outro
+grupo, fecha os demais grupos abertos - mas coloque interruptor nas configurações"* · *"o interruptor entra em
+minha conta, cada um gere o seu"*. Preferência por pessoa `menu_um_grupo` (nasce ligada), rotas `/api/eu/menu` e
+`/api/eu/menu-um-grupo`; `MenuLateral.vue` fecha os outros grupos ao ABRIR um (o da tela atual nunca fecha);
+interruptor em Minha conta (`CFG_10.1`). Desligado, vale a decisão de 19/10 (vários abertos).
+Testes: `tests/teste_menu_um_grupo_1512.py`, `frontend/src/menu_grupos_2110.teste.js`.
+
+**Base do cliente (FPSL interno).** `base_cliente.py`, `deploy/carregar_base_cliente.py`, `deploy/lote_base.py`,
+`deploy/criar_planos_no_catalogo.py`. Cada veículo ativo da WESO tem uma linha mensal com o plano (perfil da WESO,
+serviço S-156 a S-171 no catálogo), valor e termo da Planilha Lei; termo de base é negativo; o que não casa entre
+Termos × WESO × OS × Planilha Lei é pendência nomeada. A aba Inventário da ficha do cliente (`CTR_1.1`) mostra o
+termo de origem ("termo 8711 · planilha", "sem termo · WESO") e as pendências do cliente.
+No ar em 15/12: 1.897 linhas, R$ 128.637,52 por mês, 1.732 pendências abertas.
+
+## 🆕 15/12 (tarde, 2ª parte) — formulário de Substituição, melhorias de UX e a auditoria do dia
+
+**Formulário de Substituição (migrações 152 e 153).** 🔵 Dele: *"precisa ter veículo que sairá e que entrará, pode ser um
+ao lado do outro ... para quando os dados entrarem ficarem 'sai: -> Entra:'"* · *"mockup aprovado, pode subir"* · *"só daqui
+pra frente, os antigos já foi"*. O campo dos veículos virou o editor de pares (`ParesSaiEntra.vue`, desenhado por
+`CamposDoFormulario.vue`); quem liga é o dado: `validacao = 'par_sai_entra'` no campo e `'conta_pares'` na quantidade.
+O valor gravado continua lista de textos, uma linha por par: `Sai: ABC1D23 · FIAT/STRADA → Entra: XYZ9Z99 · VW/SAVEIRO`.
+O servidor (`formularios.py`) recusa placa faltando, entra igual à que sai e placa de saída repetida, e conta a quantidade.
+`scripts/carregar_formularios.py` leva as duas marcas (senão a próxima carga devolveria o texto livre).
+
+**Melhorias de UX** (apuração em `docs/ux_apuracao_151226.md`; 🔵 dele: *"das outras coloque em ordem e pode seguir com todas"*):
+- **Bloco A:** lista do WhatsApp mais larga a partir de 1280 px, nome inteiro e prévia em duas linhas; alvo mínimo de 32 px
+  (44 px em tela estreita) para botão de ícone e para o "?"; um botão principal por tela (Fila, E-mail, Agendamentos; no
+  WhatsApp, nenhum sem conversa aberta); título "Orçamento"; a lista de conversas traz `sem_foto` e a tela não pede a foto
+  que não existe; cinco telas deixaram de rolar de lado no celular; a Conferência de Fechamento só diz a última passada;
+  Inventário e Ordem de serviço com abas que quebram e grade resumida no celular.
+- **Bloco B (painéis):** o card muda de coluna na hora, com "gravando…", e volta com o aviso se a gravação for recusada
+  (inclusive `ok: false`) ou falhar; coluna sem card vira faixa de 52 px (a primeira coluna e "Pagamento técnicos" nunca);
+  saiu a frase "solte um card aqui".
+- **Bloco C (conversa):** o envio recusado diz a causa (`conversas.motivo_do_envio`; a causa do Evolution deixou de ser
+  descartada em `evolution.py`), o texto digitado fica e o aviso tem "Tentar de novo"; "Ir para a conversa #N" quando o
+  grupo já tem conversa aberta; "Entrar e concluir"; o "×" do próprio nome vira Sair; "Salvar" da edição só acende com o
+  texto mudado; citação de outra conversa cai na origem. 🔵 Dele: *"as conversas que já tem dono não precisam de botão de
+  entrar novamente na aba 'minhas'"* — o "Entrar" saiu da aba Minhas e das conversas próprias.
+- **Bloco E (Financeiro):** "Placas ativas sem cobrança" do Gerar em páginas (10/25/50/100/Todos); seleção, total e envio
+  continuam valendo para a lista inteira.
+- Não mudados por serem decisão dele registrada em teste: os títulos "Financeiro" (Serviço dos técnicos), "Técnicos"
+  (Credenciamento) e "Geral" (Configurações), e os dois itens "Pós-venda".
+- Testes novos: `ux_bloco_a/b/c/e_1512.teste.js`, `tests/teste_ux_conversa_1512.py`, `teste_sem_foto_na_lista_1512.py`,
+  `teste_substituicao_pares_1512.py`, `substituicao_pares_1512.teste.js`.
+
+**Auditoria de 15/12 (medida):** suíte inteira de frontend 1.770 testes em 142 arquivos; varredura de sombra
+(`auditoria_1911.py`) com 428 rotas do MoviZap e 274 do FPSL, nenhuma escondida, nenhum caminho da ponte sem rota;
+13 conferências de CSS; nenhuma sobra de teste no banco; saldo de cada item igual à soma dos movimentos.
+🚨 `auditar_segredo_em_log.py` acusa o segredo do webhook no journal do serviço: o registro de requisições do `main.py`
+(`identificar_requisicao`) grava `request.url.path` quando o pedido passa de 1 s ou dá erro, e o caminho do webhook leva
+o segredo. 18 ocorrências desde 09/12. Correção proposta (mascarar o caminho do webhook nessa linha) e rotação com
+`scripts/rotacionar_webhook.py` esperam a palavra dele.
+
+## 15/12/2026 (noite) — painel Pós-venda ELIMINADO; `PNL_1.2` e `PNL_1.3` aposentadas
+
+🔵 Dele: *"pode eliminar, nada nasce ali ... vai parar no CRM externo"*.
+
+- As telas `PNL_1.2` (Pós-venda › Treinamentos) e `PNL_1.3` (Pós-venda › Pós-venda) saíram do registro (`movizap/telas.py`) e estão em `CODIGOS_APOSENTADOS`: **os dois códigos não voltam**. O registro tem 67 telas.
+- Grupo Painéis: `PNL_1.1` Operação · `PNL_1.4` Financeiro · `PNL_1.5` Contratual · `PNL_1.6` Serviço dos técnicos (aba de dentro do Financeiro) · `PNL_1.7` Compras. Quatro itens de menu.
+- As rotas `/paineis/pos-venda` e `/paineis/pos-venda/realizado` saíram do roteador; o endereço antigo cai em "Rota não encontrada".
+- Banco: migração 154 (ver `02_Modelo_Dados.md`).
+- Formulários `ces`, `nps`, `contato` e `ideias-sugestoes` ficaram SEM painel: a resposta entra em Solicitações e não nasce card. A carga (`scripts/carregar_formularios.py`) já traz `None` para CES e NPS.
+- A situação 15695 "Pós venda" do ERP saiu de `SITUACOES_REENDERECADAS`: uma OS posta nela é contada em "fora do quadro", com o número cru.
+- Provas: `tests/teste_abas.py` (prova da eliminação + mecanismo de aba na `PNL_1.7`), 415 testes nos 19 arquivos afetados, vitest 1.786; aberto no Chromium (menu sem o item, endereço antigo recusado, Compras com as 6 colunas).
+- Cópias: `*.bak_2026-12-15_posvenda`; banco `backups/db/movizap_20261215_2033.sql.gz`; build anterior `frontend/dist_anterior_1512c`.
+
+## 15/12/2026 (noite) — lista do WhatsApp volta aos 348 px
+
+🔵 Dele: *"a tela de filas ficou muito grande, houveram reclamações, a tela a direita com mais espaços para conversas deve ser retornada ao tamanho anterior"* · *"ficou com muito espaço à toa"*.
+O bloco de tela grande do item 7 de UX (lista de 420 a 520 px e prévia em duas linhas a partir de 1280 px, de 15/12 de manhã) foi retirado de `CaixaDeEntrada.vue`. Medido no Chromium depois: lista 348 px e conversa 852 px a 1440; 348 e 1.332 px a 1920; prévia em uma linha. Trava invertida em `ux_bloco_a_1512.teste.js`. **Não alargar de novo sem ele pedir.** Build anterior: `dist_anterior_1512d`.

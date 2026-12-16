@@ -123,7 +123,7 @@ function quem(c) {
 
     <template v-else>
       <section
-        v-for="g in grupos"
+        v-for="(g, gi) in grupos"
         :key="g.time_id ?? 'sem-triagem'"
         class="cartao tela__bloco"
         :class="{ 'cartao--destaque': g.sem_triagem && g.esperando }"
@@ -158,7 +158,7 @@ function quem(c) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="c in g.conversas" :key="c.id">
+              <tr v-for="(c, ci) in g.conversas" :key="c.id">
                 <td>
                   <strong>{{ quem(c) }}</strong>
                   <p v-if="!c.contato_nome" class="pequeno">
@@ -172,7 +172,8 @@ function quem(c) {
                     <button class="botao botao--pequeno botao--contorno" type="button" @click="abrir(c.id)">
                       Abrir
                     </button>
-                    <button class="botao botao--pequeno botao--primario" type="button" @click="assumir(c.id)">
+                    <!-- 15/12 (UX, item 10): um principal por tela -- a primeira da fila. -->
+                    <button class="botao botao--pequeno" :class="gi === 0 && ci === 0 ? 'botao--primario' : 'botao--contorno'" type="button" @click="assumir(c.id)">
                       Assumir
                     </button>
                   </div>

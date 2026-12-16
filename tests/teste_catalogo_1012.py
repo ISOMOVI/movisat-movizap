@@ -159,11 +159,12 @@ def teste_filtros(cliente, cab):
     assert [i["id"] for i in por_codigo] == [sem["id"]]
 
 
-def teste_a_tela_nasce_owner_e_concedivel_na_pagina_cadastro():
+def teste_a_tela_nasce_owner_e_concedivel_na_pagina_estoque():
+    # 15/12, dele: "o catálogo deve ser movido para esse grupo do estoque".
     t = telas.por_codigo("CAD_3.5")
     assert t["permissao"] == "owner" and t["rota"] == "/cadastro/catalogo"
-    assert telas.grupo_da(t) == "Cadastro"
-    assert "CAD_3.5" in pp.codigos_concediveis("Cadastro")
+    assert telas.grupo_da(t) == "Estoque"
+    assert "CAD_3.5" in pp.codigos_concediveis("Estoque")
 
 
 def teste_no_app_de_verdade_vem_antes_do_curinga():

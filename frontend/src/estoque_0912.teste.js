@@ -32,8 +32,6 @@ vi.mock('./api/fpsl.js', () => {
 })
 
 import EstoqueResumo from './telas/estoque/EstoqueResumo.vue'
-import Compras from './telas/estoque/Compras.vue'
-import Inventario from './telas/estoque/Inventario.vue'
 import BaseTecnologica from './telas/estoque/BaseTecnologica.vue'
 import Relatorios from './telas/estoque/Relatorios.vue'
 
@@ -86,7 +84,9 @@ beforeEach(() => {
   }
 })
 
-const TELAS = [['Resumo', EstoqueResumo], ['Compras', Compras], ['Inventário', Inventario],
+// 15/12: o Inventário saiu daqui -- virou tela do MoviZap com abas (estoque_inventario_1512.teste.js).
+// 15/12: a Compras também saiu daqui -- virou tela do MoviZap (compras_1512.teste.js).
+const TELAS = [['Resumo', EstoqueResumo],
   ['Base tecnológica', BaseTecnologica], ['Relatórios', Relatorios]]
 
 describe('o padrão de toda tela do Estoque', () => {
@@ -112,53 +112,6 @@ describe('EST_1.1 Resumo', () => {
     await flushPromises()
     const put = estado.chamadas.find((c) => c.metodo === 'PUT' && c.caminho === 'estoque/interruptores')
     expect(put.corpo).toEqual({ harmonit_compras_ativo: true })
-  })
-})
-
-describe('EST_1.2 Compras', () => {
-  it('nova compra manda o valor como digitado e recebe com as séries', async () => {
-    const t = mount(Compras, { attachTo: document.body })
-    await flushPromises()
-    await t.find('button.est__novo').trigger('click')
-    await t.find('input[name="fornecedor"]').setValue('Fornecedor Y')
-    await t.find('select[name="item"]').setValue('modelo|33')
-    await t.find('input[name="quantidade"]').setValue('3')
-    await t.find('input[name="valor_unitario"]').setValue('1.234,56')
-    await t.find('select[name="estado"]').setValue('novo')
-    await t.find('button.est__salvar').trigger('click')
-    await flushPromises()
-    const post = estado.chamadas.find((c) => c.metodo === 'POST' && c.caminho === 'estoque/compras')
-    expect(post.corpo).toMatchObject({ fornecedor: 'Fornecedor Y', item_tipo: 'modelo', item_ref: '33',
-      quantidade: 3, valor_unitario: '1.234,56', estado: 'novo' })
-    // abrir a compra da lista e receber
-    const abrir = t.findAll('button').find((b) => b.text() === 'Abrir')
-    await abrir.trigger('click')
-    await t.find('textarea[name="series"]').setValue('SN-1\n8955Z;5511999')
-    await t.find('button.est__receber').trigger('click')
-    await flushPromises()
-    const rec = estado.chamadas.find((c) => c.caminho === 'estoque/compras/5/receber')
-    expect(rec.corpo.series).toEqual([{ equipamento: 'SN-1', modelo_id: 33 },
-      { numero_chip: '8955Z', numero_linha: '5511999' }])
-    t.unmount()
-  })
-})
-
-describe('EST_1.3 Inventário', () => {
-  it('a contagem grava pelo servidor com motivo', async () => {
-    const t = mount(Inventario, { attachTo: document.body })
-    await flushPromises()
-    expect(t.text()).toContain('SUNTECH 8 FIOS')
-    await t.find('button.est__contagem').trigger('click')
-    await t.find('select[name="estado"]').setValue('novo')
-    await t.find('input[name="motivo"]').setValue('contagem de dezembro')
-    await t.find('select[name="item_0"]').setValue('modelo|33')
-    await t.find('input[name="contado_0"]').setValue('5')
-    await t.find('button.est__gravar').trigger('click')
-    await flushPromises()
-    const post = estado.chamadas.find((c) => c.metodo === 'POST' && c.caminho === 'estoque/inventarios')
-    expect(post.corpo).toMatchObject({ estado: 'novo', motivo: 'contagem de dezembro',
-      itens: [{ item_tipo: 'modelo', item_ref: '33', contado: 5 }] })
-    t.unmount()
   })
 })
 

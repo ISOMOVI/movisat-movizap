@@ -131,8 +131,8 @@ class TestOCard:
         dele) — é a garantia de que o card não atravessa para a pipeline de
         outro setor, onde ficaria invisível."""
         outra = banco.um(
-            """INSERT INTO painel_aba (painel, codigo_tela, titulo, ordem)
-               VALUES ('pos_venda', 'zz-OUTRA-PIPE', 'zz outra', 98)
+            """INSERT INTO painel_aba (painel, codigo_tela, titulo, ordem, ativo)
+               VALUES ('compras', 'zz-OUTRA-PIPE', 'zz outra', 98, false)
                RETURNING id""")
         try:
             e = banco.um(

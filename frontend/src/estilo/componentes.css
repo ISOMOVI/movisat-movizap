@@ -369,3 +369,32 @@
 .pilha  { display: flex; flex-direction: column; gap: var(--e-3); }
 .linha  { display: flex; align-items: center; gap: var(--e-2); }
 .espaco { flex: 1 1 auto; }
+
+/* ============================================================================
+   🔵 15/12 (UX, itens 9 e 13) -- alvo de clique e rolagem presa na tabela.
+
+   ITEM 9. 📏 Medido em 15/12: o botão pequeno tinha 27 px de altura e o de
+   ícone pequeno 30 px; a caixa de marcar, 13 px. No computador o piso passa a
+   32 px para botão (18 px para a caixa de marcar). Em tela estreita (até
+   860 px) ou de toque, 44 px -- o `--altura-toque` que a Caixa já usava.
+   ⚠️ A regra de toque de 10/12 (40 px), logo acima, só valia com
+   `pointer: coarse`; um celular em modo "site para computador" ou uma janela
+   estreita não entravam.
+   ============================================================================ */
+.botao--pequeno { min-height: 32px; }
+.botao--icone.botao--pequeno { width: 32px; height: 32px; }
+input[type="checkbox"], input[type="radio"] { min-width: 18px; min-height: 18px; }
+@media (max-width: 860px), (hover: none) and (pointer: coarse) {
+  .botao, .botao--pequeno { min-height: var(--altura-toque); }
+  .botao--icone, .botao--icone.botao--pequeno { width: var(--altura-toque); height: var(--altura-toque); }
+  .ajuda__gatilho { min-width: var(--altura-toque); min-height: var(--altura-toque); }
+  input[type="checkbox"], input[type="radio"] { min-width: 22px; min-height: 22px; }
+}
+
+/* ITEM 13. 🚨 A tabela larga rolava A PÁGINA no celular mesmo dentro do
+   contêiner que rola. Causa medida: um filho de posição absoluta (o rótulo
+   `.so-leitor` de um cabeçalho de coluna) na ponta direita da tabela. O
+   contêiner que rola só segura o filho absoluto se for o bloco de referência
+   dele -- daí o `position: relative`. 📏 Regras de Cobrança 1.070 px, Empresas
+   773, Atendentes 899, Interno 508 e Parceiros 458, numa tela de 390. */
+.tabela--rolavel { position: relative; max-width: 100%; }

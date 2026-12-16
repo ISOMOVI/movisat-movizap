@@ -140,7 +140,30 @@ describe('acordeão', () => {
     expect(titulosVisiveis(tela)).toContain('WhatsApp')
   })
 
-  it('mantém VÁRIOS grupos abertos ao mesmo tempo (decisão dele)', async () => {
+  it('🔵 15/12: com o interruptor ligado (o padrão), ABRIR um grupo fecha os outros, menos o da tela atual', async () => {
+    const tela = montar()
+    const nomes = tela.findAll('.menu__grupo-nome')
+    await nomes[2].trigger('click')                 // fecha Cadastro
+    expect(titulosVisiveis(tela)).toContain('Início')
+    await nomes[2].trigger('click')                 // abre Cadastro: os outros fecham
+    expect(titulosVisiveis(tela)).toContain('Clientes')
+    expect(titulosVisiveis(tela)).not.toContain('Início')
+    expect(titulosVisiveis(tela), 'o grupo da tela atual não fecha').toContain('WhatsApp')
+  })
+
+  it('🔵 15/12: Minha conta desliga o interruptor pelo evento, e o menu volta a manter vários abertos', async () => {
+    const tela = montar()
+    window.dispatchEvent(new CustomEvent('movizap:menu-um-grupo', { detail: false }))
+    expect(localStorage.getItem('movizap_menu_um_grupo')).toBe('0')
+    const nomes = tela.findAll('.menu__grupo-nome')
+    await nomes[2].trigger('click')
+    await nomes[2].trigger('click')
+    expect(titulosVisiveis(tela)).toContain('Clientes')
+    expect(titulosVisiveis(tela)).toContain('Início')
+  })
+
+  it('mantém VÁRIOS grupos abertos ao mesmo tempo com o interruptor desligado (decisão dele de 19/10)', async () => {
+    localStorage.setItem('movizap_menu_um_grupo', '0')
     const tela = montar()
     // Abrir/fechar um não pode mexer no outro.
     await tela.findAll('.menu__grupo-nome')[2].trigger('click')
@@ -157,7 +180,8 @@ describe('acordeão', () => {
     expect(titulosVisiveis(outra)).not.toContain('Clientes')
   })
 
-  it('reabre ao clicar de novo, e limpa o que estava guardado', async () => {
+  it('reabre ao clicar de novo, e limpa o que estava guardado (interruptor desligado)', async () => {
+    localStorage.setItem('movizap_menu_um_grupo', '0')
     const tela = montar()
     const cadastro = tela.findAll('.menu__grupo-nome')[2]
     await cadastro.trigger('click')

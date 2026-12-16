@@ -114,8 +114,12 @@ class TestDeclaracaoDosGrupos:
         # formularios"* e *"sera somente interno"*. 🚨 SEM `aba_de`: ele
         # escolheu item próprio no menu, porque Compras não é desdobramento de
         # painel nenhum.
-        assert dentro == ["PNL_1.1", "PNL_1.2", "PNL_1.3", "PNL_1.4",
+        # 🔵 15/12: SAIRAM a `PNL_1.2` e a `PNL_1.3` -- o painel Pós-venda foi
+        # eliminado por ele (*"pode eliminar, nada nasce ali"*; migração 154).
+        # Os dois códigos estão aposentados e não voltam.
+        assert dentro == ["PNL_1.1", "PNL_1.4",
                           "PNL_1.5", "PNL_1.6", "PNL_1.7"]
+        assert {"PNL_1.2", "PNL_1.3"} <= telas.CODIGOS_APOSENTADOS
         # 🚨 MAS O MENU DESENHA DOIS ITENS, E NAO TRES, e e correcao dele no
         # mesmo dia: *"so aba principal no menu. As demais sao dentro dela
         # ja"*. A `PNL_1.3` leva `aba_de`, e o `MenuLateral` pula toda tela
@@ -128,10 +132,12 @@ class TestDeclaracaoDosGrupos:
         # 🔵 27/11: CINCO itens, e sete telas -- Compras entra como item
         # porque não tem `aba_de`; as duas sem item continuam sendo a
         # `PNL_1.3` (dentro do Pós-venda) e a `PNL_1.6` (dentro do Financeiro).
+        # 🔵 15/12: QUATRO itens, e cinco telas -- sem o Pós-venda, a única
+        # sem item é a `PNL_1.6` (dentro do Financeiro).
         assert ([t["codigo"] for t in itens]
-                == ["PNL_1.1", "PNL_1.2", "PNL_1.4", "PNL_1.5", "PNL_1.7"])
+                == ["PNL_1.1", "PNL_1.4", "PNL_1.5", "PNL_1.7"])
         assert ([t["titulo"] for t in itens]
-                == ["Operação", "Pós-venda", "Financeiro", "Contratual",
+                == ["Operação", "Financeiro", "Contratual",
                     "Compras"])
 
 

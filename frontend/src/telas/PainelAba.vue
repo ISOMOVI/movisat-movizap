@@ -54,6 +54,49 @@ const carregando = ref(true)
 const soAbertas = ref(true)
 const erro = ref('')
 const abertas = ref({})
+/* 🔵 15/12 (UX, itens 1, 6 e 14 de `docs/ux_apuracao_151226.md`), aprovados por ele.
+   📏 O quadro da Operação media 5.763 px para 2 cards abertos, e mover passou de 1 s
+   em 75 ocasiões numa semana.
+
+   A COLUNA VAZIA É UMA FAIXA ESTREITA (nome na vertical e o zero). ⚠️ NÃO é a coluna
+   fechada de antes: ela CONTINUA com corpo e com o alvo de soltar -- a regra dele de
+   "sem as colunas, arrastar o card não vai para lugar algum" segue valendo. Ela alarga
+   ao clicar no título e quando um card passa por cima; o que alargou no arrasto só
+   volta quando o arrasto termina (voltar no meio faria o quadro pular sob o cursor). */
+const alargadas = ref({})
+const abertasNoArrasto = ref({})
+/* ⚠️ A coluna "Pagamento técnicos" desenha grupos mesmo com total zero: nunca é faixa. */
+function vazia(coluna) {
+  return !coluna.total && coluna.agrupa !== 'pagamento_tecnicos'
+}
+function estreita(coluna) {
+  /* ⚠️ A PRIMEIRA coluna é a fila de trabalho (a azul): nunca vira faixa. Painel de uma
+     coluna só, vazio no primeiro dia, ficaria reduzido a uma tira de 52 px. */
+  if ((quadro.value?.colunas || [])[0] === coluna) return false
+  return vazia(coluna) && !alargadas.value[coluna.chave] && !abertasNoArrasto.value[coluna.chave]
+}
+/* 🔵 15/12 (item 1): o card anda na hora; a função devolvida o põe de volta. */
+const gravando = ref(null)
+function andarNaTela(card, paraColuna) {
+  const de = (quadro.value?.colunas || []).find((c) => (c.cards || []).includes(card))
+  if (!de || !paraColuna || de === paraColuna) return () => {}
+  const posicao = de.cards.indexOf(card)
+  const etapaDeAntes = card.etapa_id
+  de.cards.splice(posicao, 1)
+  de.total = Math.max(0, (de.total || 0) - 1)
+  paraColuna.cards.unshift(card)
+  paraColuna.total = (paraColuna.total || 0) + 1
+  card.etapa_id = paraColuna.etapa_id
+  return () => {
+    const i = paraColuna.cards.indexOf(card)
+    if (i < 0) return
+    paraColuna.cards.splice(i, 1)
+    paraColuna.total = Math.max(0, (paraColuna.total || 0) - 1)
+    de.cards.splice(Math.min(posicao, de.cards.length), 0, card)
+    de.total = (de.total || 0) + 1
+    card.etapa_id = etapaDeAntes
+  }
+}
 const cardAberto = ref(null)
 const erroDeMover = ref('')
 const arrastando = ref(null)
@@ -228,9 +271,15 @@ async function carregar() {
 
 onMounted(carregar)
 /* A mesma tela serve as duas abas, então trocar de rota recarrega. */
-watch(codigo, (novo) => { if (novo) { abertas.value = {}; carregar() } })
+watch(codigo, (novo) => { if (novo) { abertas.value = {}; alargadas.value = {}; carregar() } })
 
 function alternar(coluna) {
+  /* 15/12: na coluna vazia o clique alarga e estreita a faixa. */
+  if (vazia(coluna)) {
+    alargadas.value[coluna.chave] = !alargadas.value[coluna.chave]
+    abertas.value[coluna.chave] = true
+    return
+  }
   abertas.value[coluna.chave] = !abertas.value[coluna.chave]
 }
 
@@ -264,9 +313,11 @@ function comecarArrasto(card, evento) {
     evento.dataTransfer.setData('text/plain', String(card.id))
   }
 }
-function terminarArrasto() { arrastando.value = null; colunaAlvo.value = null }
+function terminarArrasto() { arrastando.value = null; colunaAlvo.value = null; abertasNoArrasto.value = {} }
 function sobreAColuna(coluna) {
-  if (arrastando.value) colunaAlvo.value = coluna.chave
+  if (!arrastando.value) return
+  colunaAlvo.value = coluna.chave
+  if (vazia(coluna)) abertasNoArrasto.value[coluna.chave] = true
 }
 function saiuDaColuna(coluna) {
   if (colunaAlvo.value === coluna.chave) colunaAlvo.value = null
@@ -276,6 +327,7 @@ async function soltarNaColuna(coluna) {
   const card = arrastando.value
   arrastando.value = null
   colunaAlvo.value = null
+  abertasNoArrasto.value = {}
   arrastouAgora = Date.now()
   if (!card || !coluna.etapa_id) return
   /* ⚠️ Card arquivado não se move: reabrir primeiro é o gesto. Oferecer os
@@ -293,13 +345,25 @@ async function soltarNaColuna(coluna) {
     return
   }
   erroDeMover.value = ''
+  /* 🔵 15/12 (item 1): o card já aparece na coluna nova, com a marca "gravando".
+     🚨 Recusou ou falhou, VOLTA antes do aviso: nunca fica como movido o que não gravou. */
+  const voltar = andarNaTela(card, coluna)
+  gravando.value = card.id
   try {
-    await api.post(`/api/paineis/operacao/chamado/${card.id}/mover`,
-                   { para_etapa: coluna.etapa_id })
-    await carregar()
+    const r = await api.post(`/api/paineis/operacao/chamado/${card.id}/mover`,
+                             { para_etapa: coluna.etapa_id })
+    if (r && r.ok === false) {
+      voltar()
+      erroDeMover.value = r.motivo || 'Não deu para mover este card.'
+    } else {
+      await carregar()
+    }
   } catch (e) {
+    voltar()
     erroDeMover.value = e instanceof ErroDeApi
       ? e.message : 'Não deu para mover este card.'
+  } finally {
+    gravando.value = null
   }
 }
 </script>
@@ -453,7 +517,8 @@ async function soltarNaColuna(coluna) {
       <div ref="rolo" class="painel__quadro">
       <div v-for="(coluna, indice) in quadro.colunas" :key="coluna.chave"
            class="coluna"
-           :class="{ 'coluna--fila': indice === 0
+           :class="{ 'coluna--estreita': estreita(coluna),
+                     'coluna--fila': indice === 0
                                        || coluna.agrupa === 'pagamento_tecnicos',
                      'coluna--vazia': !coluna.total,
                      'coluna--alvo': colunaAlvo === coluna.chave }"
@@ -465,7 +530,8 @@ async function soltarNaColuna(coluna) {
            @drop.prevent="soltarNaColuna(coluna)">
         <h2 class="coluna__titulo">
           <button class="coluna__botao" type="button"
-                  :aria-expanded="abertas[coluna.chave] ? 'true' : 'false'"
+                  :aria-expanded="(vazia(coluna) ? !estreita(coluna) : abertas[coluna.chave]) ? 'true' : 'false'"
+                  :title="estreita(coluna) ? coluna.titulo : null"
                   @click="alternar(coluna)">
             <span class="coluna__nome">{{ coluna.titulo }}</span>
             <!-- ⚠️ Com a busca ativa a conta da coluna é a do que ela MOSTRA,
@@ -487,6 +553,7 @@ async function soltarNaColuna(coluna) {
         </div>
         <div v-else-if="abertas[coluna.chave]" class="coluna__corpo">
           <article v-for="card in cardsDa(coluna)" :key="card.id" class="card"
+                   :class="{ 'card--gravando': gravando === card.id }"
                    :draggable="!card.desfecho"
                    @dragstart="comecarArrasto(card, $event)"
                    @dragend="terminarArrasto">
@@ -507,12 +574,15 @@ async function soltarNaColuna(coluna) {
                  esta tela serve as quatro abas com um componente só. -->
             <CorpoDoCard :card="card" :termo-primeiro="codigo === 'PNL_1.5'"
                          @abrir="cliqueNoCard" />
+            <span v-if="gravando === card.id" class="card__gravando" role="status">gravando…</span>
           </article>
 
           <!-- 🚨 COLUNA VAZIA E COLUNA PENEIRADA SÃO COISAS DIFERENTES, e
                dizer "Vazia." quando a busca escondeu tudo é a tela mentindo
                (`M12`): quem leu isso concluiria que não há card nenhum. -->
-          <p v-if="!coluna.total" class="nota pequeno">Vazia.</p>
+          <template v-if="!coluna.total">
+            <p v-if="!estreita(coluna)" class="nota pequeno">Vazia.</p>
+          </template>
           <p v-else-if="!cardsDa(coluna).length" class="nota pequeno">
             {{ coluna.total }} {{ coluna.total === 1 ? 'card' : 'cards' }},
             nenhum casa com a busca.
@@ -616,6 +686,27 @@ async function soltarNaColuna(coluna) {
   padding: var(--e-3);
 }
 .coluna--vazia { opacity: .8; }
+/* 🔵 15/12 (item 6): a coluna SEM card é uma faixa estreita -- nome na vertical e o zero.
+   ⚠️ A coluna inteira é o alvo de soltar, e a altura mínima é o que faz o alvo existir. */
+.coluna--estreita { flex: 0 0 52px; padding: var(--e-2) var(--e-1); min-height: 200px; }
+.coluna--estreita .coluna__botao {
+  flex-direction: column-reverse; justify-content: flex-end; align-items: center;
+  gap: var(--e-2); padding: 0;
+}
+.coluna--estreita .coluna__nome {
+  writing-mode: vertical-rl; white-space: nowrap;
+  max-height: 240px; overflow: hidden; text-overflow: ellipsis;
+  font-weight: var(--peso-normal); color: var(--texto-fraco);
+}
+/* 15/12 (item 1): o card em gravação já está na coluna nova. */
+.card--gravando { opacity: .8; pointer-events: none; }
+.card__gravando {
+  display: inline-flex; align-items: center; margin-top: var(--e-1);
+  padding: 1px var(--e-2); border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--acento-borda);
+  background: var(--acento-suave); color: var(--acento);
+  font-size: var(--txt-xs); font-weight: var(--peso-forte);
+}
 /* 🆕 10/12, dele (mockup aprovado): a coluna destacada em azul claro é a FILA
    DE TRABALHO de todos os painéis — a 1ª coluna; no Financeiro, a "Pagamento
    técnicos". UMA regra só: a `.coluna--pagamento` da F17 era esta mesma regra

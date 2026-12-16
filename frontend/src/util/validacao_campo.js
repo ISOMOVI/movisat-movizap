@@ -183,6 +183,73 @@ export function placaVale(texto) {
   return false
 }
 
+/* ============================================================================
+   🆕 15/12 — O PAR "SAI → ENTRA" (`validacao = 'par_sai_entra'`)
+   ----------------------------------------------------------------------------
+   🔵 Dele: *"formulario de substituição, precisa ter veiculo que saira e que
+   entrara ... para quando os dados entrarem ficarem 'sai: -> Entra:'"*.
+   O valor é UMA LINHA DE TEXTO por par, sempre nesta forma:
+     `Sai: ABC1D23 · FIAT/STRADA → Entra: XYZ9Z99 · VW/SAVEIRO`
+   (placa em maiúscula, sem espaço nem hífen; "· modelo" só quando há).
+   ⚠️ A MESMA forma é montada e conferida no servidor (`formularios._um_par`):
+   mexer aqui sem mexer lá faz a tela aceitar o que o envio recusa.
+   `conta_pares` marca o campo da quantidade, que é o número de pares.
+   ============================================================================ */
+export const REGRA_PARES = 'par_sai_entra'
+export const REGRA_CONTA = 'conta_pares'
+
+export function placaDoPar(v) {
+  return String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function modeloDoPar(v) {
+  return String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
+function ladoDoPar(l) {
+  const placa = placaDoPar(l?.placa)
+  const modelo = modeloDoPar(l?.modelo)
+  return placa + (modelo ? ` · ${modelo}` : '')
+}
+
+/* Par todo em branco é linha VAZIA (para o obrigatório cobrar "preencha"), e
+   não um "Sai:  → Entra: " que pareceria resposta. */
+export function linhaDoPar(par) {
+  const sai = ladoDoPar(par?.sai)
+  const entra = ladoDoPar(par?.entra)
+  if (!sai && !entra) return ''
+  return `Sai: ${sai} → Entra: ${entra}`.replace(/\s+$/, '')
+}
+
+function ladoDaLinha(texto) {
+  const [placa, ...resto] = String(texto ?? '').split('·')
+  return { placa: placaDoPar(placa), modelo: resto.join('·').trim().replace(/\s+/g, ' ') }
+}
+
+/* A linha de volta em par. `null` quando o texto não está na forma -- texto
+   livre antigo ("DRP3E88", "Sim") não é adivinhado. */
+export function parDaLinha(texto) {
+  const m = /^\s*Sai:\s*([\s\S]*?)\s*(?:→|->)\s*Entra:\s*([\s\S]*?)\s*$/i.exec(String(texto ?? ''))
+  if (!m) return null
+  return { sai: ladoDaLinha(m[1]), entra: ladoDaLinha(m[2]) }
+}
+
+/* O que falta num par, por campo. Só a placa é obrigatória, nos dois lados. */
+export function problemasDoPar(par) {
+  const sai = placaDoPar(par?.sai?.placa)
+  const entra = placaDoPar(par?.entra?.placa)
+  const fora = {}
+  /* ⚠️ "a definir" não é placa: tem de PARECER placa (5+ caracteres e algum
+     dígito), sem cobrar o formato brasileiro -- há chassi e placa de fora. */
+  const parece = (p) => p.length >= 5 && /\d/.test(p)
+  if (!sai) fora.sai_placa = 'Informe a placa do veículo que sai.'
+  else if (!parece(sai)) fora.sai_placa = 'Confira a placa do veículo que sai.'
+  if (!entra) fora.entra_placa = 'Informe a placa do veículo que entra.'
+  else if (!parece(entra)) fora.entra_placa = 'Confira a placa do veículo que entra.'
+  if (sai && entra && sai === entra) fora.entra_placa = 'A placa que entra é a mesma que sai.'
+  return fora
+}
+
 /* A frase que a pessoa lê. Vazio = sem nada a dizer.
 
    ⚠️ CAMPO VAZIO NÃO É ERRO AQUI: o obrigatório é outra conversa (e é do
@@ -190,6 +257,12 @@ export function placaVale(texto) {
 export function conferir(regra, texto) {
   const bruto = String(texto ?? '').trim()
   if (!bruto) return ''
+  if (regra === REGRA_PARES) {
+    const par = parDaLinha(bruto)
+    if (!par) return 'Informe a placa que sai e a placa que entra.'
+    const fora = problemasDoPar(par)
+    return fora.sai_placa || fora.entra_placa || ''
+  }
   if (regra === 'cpf') {
     return cpfVale(digitos(bruto)) ? '' : 'CPF inválido — confira os números.'
   }
@@ -253,6 +326,23 @@ export function problemas(campos, valores, dePe) {
        trava o Avançar. Ele pode não casar nem placa nem chassi (ex.: placa
        estrangeira, cadastro antigo) e a resposta continua certa. */
     if (!campo.validacao || campo.validacao === 'placa') continue
+    /* 🆕 15/12: a quantidade contada (`conta_pares`) não tem formato a conferir. */
+    if (campo.validacao === REGRA_CONTA) continue
+    /* 🆕 15/12: os pares dizem QUAL substituição está incompleta, e a mesma
+       placa não sai em duas. A posição é a da lista inteira (par em branco
+       conta), para o número bater com o "Substituição N" da tela. */
+    if (campo.validacao === REGRA_PARES) {
+      const vistas = new Set()
+      for (let i = 0; i < partes.length; i += 1) {
+        if (String(partes[i] ?? '').trim() === '') continue
+        let msg = conferir(REGRA_PARES, partes[i])
+        const sai = placaDoPar(parDaLinha(partes[i])?.sai?.placa)
+        if (!msg && sai && vistas.has(sai)) msg = 'Esta placa já sai em outra substituição.'
+        if (sai) vistas.add(sai)
+        if (msg) { fora.push({ nome: campo.nome, mensagem: `Substituição ${i + 1}: ${msg}` }); break }
+      }
+      continue
+    }
     for (const valor of preenchidas) {
       const msg = conferir(campo.validacao, valor)
       if (msg) { fora.push({ nome: campo.nome, mensagem: msg }); break }

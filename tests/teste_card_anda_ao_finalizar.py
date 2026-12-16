@@ -209,13 +209,33 @@ def test_quem_ja_esta_numa_coluna_final_ANDA_TAMBEM(card_em):
 
 
 def test_aba_sem_a_coluna_grava_o_desfecho_e_nao_estoura(card_em):
-    """⚠️ Regra 4: Treinamentos não tem o par, e finalizar não pode falhar."""
-    c = card_em("PNL_1.2", "Treinamento 1")
-    r = pipeline.finalizar(c["id"], "resolvido", atendente_id=None)
-    assert r["andou_para"] is None
-    d = _onde(c["id"])
-    assert d["titulo"] == "Treinamento 1"
-    assert d["desfecho"] == "resolvido"
+    """⚠️ Regra 4: aba sem o par "Atendimento feito"/"Não atendido" finaliza
+    sem falhar, e o card fica onde estava.
+
+    🔵 15/12: o exemplo era a aba Treinamentos do Pós-venda, eliminada por ele
+    (migração 154). Hoje toda aba de verdade tem o par, então a aba sem ele é
+    criada aqui, DESLIGADA (não aparece em tela nenhuma), e apagada no fim.
+    """
+    aba = banco.um(
+        """INSERT INTO painel_aba (painel, codigo_tela, titulo, ordem, ativo)
+           VALUES ('compras', 'zz-SEM-PAR', 'zz sem par', 99, false)
+           RETURNING id""")
+    cid = None
+    try:
+        banco.executar(
+            """INSERT INTO pipeline_etapa (aba_id, titulo, ordem)
+               VALUES (%s, 'zz etapa sem par', 0)""", (aba["id"],))
+        c = card_em("zz-SEM-PAR", "zz etapa sem par")
+        cid = c["id"]
+        r = pipeline.finalizar(c["id"], "resolvido", atendente_id=None)
+        assert r["andou_para"] is None
+        d = _onde(c["id"])
+        assert d["titulo"] == "zz etapa sem par"
+        assert d["desfecho"] == "resolvido"
+    finally:
+        if cid:
+            _apagar(cid)
+        banco.executar("DELETE FROM painel_aba WHERE id = %s", (aba["id"],))
 
 
 def test_finalizar_duas_vezes_continua_recusado(card_em):

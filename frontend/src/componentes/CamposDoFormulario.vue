@@ -36,7 +36,8 @@
 import { computed, reactive } from 'vue'
 
 import { visiveis } from '../util/regras_formulario.js'
-import { conferir, limpar, mascarar } from '../util/validacao_campo.js'
+import { conferir, limpar, mascarar, REGRA_CONTA, REGRA_PARES } from '../util/validacao_campo.js'
+import ParesSaiEntra from './ParesSaiEntra.vue'
 
 const props = defineProps({
   campos: { type: Array, default: () => [] },
@@ -67,6 +68,9 @@ const props = defineProps({
   // `{"abc1234": {conferiu, ativa, apelido}}`. 🔵 Regra dele: chamado só para
   // placa ativa na WESO.
   placas: { type: Object, default: () => ({}) },
+  // 🆕 15/12: a página tentou avançar ou enviar -- o campo de pares mostra o
+  // que falta em todos os pares, e não só nos que a pessoa já visitou.
+  mostrarErros: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['arquivo', 'buscar', 'placa'])
@@ -95,6 +99,22 @@ const lista = computed(() => {
 
 function ehTravado(campo) {
   return props.travados.includes(campo.nome)
+}
+
+/* 🆕 15/12 — O PAR "SAI → ENTRA" e a quantidade CONTADA. Quem liga é o dado
+   (`formulario_campo.validacao`), não o slug nem o formato: `par_sai_entra`
+   desenha os pares lado a lado, e `conta_pares` vira campo só de leitura com
+   o número de pares do mesmo formulário (o servidor conta de novo no envio). */
+function ehPares(campo) {
+  return campo.validacao === REGRA_PARES
+}
+
+function ehContador(campo) {
+  return campo.validacao === REGRA_CONTA
+}
+
+function contadorDosPares() {
+  return (props.campos.find((c) => ehContador(c)) || {}).nome || ''
 }
 
 /* O `type` do input por tipo do Bitrix. 🚨 `double` vira `text`, não `number`:
@@ -335,6 +355,21 @@ function pedeConferencia(campo) {
         {{ campo.rotulo }}
       </p>
 
+      <!-- ============ 🆕 15/12: veículo que sai → veículo que entra ============ -->
+      <ParesSaiEntra
+        v-else-if="ehPares(campo)"
+        :campo="campo"
+        :valores="valores"
+        :contador="contadorDosPares()"
+        :mostrar-erros="mostrarErros"
+        :travado="ehTravado(campo)"
+      />
+      <label v-else-if="ehContador(campo)" class="campo">
+        <span class="campo__rotulo">{{ campo.rotulo || campo.nome }}</span>
+        <input class="campo__entrada" type="text" readonly tabindex="-1" data-e="contador"
+               :value="valores[campo.nome] ?? ''" :aria-label="campo.rotulo || campo.nome" />
+      </label>
+
       <!-- ============ a frota do cliente, com o escape de digitar ============ -->
       <div v-else-if="comFrota(campo)" class="campo campo--multiplo">
         <span class="campo__rotulo">
@@ -571,6 +606,8 @@ function pedeConferencia(campo) {
 .campo__obrigatorio { color: var(--erro); }
 .campo__entrada--longa { min-height: calc(var(--altura-toque) * 2); resize: vertical; }
 .campo__entrada:disabled { background: var(--superficie-2); color: var(--texto-fraco); }
+/* 🆕 15/12: a quantidade contada (`conta_pares`) é só leitura. */
+.campo__entrada[readonly] { background: var(--superficie-2); color: var(--texto-fraco); }
 
 /* ---- o repetidor ---- */
 .campo--multiplo { display: flex; flex-direction: column; gap: var(--e-2); }

@@ -10518,3 +10518,27 @@ aba; quem não tem tela do grupo Operacional recebe a recusa da passagem.
 Testes: `tests/teste_ponte_fpsl_interno_1412.py`, `tests/teste_os_envio_1412.py`,
 `tests/teste_checklist_link_1412.py` e `frontend/src/operacional_1412.teste.js` (MoviZap);
 `~/fpsl_interno/tests/` (inclui `teste_os.py`, `teste_gerar_do_termo.py` e `teste_checklist_link.py`).
+
+## A barra de ações e os botões da conversa — "ação → único lugar" (15/12/2026, noite)
+
+🔵 Dele: *"ja existe regra para que eles existam, verifique e proponha e evite nova duplicações"* · *"botões em excesso não são bons"*. Esta tabela substitui o que a seção antiga da barra de ações dizia sobre onde mora cada botão.
+
+| Ação | Único lugar | Quando aparece |
+|---|---|---|
+| Entrar (acompanhar) | linha da lista **e** cabeçalho da conversa aberta (exceção 1) | conversa em andamento com dono, para quem está de fora; nunca em "Minhas", nunca para quem é o dono ou já acompanha |
+| Assumir | linha da lista **e** cabeçalho (exceção 1) | conversa sem dono |
+| Reabrir (lista) / Reabrir e assumir (cabeçalho) | linha da lista **e** cabeçalho (exceção 1) | conversa encerrada sem outra aberta do mesmo número |
+| Ir para a aberta | linha da lista | encerrada que já tem conversa aberta do mesmo número/grupo |
+| Ações | cabeçalho | só quando a barra tem botão: quem está na conversa, ou quem está de fora na aba Time |
+| Sair | barra de ações | quem acompanha |
+| Tirar alguém ("×" no nome) | linha "acompanhando" | só o dono, e só no nome dos outros |
+| Encerrar para todos / Concluir atendimento | barra de ações | as duas fileiras são alternativas (aba Time × demais), não duplicação |
+| Transferir, Convidar, Devolver, Bloquear, Buscar | barra de ações | quem está na conversa |
+
+Exceção 1 (única): pegar pela lista sem abrir × pegar depois de ler. Na conversa aberta o cabeçalho tem **sempre uma** ação de entrada, a um clique.
+
+O que saiu em 15/12: o "Entrar" de dentro da barra (foi para o cabeçalho); o "Entrar" da linha para quem já acompanha; o "Reabrir e assumir" do fim do fio (o aviso "Atendimento concluído" ficou); o "×" no próprio nome; o botão "Ações" que abria faixa vazia.
+
+Trava: `frontend/src/ux_bloco_c_1512.teste.js`, bloco "botões da conversa" — nenhum rótulo de ação aparece duas vezes na conversa aberta, nos quatro estados (minha, de fora com dono, de fora sem dono, encerrada), com a barra fechada e aberta. Botão novo na conversa entra nesta tabela e na lista `ACOES` daquele teste.
+
+Não visto no navegador: a conversa aberta (a sonda não abre conversa de verdade); só a lista foi fotografada (92 "Entrar", 8 "Assumir" na aba Todas de um usuário novo).

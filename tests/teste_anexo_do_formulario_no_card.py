@@ -181,7 +181,7 @@ class TestQuemVeOCardBaixaOAnexo:
 
     def test_a_aba_de_OUTRO_painel_nao_abre_este_anexo(
             self, cliente, cab, quem_pode, card_com_anexo):
-        outra = ("PNL_1.2" if card_com_anexo["codigo_tela"] != "PNL_1.2"
+        outra = ("PNL_1.7" if card_com_anexo["codigo_tela"] != "PNL_1.7"
                  else "PNL_1.5")
         quem_pode["permitidas"] = {outra}
         r = cliente.get(BAIXAR.format(card_com_anexo["solicitacao_id"],

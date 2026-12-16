@@ -82,7 +82,8 @@ onMounted(carregar)
   <section class="orcnum">
     <header class="tela__cabecalho">
       <div>
-        <h1>Numeração do orçamento</h1>
+        <!-- 15/12 (UX, item 11): o título é o nome que a aba e o menu mostram. -->
+        <h1>Orçamento</h1>
         <AjudaDaTela>
           O número que o próximo orçamento emitido por este painel vai receber. O sistema de orçamento antigo continua fora do painel, com a numeração dele.
         </AjudaDaTela>

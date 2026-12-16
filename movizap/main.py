@@ -136,17 +136,21 @@ class MascararSegredoDoCaminho(logging.Filter):
     """
 
     PREFIXO = "/api/webhook/evolution/"
+    # 🆕 15/12: o link do checklist do técnico também é segredo no caminho ("o token é o segredo").
+    PREFIXOS = (PREFIXO, "/api/publico/checklist/")
+
+    def _limpar(self, a):
+        if isinstance(a, str):
+            for prefixo in self.PREFIXOS:
+                if a.startswith(prefixo) and len(a) > len(prefixo):
+                    return prefixo + "<segredo>"
+        return a
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if not isinstance(args, tuple):
             return True
-        limpos = tuple(
-            self.PREFIXO + "<segredo>"
-            if isinstance(a, str) and a.startswith(self.PREFIXO)
-            else a
-            for a in args
-        )
+        limpos = tuple(self._limpar(a) for a in args)
         if limpos != args:
             record.args = limpos
         return True
@@ -156,6 +160,12 @@ class MascararSegredoDoCaminho(logging.Filter):
 # processo -- registrar nos dois é barato e não depende de lembrar qual é.
 for _nome in ("uvicorn.access", "gunicorn.access"):
     logging.getLogger(_nome).addFilter(MascararSegredoDoCaminho())
+# 🚨 15/12: O LOG DO PRÓPRIO APP TAMBÉM ESCREVE O CAMINHO. `identificar_requisicao` registra
+# `request.url.path` de todo pedido que passa de 1 s ou dá erro -- e o filtro acima só estava no log
+# de acesso. Medido: 18 linhas com o segredo do webhook no journal entre 09/12 e 15/12
+# (`scripts/auditar_segredo_em_log.py` acusou). O filtro passa a valer também para o `log` do app.
+# ⚠️ Como em 12/08: isto não substitui a rotação do segredo que já foi escrito.
+log.addFilter(MascararSegredoDoCaminho())
 
 FRONTEND = RAIZ / "frontend" / "dist"
 
@@ -2934,8 +2944,15 @@ def listar_conversas(estado: str | None = None, sem_dono: bool = False,
                      ultima_do_cliente: bool = False,
                      todas_encerradas: bool = False,
                      escopo: str = "tudo",
+                     com_resumo: bool = False,
                      usuario: dict = Depends(auth.requer_tela("ATD_1.1"))):
     """A lista da caixa: conversa direta e grupo juntos, como no WhatsApp.
+
+    🔵 15/12 (UX, item 4): `com_resumo=1` devolve `{"conversas": [...], "resumo": {...}}`
+    num pedido só. 📏 A Caixa pedia esta lista e `/api/conversas/resumo` SEMPRE em
+    par, a cada 8 s (55 mil pedidos de cada em 7 dias). Sem o parâmetro a resposta
+    continua sendo a lista pura: quem está com a tela antiga aberta não quebra, e
+    `/api/conversas/resumo` continua existindo.
 
     `relacoes` é a lista de chips separada por vírgula. `sem_cadastro` entra
     junto com os valores de `contato.relacao` e quer dizer outra coisa: a
@@ -2984,6 +3001,8 @@ def listar_conversas(estado: str | None = None, sem_dono: bool = False,
     sil = conversas.silenciadas_de(_atendente_do_usuario(usuario))
     for c in lista:
         c["silenciada"] = c["id"] in sil
+    if com_resumo:
+        return {"conversas": lista, "resumo": conversas.resumo()}
     return lista
 
 
@@ -3378,6 +3397,12 @@ def assumir_conversa(conversa_id: int,
                    ".env. Cadastre-se na CAD_2.1 para poder assumir conversa.")
     resultado = conversas.assumir(conversa_id, eu)
     if not resultado["ok"]:
+        # 🔵 15/12 (UX, item 3): quando o número/grupo JÁ TEM conversa aberta, a tela recebe o id
+        # dela para oferecer "Ir para a conversa" em vez de só recusar. O texto continua o mesmo.
+        if resultado.get("conversa_aberta_id"):
+            raise HTTPException(status_code=409, detail={
+                "motivo": resultado["motivo"],
+                "conversa_aberta_id": resultado["conversa_aberta_id"]})
         raise HTTPException(status_code=409, detail=resultado["motivo"])
     presenca.registrar_acao(eu)
     return resultado
@@ -3713,6 +3738,12 @@ def responder_conversa(conversa_id: int, dados: RespostaEntrada,
                                     citando_id=dados.citando_id,
                                     mencionados=dados.mencionados)
     if not resultado["ok"]:
+        # 🔵 15/12 (UX, item 2): recusa do WhatsApp vai com a causa e com `tentar_de_novo`,
+        # para a tela oferecer o botão. As outras recusas seguem em texto, como sempre.
+        if resultado.get("causa"):
+            raise HTTPException(status_code=409, detail={
+                "motivo": resultado["motivo"], "causa": resultado["causa"],
+                "tentar_de_novo": bool(resultado.get("tentar_de_novo"))})
         raise HTTPException(status_code=409, detail=resultado["motivo"])
     return resultado
 
@@ -4973,6 +5004,27 @@ def definir_meu_aviso_de_nota(dados: MeuAvisoNota,
     return preferencia.definir_aviso_nota(eu, dados.ligado)
 
 
+class MeuMenuUmGrupo(BaseModel):
+    ligado: bool
+
+
+@app.get("/api/eu/menu")
+def meu_menu(usuario: dict = Depends(auth.get_usuario)):
+    """🔵 15/12: o menu lateral com um grupo aberto por vez, por pessoa."""
+    return {"um_grupo": preferencia.menu_um_grupo(_atendente_do_usuario(usuario))}
+
+
+@app.put("/api/eu/menu-um-grupo")
+def definir_meu_menu(dados: MeuMenuUmGrupo,
+                     usuario: dict = Depends(auth.get_usuario)):
+    """Sem `requer_tela`, como as outras de `/api/eu/...`: é a pessoa ajustando a si mesma."""
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=400,
+                            detail="Sua conta não está vinculada a um atendente.")
+    return preferencia.definir_menu_um_grupo(eu, dados.ligado)
+
+
 @app.get("/api/notificacoes/equipe")
 def notificacoes_da_equipe(usuario: dict = Depends(auth.requer_tela("CFG_11.1"))):
     """🔵 *"a opção da notificação estar ativada por usuario ou não, só aparece
@@ -6031,6 +6083,22 @@ def chat_nao_lidas(usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
     """O selo do menu. Separado das salas porque é chamado em intervalo curto."""
     eu = _atendente_do_usuario(usuario)
     return {"nao_lidas": chat.nao_lidas(eu) if eu else 0}
+
+
+@app.get("/api/chat/pendentes")
+def chat_pendentes(usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
+    """🔵 15/12 (UX, item 4): as não lidas E as menções do chat interno num pedido só.
+
+    📏 O menu pedia `/api/chat/nao-lidas` e `/api/chat/mencoes` SEMPRE em par (51,8 mil
+    pedidos de cada em 7 dias). As duas rotas antigas continuam existindo, com a mesma
+    resposta: a tela antiga aberta não quebra. A conta é a mesma das duas (`chat.nao_lidas`
+    e `chat.mencoes_nao_lidas`) -- não há terceira régua para discordar.
+    ⚠️ Conta sem vínculo de atendimento recebe zero e lista vazia (o selo não é lugar de erro).
+    """
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        return {"nao_lidas": 0, "mencoes": []}
+    return {"nao_lidas": chat.nao_lidas(eu), "mencoes": chat.mencoes_nao_lidas(eu)}
 
 
 @app.post("/api/chat/abrir")
@@ -9216,6 +9284,8 @@ from .rotas_chamado_os_1012 import router as _rotas_chamado_os_1012  # noqa: E40
 from .rotas_pagamento_tecnicos_1012 import router as _rotas_pagamento_tecnicos_1012  # noqa: E402
 from .rotas_orcamento_1012 import router as _rotas_orcamento_1012  # noqa: E402
 from .rotas_avisos_1112 import router as _rotas_avisos_1112  # noqa: E402
+from .rotas_estoque_1512 import router as _rotas_estoque_1512  # noqa: E402
+from .rotas_compras_1512 import router as _rotas_compras_1512  # noqa: E402
 
 app.include_router(_rotas_financeiro_1012)
 app.include_router(_rotas_operacao_1012)
@@ -9226,6 +9296,8 @@ app.include_router(_rotas_chamado_os_1012)
 app.include_router(_rotas_pagamento_tecnicos_1012)
 app.include_router(_rotas_orcamento_1012)
 app.include_router(_rotas_avisos_1112)
+app.include_router(_rotas_estoque_1512)
+app.include_router(_rotas_compras_1512)
 
 
 # ------------------------------------------------- a página pública do form

@@ -110,7 +110,7 @@ SITUACOES = (
 # 🚨 AS TRES QUE SAIRAM EM 11/11, e para onde foram:
 #
 #   15746 Financeiro  -> painel Financeiro, etapa "Nova solicitação"
-#   15695 Pós venda   -> painel Pós-venda,  etapa "Nova solicitação"
+#   15695 Pós venda   -> painel Pós-venda (ELIMINADO em 15/12, ver abaixo)
 #   16492 Contratual  -> painel Contratual, primeira etapa
 #
 # 🔵 Decisao dele, 11/11, sobre uma OS de ressarcimento que nasceu na coluna
@@ -124,7 +124,13 @@ SITUACOES = (
 #
 # ⚠️ E SE O DESTINO FOR APAGADO, a OS cai em `fora_do_quadro` e e CONTADA, nao
 # escondida. Nenhuma OS pode sumir de todas as telas por causa de um cadastro.
-SITUACOES_REENDERECADAS = (15746, 15695, 16492)
+#
+# 🔵 15/12: o painel Pos-venda foi ELIMINADO por ele (*"pode eliminar, nada
+# nasce ali ... vai parar no CRM externo"*; migracao 154). A 15695 SAI desta
+# lista: sem painel de destino, conta-la como "noutro painel" seria a tela
+# mentindo (M12). Uma OS que alguem ponha em 15695 no ERP passa a ser contada
+# em `fora_do_quadro`, com o numero cru da situacao -- nao some.
+SITUACOES_REENDERECADAS = (15746, 16492)
 
 # 🔵 29/10: AS DUAS COLUNAS QUE NÃO ERAM SITUAÇÃO SAÍRAM -- *"qualquer aba
 # fora dessas não deve estar no painel"*. E o motivo de cada uma deixou de
@@ -161,7 +167,6 @@ PAINEIS = {
     # 075) e porque a rota recusa painel desconhecido. ⚠️ Ter nome aqui não
     # cria tela: as três ainda não existem, e o cabeçalho deste módulo diz o
     # que cada uma vai querer.
-    "pos_venda": "Pós venda",
     "contratual": "Contratual",
     "financeiro": "Financeiro",
 }

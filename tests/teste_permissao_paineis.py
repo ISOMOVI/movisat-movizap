@@ -164,16 +164,20 @@ def teste_o_que_e_concedivel_sai_do_REGISTRO_e_nao_de_lista_escrita_a_mao():
 
 def teste_a_aba_de_dentro_tem_o_titulo_DA_ABA_e_nao_o_do_registro():
     """🚨 Ele antecipou isto: *"como notará que o pós venda ja possui abas"*.
-    No registro, `PNL_1.2` e `PNL_1.3` se chamam as DUAS "Pós-venda" -- o nome
-    que as distingue mora no banco (`painel_aba.titulo`). Sem ele, a grade teria
-    duas colunas iguais e marcar uma seria chute."""
+    O nome que distingue as abas de um painel mora no banco
+    (`painel_aba.titulo`), e é ele que a grade mostra.
+
+    🔵 15/12: o exemplo era o Pós-venda, eliminado por ele (migração 154).
+    Quem tem aba de dentro hoje é o Financeiro: `PNL_1.6` dentro da `PNL_1.4`.
+    """
     por_codigo = {t["codigo"]: t for t in permissao_paineis.concediveis()}
-    assert por_codigo["PNL_1.2"]["titulo"] == por_codigo["PNL_1.3"]["titulo"]
-    assert por_codigo["PNL_1.2"]["aba_titulo"] == "Treinamentos"
-    assert por_codigo["PNL_1.3"]["aba_titulo"] == "Pós-venda"
+    assert por_codigo["PNL_1.4"]["aba_titulo"] == "Financeiro"
+    assert por_codigo["PNL_1.6"]["aba_titulo"] == "Serviço dos técnicos"
     # ⚠️ E a hierarquia vem como DADO, para a tela recuar a coluna.
-    assert por_codigo["PNL_1.2"]["aba_de"] is None
-    assert por_codigo["PNL_1.3"]["aba_de"] == "PNL_1.2"
+    assert por_codigo["PNL_1.4"]["aba_de"] is None
+    assert por_codigo["PNL_1.6"]["aba_de"] == "PNL_1.4"
+    # 🚨 As eliminadas não são mais concedíveis.
+    assert "PNL_1.2" not in por_codigo and "PNL_1.3" not in por_codigo
 
 
 # ============================================================================
@@ -189,14 +193,14 @@ class TestARegra:
             assert registro_telas.pode_acessar(u, codigo) is False
 
     def teste_com_concessao_a_mesma_tela_e_aceita(self):
-        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.3"]}
-        assert registro_telas.pode_acessar(u, "PNL_1.3") is True
+        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.6"]}
+        assert registro_telas.pode_acessar(u, "PNL_1.6") is True
 
     def teste_a_concessao_nao_vaza_para_as_outras(self):
         """⚠️ Ter a aba de dentro NÃO dá a principal. É o caso dele: *"a Erika,
         apenas a aba 3"*."""
-        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.3"]}
-        assert registro_telas.pode_acessar(u, "PNL_1.2") is False
+        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.6"]}
+        assert registro_telas.pode_acessar(u, "PNL_1.4") is False
         assert registro_telas.pode_acessar(u, "PNL_1.1") is False
         assert registro_telas.pode_acessar(u, "CFG_1.1") is False
         assert registro_telas.pode_acessar(u, "CFG_15.1") is False
@@ -213,15 +217,15 @@ class TestARegra:
         """⚠️ `do_usuario` monta a resposta À MÃO, e é ela que o menu e a guarda
         de rota do front leem. Regra que vale em `pode_acessar` e não chega aqui
         é tela invisível com permissão -- o defeito de 27/08."""
-        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.3"]}
+        u = {"permissoes": ["atendimento"], "telas_concedidas": ["PNL_1.6"]}
         vistas = {t["codigo"] for t in registro_telas.do_usuario(u)}
-        assert "PNL_1.3" in vistas
-        assert "PNL_1.2" not in vistas
+        assert "PNL_1.6" in vistas
+        assert "PNL_1.4" not in vistas
         # ⚠️ E `aba_de` continua vindo: é o que o menu usa para saber que esta
         # tela é aba de outra -- e, desde 06/11, para desenhar o item dela
         # quando a mãe NÃO veio (a porta trancada).
-        aba = [t for t in registro_telas.do_usuario(u) if t["codigo"] == "PNL_1.3"]
-        assert aba and aba[0]["aba_de"] == "PNL_1.2"
+        aba = [t for t in registro_telas.do_usuario(u) if t["codigo"] == "PNL_1.6"]
+        assert aba and aba[0]["aba_de"] == "PNL_1.4"
 
 
 # ============================================================================
@@ -230,12 +234,12 @@ class TestARegra:
 class TestDefinir:
     def teste_concede_e_revoga(self, pessoa):
         assert permissao_paineis.do_atendente(pessoa["id"]) == set()
-        permissao_paineis.definir(pessoa["id"], ["PNL_1.2", "PNL_1.3"])
-        assert permissao_paineis.do_atendente(pessoa["id"]) == {"PNL_1.2",
-                                                               "PNL_1.3"}
+        permissao_paineis.definir(pessoa["id"], ["PNL_1.4", "PNL_1.6"])
+        assert permissao_paineis.do_atendente(pessoa["id"]) == {"PNL_1.4",
+                                                               "PNL_1.6"}
         # 🚨 DESMARCAR REVOGA: a rota recebe o estado completo da linha.
-        permissao_paineis.definir(pessoa["id"], ["PNL_1.3"])
-        assert permissao_paineis.do_atendente(pessoa["id"]) == {"PNL_1.3"}
+        permissao_paineis.definir(pessoa["id"], ["PNL_1.6"])
+        assert permissao_paineis.do_atendente(pessoa["id"]) == {"PNL_1.6"}
         permissao_paineis.definir(pessoa["id"], [])
         assert permissao_paineis.do_atendente(pessoa["id"]) == set()
 
@@ -327,12 +331,12 @@ class TestGrade:
         assert linha[0]["editavel"] is True
 
     def teste_a_grade_mostra_quem_concedeu(self, pessoa):
-        permissao_paineis.definir(pessoa["id"], ["PNL_1.2"], concedida_por=121)
+        permissao_paineis.definir(pessoa["id"], ["PNL_1.4"], concedida_por=121)
         g = permissao_paineis.grade()
         linha = [p for p in g["pessoas"] if p["atendente_id"] == pessoa["id"]][0]
-        assert linha["concedidas"] == ["PNL_1.2"]
-        assert linha["detalhe"]["PNL_1.2"]["concedida_por"] == 121
-        assert linha["detalhe"]["PNL_1.2"]["concedida_por_nome"]
+        assert linha["concedidas"] == ["PNL_1.4"]
+        assert linha["detalhe"]["PNL_1.4"]["concedida_por"] == 121
+        assert linha["detalhe"]["PNL_1.4"]["concedida_por_nome"]
 
     def teste_conta_inativa_nao_aparece_na_grade(self, pessoa):
         banco.executar("UPDATE atendente SET ativo = false WHERE id = %s",
@@ -358,23 +362,23 @@ class TestPelaRota:
         token = auth.criar_token(pessoa["login"])
         cab = {"Authorization": f"Bearer {token}"}
 
-        antes = cliente.get("/api/paineis/aba/PNL_1.3", headers=cab)
+        antes = cliente.get("/api/paineis/aba/PNL_1.7", headers=cab)
         assert antes.status_code == 403
 
-        permissao_paineis.definir(pessoa["id"], ["PNL_1.3"], concedida_por=121)
+        permissao_paineis.definir(pessoa["id"], ["PNL_1.7"], concedida_por=121)
 
-        depois = cliente.get("/api/paineis/aba/PNL_1.3", headers=cab)
+        depois = cliente.get("/api/paineis/aba/PNL_1.7", headers=cab)
         assert depois.status_code == 200
         assert depois.json()["aba"]
 
         # 🚨 E A OUTRA ABA CONTINUA FECHADA no mesmo instante: é o *"apenas a
         # aba 3"* dele.
-        assert cliente.get("/api/paineis/aba/PNL_1.2",
+        assert cliente.get("/api/paineis/aba/PNL_1.5",
                            headers=cab).status_code == 403
 
         # ⚠️ Revogar fecha na mesma hora, pelo mesmo token.
         permissao_paineis.definir(pessoa["id"], [])
-        assert cliente.get("/api/paineis/aba/PNL_1.3",
+        assert cliente.get("/api/paineis/aba/PNL_1.7",
                            headers=cab).status_code == 403
 
     def teste_a_aba_de_permissao_e_so_do_owner(self, cliente, pessoa):
@@ -399,7 +403,7 @@ class TestPelaRota:
         cab = {"Authorization": f"Bearer {token_owner}"}
         r = cliente.put("/api/config/permissao-paineis", headers=cab,
                         json={"atendente_id": pessoa["id"],
-                              "codigos": ["PNL_1.1", "PNL_1.3"]})
+                              "codigos": ["PNL_1.1", "PNL_1.6"]})
         assert r.status_code == 200
         corpo = r.json()
         # 🚨 A resposta é a GRADE, e não um `ok`: a tela redesenha do que o
@@ -407,7 +411,7 @@ class TestPelaRota:
         assert "telas" in corpo and "pessoas" in corpo
         linha = [p for p in corpo["pessoas"]
                  if p["atendente_id"] == pessoa["id"]][0]
-        assert set(linha["concedidas"]) == {"PNL_1.1", "PNL_1.3"}
+        assert set(linha["concedidas"]) == {"PNL_1.1", "PNL_1.6"}
         # ⚠️ E quem concedeu é quem está logado, não um valor fixo.
         assert linha["detalhe"]["PNL_1.1"]["concedida_por_nome"]
 
@@ -428,6 +432,6 @@ class TestPelaRota:
         advertência do `do_usuario`."""
         u = auth.buscar_usuario(pessoa["login"])
         assert u["telas_concedidas"] == []
-        permissao_paineis.definir(pessoa["id"], ["PNL_1.2"])
+        permissao_paineis.definir(pessoa["id"], ["PNL_1.4"])
         u2 = auth.buscar_usuario(pessoa["login"])
-        assert u2["telas_concedidas"] == ["PNL_1.2"]
+        assert u2["telas_concedidas"] == ["PNL_1.4"]

@@ -91,7 +91,8 @@ def teste_a_tira_so_existe_com_mais_de_uma_aba():
     quantas = {}
     for a in todas_as_abas():
         quantas[a["painel"]] = quantas.get(a["painel"], 0) + 1
-    assert quantas["pos_venda"] == 2
+    # 🔵 15/12: o Pós-venda (que tinha duas) foi eliminado por ele.
+    assert "pos_venda" not in quantas
     # 🔵 18/11: o Financeiro ganhou a SEGUNDA aba -- *"Serviço dos
     # técnicos"* (`PNL_1.6`), as cinco colunas do pagamento de técnico.
     # ⚠️ **E ISSO LIGA A TIRA DE ABAS NO FINANCEIRO**, que até aqui não
@@ -103,27 +104,49 @@ def teste_a_tira_so_existe_com_mais_de_uma_aba():
     assert quantas["contratual"] == 1
 
 
-def teste_o_titulo_da_aba_vem_do_BANCO_e_nao_do_registro():
-    """🚨 É o que distingue as duas do Pós-venda: no `telas.py` as duas se
-    chamam "Pós-venda". Se a tira usasse o título do registro, a tela mostraria
-    duas abas com o mesmo nome e escolher uma seria chute."""
-    q = paineis.quadro_da_aba("PNL_1.2")
-    titulos = [a["titulo"] for a in q["abas"]]
-    assert titulos == ["Treinamentos", "Pós-venda"]
-    do_registro = [registro_telas.por_codigo(a["codigo_tela"])["titulo"]
-                   for a in q["abas"]]
-    assert do_registro == ["Pós-venda", "Pós-venda"]
-    assert titulos != do_registro
+def _sem_ponte(monkeypatch):
+    """⚠️ O quadro do Financeiro LÊ a ponte (recebe a 15746). Aqui só interessa
+    a tira de abas, então a leitura devolve vazio em vez de ir ao FPSL."""
+    monkeypatch.setattr(paineis.fpsl_ponte, "os_por_situacao",
+                        lambda *a, **k: {"os": []})
 
 
-def teste_a_ordem_das_abas_e_a_do_banco_e_nao_alfabetica():
-    """⚠️ A ordem é dele (*"Aba 1: Treinamentos / Aba 2: Pós-venda"*) e vive em
-    `painel_aba.ordem`. Um `sorted()` poria "Pós-venda" antes de
-    "Treinamentos"."""
-    q = paineis.quadro_da_aba("PNL_1.2")
+def teste_o_titulo_da_aba_vem_do_BANCO(monkeypatch):
+    """🚨 A tira mostra o título da ABA (`painel_aba.titulo`), que é o que
+    distingue as abas de um mesmo painel.
+
+    🔵 15/12: o exemplo era o Pós-venda (duas telas chamadas "Pós-venda" no
+    registro), eliminado por ele na migração 154. O painel com duas abas hoje
+    é o Financeiro."""
+    _sem_ponte(monkeypatch)
+    q = paineis.quadro_da_aba("PNL_1.4")
     titulos = [a["titulo"] for a in q["abas"]]
-    assert titulos == ["Treinamentos", "Pós-venda"]
-    assert titulos != sorted(titulos)
+    assert titulos == ["Financeiro", "Serviço dos técnicos"]
+    do_banco = [a["titulo"] for a in todas_as_abas()
+                if a["painel"] == "financeiro"]
+    assert titulos == do_banco
+
+
+def teste_a_ordem_das_abas_e_a_do_banco(monkeypatch):
+    """⚠️ A ordem é dele e vive em `painel_aba.ordem`: a aba principal vem
+    primeiro, a de dentro depois."""
+    _sem_ponte(monkeypatch)
+    q = paineis.quadro_da_aba("PNL_1.4")
+    assert [a["codigo_tela"] for a in q["abas"]] == ["PNL_1.4", "PNL_1.6"]
+
+
+def teste_as_abas_do_pos_venda_nao_aparecem_em_painel_nenhum(monkeypatch):
+    """🔵 06/11, achado dele: *"os itens do pos venda estao aparecendo dentro
+    do financeiro e contratual"*. 🔵 15/12: o painel foi eliminado -- nenhuma
+    tira, de painel nenhum, pode trazer uma aba dele."""
+    _sem_ponte(monkeypatch)
+    for a in todas_as_abas():
+        assert a["painel"] != "pos_venda", a
+        assert a["codigo_tela"] not in ("PNL_1.2", "PNL_1.3"), a
+    for codigo in ("PNL_1.4", "PNL_1.5", "PNL_1.7"):
+        q = paineis.quadro_da_aba(codigo)
+        assert not [x for x in q["abas"]
+                    if x["codigo_tela"] in ("PNL_1.2", "PNL_1.3")], codigo
 
 
 def teste_toda_aba_do_banco_tem_entrada_no_registro():
@@ -148,6 +171,9 @@ def teste_as_abas_do_quadro_chegam_ao_menu_do_owner():
 def teste_pipeline_abas_filtra_pelo_painel():
     """A função que o `quadro_da_aba` usa, conferida direto -- para o defeito
     não poder voltar por baixo, numa refatoração que troque a chamada."""
-    for painel in ("pos_venda", "financeiro", "contratual"):
+    for painel in ("financeiro", "contratual", "compras"):
+        assert pipeline.abas(painel), painel
         for a in pipeline.abas(painel):
             assert a["painel"] == painel
+    # 🔵 15/12: painel eliminado não tem aba.
+    assert pipeline.abas("pos_venda") == []

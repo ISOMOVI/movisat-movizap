@@ -386,3 +386,25 @@ def aviso_nota(atendente_id: int | None) -> bool:
 def definir_aviso_nota(atendente_id: int, ligado: bool) -> dict:
     _gravar(atendente_id, CHAVE_AVISO_NOTA, "true" if ligado else "false")
     return {"ok": True, "aviso_nota": bool(ligado)}
+
+
+# ---- 🆕 15/12: MENU LATERAL COM UM GRUPO ABERTO POR VEZ ----
+# 🔵 Dele, 15/12: *"somente 1 menu aberto na aba lateral do movizap, evitando deixar
+# muito longa, então se tiver duas abertas e clicar em outro grupo, fecha os demais
+# grupos abertos - mas coloque interruptor nas configurações"* · *"o interruptor entra
+# em minha conta, cada um gere o seu"*.
+#
+# 🚨 NASCE LIGADO (`!= "false"`): ele PEDIU o comportamento. Quem prefere vários grupos
+# abertos (a decisão de 19/10) desliga para si em Minha conta.
+CHAVE_MENU_UM_GRUPO = "menu_um_grupo"
+
+
+def menu_um_grupo(atendente_id: int | None) -> bool:
+    if not atendente_id:
+        return True
+    return _ler(atendente_id, CHAVE_MENU_UM_GRUPO) != "false"
+
+
+def definir_menu_um_grupo(atendente_id: int, ligado: bool) -> dict:
+    _gravar(atendente_id, CHAVE_MENU_UM_GRUPO, "true" if ligado else "false")
+    return {"ok": True, "um_grupo": bool(ligado)}

@@ -52,12 +52,23 @@ const mencoes = ref(0)
 const celular = window.matchMedia ? window.matchMedia('(max-width: 860px)') : { matches: false }
 let relogio = null
 
+/* 🔵 15/12 (UX, item 4): UM pedido (`/api/chat/pendentes`) no lugar do par
+   `nao-lidas` + `mencoes`, que saía sempre junto. Se a resposta não vier no formato
+   novo (servidor ainda sem a rota), cai no par antigo -- o selo não some. */
+async function pendentesDoChat() {
+  let r = null
+  try { r = await api.get('/api/chat/pendentes') } catch { r = null }
+  if (r && typeof r.nao_lidas === 'number' && Array.isArray(r.mencoes)) return r
+  const [n, m] = await Promise.all([api.get('/api/chat/nao-lidas'), api.get('/api/chat/mencoes')])
+  return { nao_lidas: (n && n.nao_lidas) || 0, mencoes: Array.isArray(m) ? m : [] }
+}
+
 async function atualizar() {
   if (!celular.matches || !temChat.value) return
   try {
-    const [r, m] = await Promise.all([api.get('/api/chat/nao-lidas'), api.get('/api/chat/mencoes')])
+    const r = await pendentesDoChat()
     naoLidasChat.value = r.nao_lidas || 0
-    mencoes.value = (m || []).reduce((soma, s) => soma + Number(s.quantas || 0), 0)
+    mencoes.value = r.mencoes.reduce((soma, s) => soma + Number(s.quantas || 0), 0)
   } catch {
     // selo é conveniência: falha aqui não pode virar erro na tela
   }

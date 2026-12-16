@@ -158,8 +158,12 @@ describe('a busca', () => {
     const texto = tela.text()
     /* A coluna "Em andamento" tem 1 card que não casa. */
     expect(texto).toContain('nenhum casa com a busca')
-    /* E a coluna "Feito", que é vazia de verdade, continua dizendo Vazia. */
-    expect(texto).toContain('Vazia.')
+    /* E a coluna "Feito", que é vazia de verdade, continua dizendo Vazia.
+       🔵 15/12: a vazia é faixa estreita; alargada (um clique no título), diz o estado. */
+    const feito = tela.findAll('.coluna').find((c) => c.classes().includes('coluna--estreita'))
+    expect(feito, 'a coluna vazia de verdade é a faixa estreita').toBeTruthy()
+    await feito.find('.coluna__botao').trigger('click')
+    expect(feito.text()).toContain('Vazia.')
   })
 
   it('busca que não casa com nada não derruba a tela', async () => {

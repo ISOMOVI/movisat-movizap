@@ -137,60 +137,11 @@ TELAS = [
         "permissao": "owner",
         "fase": 1,
     },
-    {
-        # 🔵 05/11: a primeira das DUAS abas do Pos-venda, com as colunas
-        # que ele escreveu: *"Aba 1: Treinamentos / Solicitacao: Agenda* /
-        # Treinamento 1: / Treinamento 2: / Entregue:"*.
-        #
-        # 🚨 UMA ENTRADA POR ABA, E NAO UMA PARA O PAINEL, porque a permissao
-        # e por aba -- decisao dele: *"sera por abas. entao tera mais de uma
-        # pipeline, mas todas dentro de 'Pos-Venda'"* e *"a Karla tera
-        # permissao para ver o 'Financeiro' e todas as abas. A Erika, apenas
-        # a aba 3 do financeiro"*. `permissao` e campo DESTA entrada, entao
-        # duas abas com permissoes diferentes sao duas entradas.
-        #
-        # ⚠️ AS COLUNAS NAO MORAM AQUI, moram no banco (`pipeline_etapa`,
-        # migracao 094). Esta entrada e a PORTA: codigo, rota e quem entra.
-        # 🔵 05/11, CORRECAO DELE: *"so aba principal no menu. As demais
-        # sao dentro dela ja"*. Esta e a entrada que VIRA ITEM DE MENU, e o
-        # titulo e o do painel -- *"Aba no Menu Pos-venda = abas de
-        # pipeline: Treinamento / Pos venda"*.
-        "codigo": "PNL_1.2",
-        "titulo": "Pós-venda",
-        "rota": "/paineis/pos-venda",
-        "icone": "bi-clipboard-check",
-        "descricao": "Pós-venda: Treinamentos e Pós-venda, em abas.",
-        "grupo": "Painéis",
-        # 🔵 *"todas hoje nascem somente para o owner"*. Conceder e gesto
-        # dele, na CFG -- e nao muda a trava de abas concediveis.
-        "permissao": "owner",
-        "fase": 1,
-    },
-    {
-        # 🔵 A segunda aba: *"Aba 2: Pos-venda / Solicitacao: Testes:
-        # Realizar Pos-venda: Pos-venda Realizado:"*.
-        #
-        # ⚠️ `aba_de` -> NAO VIRA ITEM DE MENU, e e a correcao dele de 05/11:
-        # *"so aba principal no menu. As demais sao dentro dela ja"*. A tela
-        # continua no registro, entao a permissao vale e a guarda de rota do
-        # front a conhece -- quem nao desenha item e o `MenuLateral`.
-        #
-        # 🚨 A PORTA TRANCADA: se ele conceder SO esta aba a alguem (*"a
-        # Erika, apenas a aba 3"*), essa pessoa fica sem item de menu, porque
-        # o item e da `PNL_1.2`. O conserto e o `MenuLateral` desenhar o item
-        # quando a pessoa alcanca QUALQUER aba -- frente propria, e esta
-        # escrito nos Proximos Passos. Hoje as duas sao do owner, que ve
-        # tudo.
-        "codigo": "PNL_1.3",
-        "titulo": "Pós-venda",
-        "rota": "/paineis/pos-venda/realizado",
-        "icone": "bi-clipboard-check",
-        "descricao": "Pós-venda, da solicitação ao realizado.",
-        "grupo": "Painéis",
-        "permissao": "owner",
-        "fase": 1,
-        "aba_de": "PNL_1.2",
-    },
+    # 🔵 15/12: AQUI MORAVAM A `PNL_1.2` E A `PNL_1.3`, as duas abas do painel
+    # Pos-venda (Treinamentos e Pos-venda, de 05/11). Eliminadas por ele:
+    # *"pode eliminar, nada nasce ali ... vai parar no CRM externo"*. Nunca
+    # tiveram card. Os dois codigos estao em `CODIGOS_APOSENTADOS` e NAO
+    # voltam; as abas, as 8 etapas e as concessoes sairam na migracao 154.
     {
         # 🔵 06/11, pedido dele: *"do 1"* -- as colunas do Financeiro, que era
         # a pendência de 05/11 -- seguido da lista das dez e de *"conclua e
@@ -605,17 +556,6 @@ TELAS = [
     # 🔵 Dele: *"uma base de produtos e serviços ... como a do Harmonit, só
     # que aqui no MoviZap"*. Nasce `owner` e entra na página "Cadastro" da
     # CFG_15.1, como as demais do grupo. Dado do MoviZap (não passa pela ponte).
-    {
-        "codigo": "CAD_3.5",
-        "titulo": "Catálogo",
-        "rota": "/cadastro/catalogo",
-        "icone": "bi-collection",
-        "descricao": "Produtos, serviços e adicionais, com preço padrão.",
-        "grupo": "Cadastro",
-        "subgrupo": "Entidades",
-        "permissao": "owner",
-        "fase": 1,
-    },
     # ---- 🆕 14/12: OPERACIONAL (OPE_1.1, 2.1, 3.1) -- dados no FPSL INTERNO (o
     # novo, `~/fpsl_interno`), pela passagem `/api/fpsl-interno`. 🔵 Dele: o grupo
     # tem TRÊS itens -- Ordem de serviço · Hub Técnicos · Checklist interno --,
@@ -682,7 +622,20 @@ TELAS = [
         "titulo": "Inventário",
         "rota": "/estoque/inventario",
         "icone": "bi-clipboard-data",
-        "descricao": "Contagem física por estado do aparelho; grava o saldo com motivo.",
+        "descricao": "Itens do estoque com o código do catálogo, classificação, saldo por estado e contagem.",
+        "grupo": "Estoque",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    # 🔵 15/12, dele: *"o catálogo deve ser movido para esse grupo do estoque"*.
+    # O código CAD_3.5 e a rota ficam (são a identidade das concessões e dos
+    # favoritos); muda o GRUPO. O item do estoque é o produto do catálogo.
+    {
+        "codigo": "CAD_3.5",
+        "titulo": "Catálogo",
+        "rota": "/cadastro/catalogo",
+        "icone": "bi-collection",
+        "descricao": "Produtos, serviços e adicionais, com preço padrão.",
         "grupo": "Estoque",
         "permissao": "owner",
         "fase": 1,
@@ -1319,7 +1272,13 @@ PERFIS = {
 #            de atendimento. Aposentado em 10/08: decisão do usuário de que
 #            e-mail JAMAIS se mistura com WhatsApp -- virou EML_1.1, módulo
 #            próprio. A tela nunca existiu, então nada foi logado com ele.
-CODIGOS_APOSENTADOS = {"ATD_4.1"}
+#
+#   PNL_1.2  as duas abas do painel Pos-venda (Treinamentos e Pos-venda), de
+#   PNL_1.3  05/11. Aposentadas em 15/12: decisao dele de eliminar o painel
+#            (*"pode eliminar, nada nasce ali ... vai parar no CRM externo"*).
+#            Nenhum card nasceu nelas; o log de acesso antigo as cita, e por
+#            isso os numeros nao voltam.
+CODIGOS_APOSENTADOS = {"ATD_4.1", "PNL_1.2", "PNL_1.3"}
 
 CODIGOS_VALIDOS = {t["codigo"] for t in TELAS}
 PERMISSOES_VALIDAS = {t["permissao"] for t in TELAS}

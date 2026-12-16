@@ -1425,7 +1425,8 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
       </div>
 
       <div class="linha email__acoes">
-        <button class="botao botao--pequeno" type="button" @click="novaMensagem">
+        <!-- 15/12 (UX, item 10): a tela não tinha botão principal; é este. -->
+        <button class="botao botao--pequeno botao--primario" type="button" @click="novaMensagem">
           <i class="bi bi-pencil-square" aria-hidden="true"></i> Nova mensagem
         </button>
         <span class="email__separador" aria-hidden="true"></span>
@@ -2364,6 +2365,11 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
   border: 0;
   background: none;
   padding: 2px;
+  /* 15/12 (UX, item 9): o alvo era de 18 px. */
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-grid;
+  place-items: center;
   cursor: pointer;
   color: var(--texto-apagado);
   line-height: 1;

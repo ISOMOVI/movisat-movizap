@@ -181,7 +181,10 @@ describe('FIN_1.1 — Conferência de Fechamento', () => {
     expect(w.text()).toContain('diverge')
     expect(w.text()).toContain('ainda não')
     expect(w.text()).toContain('Rotina ligada')
-    expect(w.text()).toContain('a cada 60 min')
+    // 🔵 15/12 (UX, item 14): a tela não comenta a chave ("Roda sozinha a cada 60 min — ligar não roda
+    // na hora" saiu). Fica o estado: a última passada.
+    expect(w.text()).toContain('Última passada')
+    expect(w.text()).not.toContain('a cada 60 min')
   })
 
   it('o interruptor grava o que foi pedido e "Rodar agora" chama a rotina', async () => {

@@ -379,7 +379,15 @@ class TestRotaDoPainel:
         # 🚨 E o que nao tem coluna vem CONTADO, nunca escondido (M12).
         assert "fora_do_quadro" in r.json()
 
-    @pytest.mark.parametrize("painel", ["pos_venda", "contratual", "financeiro"])
+    def test_o_pos_venda_eliminado_e_400_de_painel_desconhecido(self, cliente, token):
+        """🔵 15/12: painel eliminado por ele (migração 154). A recusa é a de
+        painel desconhecido, não a de "ainda não existe"."""
+        r = cliente.get("/api/paineis/pos_venda",
+                        headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 400
+        assert "ainda não existe" not in r.json()["detail"]
+
+    @pytest.mark.parametrize("painel", ["contratual", "financeiro"])
     def test_os_tres_sem_tela_respondem_400_dizendo_o_que_sao(self, cliente, token, painel):
         r = cliente.get(f"/api/paineis/{painel}",
                         headers={"Authorization": f"Bearer {token}"})

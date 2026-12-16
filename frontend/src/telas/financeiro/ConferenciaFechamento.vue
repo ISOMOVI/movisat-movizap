@@ -72,11 +72,10 @@ function passadaEmTexto(d) {
 const notaDaChave = computed(() => {
   const d = chave.value
   if (!d) return erroChave.value
-  return (d.ativa
-    ? `Roda sozinha a cada ${d.intervalo_min} min — ligar não roda na hora.`
-    : (ehDono.value ? 'Nada roda sozinho enquanto estiver assim.'
-                    : 'Nada roda sozinho enquanto estiver assim. Só o proprietário liga.'))
-    + ' ' + passadaEmTexto(d)
+  // 🔵 15/12 (UX, item 14): saíram as frases que COMENTAVAM a chave ("Roda sozinha
+  // a cada N min — ligar não roda na hora", "Nada roda sozinho enquanto estiver
+  // assim"). Fica o estado: quando foi a última passada e o resultado dela.
+  return passadaEmTexto(d)
 })
 
 async function mudarChave(e) {

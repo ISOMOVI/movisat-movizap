@@ -452,6 +452,8 @@ defineExpose({ ehExcecao, temOS })
 .card__ident { display: flex; align-items: baseline; gap: var(--e-2); min-width: 0; }
 .card__os {
   padding: 0; border: 0; background: none; cursor: pointer;
+  /* 15/12 (UX, item 9): o alvo tinha 21 px de altura (📏 88 no painel Operação). */
+  min-height: 24px; display: inline-flex; align-items: center;
   color: var(--acento); font-weight: var(--peso-forte); font-size: var(--txt-sm);
 }
 .card__termo { font-size: var(--txt-xs); color: var(--texto-fraco); white-space: nowrap; }

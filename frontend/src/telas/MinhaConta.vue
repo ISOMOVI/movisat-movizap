@@ -348,6 +348,30 @@ function ouvir () {
   tocar(perfil.value.tom, perfil.value.volume)
 }
 
+/* 🔵 15/12: o menu lateral com um grupo aberto por vez -- *"o interruptor entra em
+   minha conta, cada um gere o seu"*. O estado vem de `/api/eu/menu`. */
+const menuUmGrupo = ref(true)
+onMounted(async () => {
+  try { menuUmGrupo.value = (await api.get('/api/eu/menu')).um_grupo !== false } catch { /* fica o padrão */ }
+})
+async function alternarMenuUmGrupo (evento) {
+  const ligado = evento.target.checked
+  salvando.value = true
+  erro.value = ''
+  recado.value = ''
+  try {
+    await api.put('/api/eu/menu-um-grupo', { ligado })
+    menuUmGrupo.value = ligado
+    window.dispatchEvent(new CustomEvent('movizap:menu-um-grupo', { detail: ligado }))
+    recado.value = ligado ? 'Menu com um grupo aberto por vez.' : 'Menu com vários grupos abertos.'
+  } catch (e) {
+    evento.target.checked = menuUmGrupo.value
+    erro.value = (e && e.message) || 'Não consegui gravar.'
+  } finally {
+    salvando.value = false
+  }
+}
+
 async function alternarEnter (evento) {
   const ligado = evento.target.checked
   salvando.value = true
@@ -577,6 +601,21 @@ onMounted(carregar)
                  desde 24/09 Atalhos é só do owner: para quem atende, a frase
                  apontava para uma tela que ele não abre. -->
             <template v-if="perfil.perfil === 'owner'">É a mesma preferência que aparece em Atalhos.</template>
+          </p>
+        </div>
+      </section>
+
+      <!-- ------------------ 🆕 15/12 MENU LATERAL: um grupo aberto por vez -->
+      <section class="cartao tela__bloco">
+        <div class="cartao__corpo pilha">
+          <h2 class="cartao__titulo">Menu lateral</h2>
+          <label class="interruptor">
+            <input type="checkbox" name="menu-um-grupo" :checked="menuUmGrupo"
+                   :disabled="salvando" @change="alternarMenuUmGrupo" />
+            <span><strong>Um grupo aberto por vez</strong></span>
+          </label>
+          <p class="apagado pequeno">
+            {{ menuUmGrupo ? 'Abrir um grupo fecha os outros.' : 'Os grupos ficam abertos até você fechar.' }}
           </p>
         </div>
       </section>
