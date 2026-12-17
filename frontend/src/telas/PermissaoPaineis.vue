@@ -17,7 +17,7 @@
    silenciosa. A linha alterada fica marcada como pendente.
 
    🆕 09/12 (Fase 1), dele: *"botão de salvar por PÁGINA e não por linha"*. Uma
-   página por grupo concedível (Painéis, Financeiro, Contratual, Cadastro --
+   página por grupo concedível (16/12: também Atendimento e Operacional; Painéis, Financeiro, Contratual, Cadastro --
    só aparecem as que têm tela) e UM botão Salvar que manda a página inteira
    num envio só; o servidor grava tudo ou nada.
 

@@ -54,13 +54,17 @@ class _Resp:
 
 @pytest.fixture()
 def borda(monkeypatch):
-    b = {"ficha": ficha(), "status": 200, "interno": [], "whats": [], "email": [], "anexos": {}}
+    b = {"ficha": ficha(), "status": 200, "interno": [], "whats": [], "email": [], "anexos": {},
+         # 16/12: as bordas das regras do "Não enviei" (o que o WhatsApp responde e o alerta ao Iago)
+         "tem_whats": True, "recusas": [], "estado": "open", "alertas": [], "canal": {"id": 1, "nome": "Atendimento"}}
 
     def repassar(usuario, metodo, caminho, query, corpo, tipo):
         b["interno"].append((metodo, caminho, json.loads(corpo) if corpo else None, usuario.get("nome")))
         return _Resp(b["status"], b["ficha"]) if metodo == "GET" else _Resp(200, {"ok": True})
 
     def midia(instancia, numero, dados, mime, nome, legenda=""):
+        if b["recusas"]:
+            raise evolution.ErroEvolution(b["recusas"].pop(0), 400)
         b["whats"].append({"instancia": instancia, "numero": numero, "pdf": base64.b64decode(dados), "mime": mime, "nome": nome, "legenda": legenda})
         return {"key": {"id": "X"}}
 
@@ -72,6 +76,14 @@ def borda(monkeypatch):
 
     monkeypatch.setattr(ponte, "repassar", repassar)
     monkeypatch.setattr(evolution, "enviar_midia", midia)
+    from movizap import disparo_etapa
+    monkeypatch.setattr(evolution, "tem_whatsapp", lambda instancia, numero: b["tem_whats"])
+    monkeypatch.setattr(evolution, "estado", lambda instancia: b["estado"])
+    monkeypatch.setattr(disparo_etapa, "_canal_de_atendimento", lambda: b["canal"])
+    monkeypatch.setattr(disparo_etapa, "_FALHAS_DE_ENVIO", [])
+    # ⚠️ O alerta é gravado, não enviado: o de verdade manda WhatsApp ao Iago e arma a trava de 60 min no banco.
+    monkeypatch.setattr(disparo_etapa, "avisar_iago",
+                        lambda causa, motivo, numero_os, situacao_id: b["alertas"].append((causa, numero_os, situacao_id)) or True)
     monkeypatch.setattr(envio_email, "guardar_anexo", guardar)
     monkeypatch.setattr(envio_email, "enviar", mandar)
     monkeypatch.setattr(email_contas, "abas_do_atendente", lambda eu: {"caixas": [{"id": 7, "endereco": "eu@exemplo.test"}], "precisam_reconectar": []})
@@ -193,3 +205,64 @@ def test_com_checklist_recebido_o_pdf_dele_segue_junto_da_os(borda, como):
     assert ("GET", "checklist/arquivo/31") in [(m, c) for m, c, *_ in borda["interno"]]
     borda["whats"].clear(); borda["email"].clear()
     assert cli.post(ROTA, json={"por": "email"}).status_code == 200 and len(borda["email"][0]["anexos"]) == 2
+
+
+# ── 16/12/2026: ERRO DE ENVIO COM AS REGRAS DO "NÃO ENVIEI" DOS CARDS ──────
+# 🔵 Dele: *"OS num arquivo e checklist no outro, se der erro de envio, mesmas regras dos disparos de
+# cards para o operador"*. As regras: confere o canal e se o número tem WhatsApp ANTES de mandar; uma
+# tentativa a mais quando o WhatsApp recusa; a frase diz o motivo, QUEM resolve e como; e o que é do
+# Iago ele recebe na hora.
+def _enviada(borda):
+    return any(m == "POST" and c.endswith("/enviada") for m, c, *_ in borda["interno"])
+
+
+def test_numero_sem_whatsapp_nao_envia_e_diz_que_o_operador_resolve(borda, como):
+    como(OWNER); borda["tem_whats"] = False
+    r = cli.post(ROTA, json={"por": "whatsapp"})
+    d = r.json()["detail"]
+    assert r.status_code == 422 and d.startswith("Não enviei: ") and "+5518999990000" in d and "não tem WhatsApp" in d
+    assert "Você pode resolver." in d and "Corrija o celular de contato na OS" in d
+    assert borda["whats"] == [] and not _enviada(borda) and borda["alertas"] == [], "erro do operador não alerta o Iago"
+
+
+def test_sem_saber_se_tem_whatsapp_o_envio_segue(borda, como):
+    como(OWNER); borda["tem_whats"] = None
+    assert cli.post(ROTA, json={"por": "whatsapp"}).status_code == 200 and len(borda["whats"]) == 1
+
+
+def test_sem_canal_de_atendimento_e_do_iago_e_ele_e_avisado(borda, como):
+    como(OWNER); borda["canal"] = None
+    d = cli.post(ROTA, json={"por": "whatsapp"}).json()["detail"]
+    assert "sem canal de atendimento conectado" in d and "Precisa do Iago." in d and "O Iago já recebeu este aviso pelo WhatsApp." in d
+    assert borda["whats"] == [] and borda["alertas"] == [("sem_canal", 17251, "envio da OS")]
+
+
+def test_recusa_do_whatsapp_tenta_mais_uma_vez_e_envia(borda, como):
+    como(OWNER); borda["recusas"] = ["Bad Request"]
+    r = cli.post(ROTA, json={"por": "whatsapp"})
+    assert r.status_code == 200 and len(borda["whats"]) == 1 and _enviada(borda) and borda["alertas"] == []
+
+
+def test_duas_recusas_viram_nao_enviei_do_iago_com_o_motivo(borda, como):
+    como(OWNER); borda["recusas"] = ["Bad Request", "Bad Request"]
+    r = cli.post(ROTA, json={"por": "whatsapp"})
+    d = r.json()["detail"]
+    assert r.status_code == 422 and "o WhatsApp recusou duas vezes" in d and "Bad Request" in d and "Precisa do Iago." in d
+    assert borda["whats"] == [] and not _enviada(borda) and borda["alertas"] == [("envio", 17251, "envio da OS")]
+
+
+def test_canal_caido_depois_da_recusa_nao_tenta_de_novo(borda, como):
+    como(OWNER); borda["recusas"] = ["timeout"]; borda["estado"] = "close"
+    r = cli.post(ROTA, json={"por": "whatsapp"})
+    assert r.status_code == 422 and r.json()["detail"].startswith("Não enviei: ") and borda["whats"] == []
+    assert borda["recusas"] == [], "só a primeira tentativa saiu"
+
+
+def test_email_recusado_diz_o_motivo_e_que_o_operador_resolve(borda, como, monkeypatch):
+    como(OWNER)
+    def recusa(*a, **k):
+        raise envio_email.EnvioRecusado("O Gmail recusou o envio (403).")
+    monkeypatch.setattr(envio_email, "enviar", recusa)
+    d = cli.post(ROTA, json={"por": "email"}).json()["detail"]
+    assert d.startswith("Não enviei: ") and "O Gmail recusou o envio (403)" in d and "Você pode resolver." in d
+    assert not _enviada(borda) and borda["alertas"] == []

@@ -278,9 +278,15 @@ def conferir_pedido(p: dict, *, ficha: dict | None, orcamentos: dict,
 
 def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
            artefatos: dict | None, internos: set, estados: dict,
-           etapa_id: int | None, hoje: dt.date) -> dict:
+           etapa_id: int | None, hoje: dt.date,
+           de: dt.date | None = None, ate: dt.date | None = None) -> dict:
     """Os grupos da coluna. Puro: tudo que lê vem por parâmetro (o teste usa o
-    formato REAL das linhas)."""
+    formato REAL das linhas).
+
+    🆕 16/12 (dele: *"filtro de data do formulário pedido"*): `de`/`ate` filtram pela DATA DO PEDIDO
+    (o dia em que o formulário chegou, no nosso fuso; os dois dias entram). O filtro vale para o que a
+    coluna MOSTRA e soma; a conferência de duplicado continua olhando todos os pedidos. O que ficou
+    fora é contado (`fora_do_periodo`)."""
     proximo = dia_de_pagamento(hoje)
     todos = [normalizar(s) for s in solicitacoes]
     for p in todos:
@@ -290,6 +296,10 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
         p["substituido_por"] = e.get("substituido_por")
     vivos = [p for p in todos if p["estado"] not in FORA_DA_SOMA]
     na_coluna = [p for p in todos if etapa_id and p["etapa_id"] == etapa_id and not p["desfecho"]]
+    total_na_coluna = len(na_coluna)
+    if de or ate:
+        na_coluna = [p for p in na_coluna
+                     if p["data"] and (not de or p["data"] >= de) and (not ate or p["data"] <= ate)]
 
     grupos: dict[int, dict] = {}
     sem_tecnico = {"titulo": "sem técnico identificado", "pedidos": [], "pedido_centavos": 0}
@@ -303,6 +313,8 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
         linha = {
             "id": p["id"], "card_id": p["card_id"],
             "data": p["data"].strftime("%d/%m") if p["data"] else "",
+            # 16/12: a data inteira, para o filtro "de/até" do card aberto do técnico.
+            "data_iso": p["data"].isoformat() if p["data"] else None,
             "nome": p["nome"], "os": p["os"], "orcamentos": p["orcamentos"],
             "valor_centavos": p["valor"], "valor": brl(p["valor"]),
             "detalhe": p["detalhe"], "estado": p["estado"], "motivo": p["motivo"],
@@ -311,7 +323,13 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
             "divergencias": c["divergencias"], "info": c["info"],
             "duplicado": c["duplicado"], "conferido": c["conferido"],
             "atrasado_de": pag.strftime("%d/%m") if pag < proximo else None,
+            # 🆕 16/12 (fluxo): OS do pedido que não está nos serviços (aprovar não a leva a lugar nenhum), e as
+            # que JÁ saíram da Movimentação (aprovação com serviço adiante não se desfaz).
+            "sem_servico": [n for n in p["os"] if artefatos is not None and n not in artefatos],
+            "ja_seguiu": [{"numero_os": n, "coluna": artefatos[n].get("coluna")} for n in p["os"]
+                          if artefatos and n in artefatos and artefatos[n].get("coluna") not in (None, "movimentacao")],
         }
+        linha["pode_desfazer"] = not linha["ja_seguiu"]
         if eh_teste(p):
             a_parte.append({**linha, "por_que": "pedido de teste"})
             continue
@@ -330,7 +348,7 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
             "dia_de_pagamento": proximo.strftime("%d/%m"),
             "pedidos": [], "pedido_centavos": 0, "erp_centavos": 0,
             "aprovado_centavos": 0, "conferidos": 0, "para_resolver": 0, "aprovados": 0,
-            "os": 0,
+            "os": 0, "encerrados": [],
         })
         g["pedidos"].append(linha)
         if p["estado"] in FORA_DA_SOMA:
@@ -345,6 +363,19 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
             g["conferidos"] += 1
         else:
             g["para_resolver"] += 1
+    # 🆕 16/12 (dele, etapa 6: "ok"): os pedidos ENCERRADOS do técnico (pagos, descartados) ficam no card dele,
+    # só para consulta. Não somam e não voltam para a lista de trabalho.
+    for p in todos:
+        if not (etapa_id and p["etapa_id"] == etapa_id and p["desfecho"]):
+            continue
+        ficha = fichas.get(p["cpf"]) or fichas.get(p["cnpj"])
+        g = grupos.get(ficha["contato_id"]) if ficha else None
+        if g is not None:
+            g["encerrados"].append({"id": p["id"], "data": p["data"].strftime("%d/%m") if p["data"] else "",
+                                    "os": p["os"], "valor": brl(p["valor"]), "estado": p["estado"], "motivo": p["motivo"],
+                                    # ⚠️ Pedido finalizado antes de 10/12 não tem estado gravado ("aberto"): quem diz como
+                                    # ele terminou é o desfecho do card. Sem isto a lista de encerrados dizia "aberto".
+                                    "desfecho": DESFECHO_POR_EXTENSO.get(p["desfecho"], p["desfecho"])})
     lista = sorted(grupos.values(), key=lambda g: _sem_acento(g["tecnico"]))
     for g in lista:
         g["pedido"] = brl(g["pedido_centavos"])
@@ -362,6 +393,8 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
         "pedido": brl(sum(g["pedido_centavos"] for g in lista)),
         "erp": brl(sum(g["erp_centavos"] for g in lista)),
         "erp_respondeu": artefatos is not None,
+        "periodo": {"de": de.isoformat() if de else None, "ate": ate.isoformat() if ate else None},
+        "fora_do_periodo": total_na_coluna - len(na_coluna),
     }
 
 
@@ -388,14 +421,15 @@ def previa_do_preparar(ids_artefatos: list[int], *, artefatos_por_id: dict,
                                "texto": "sem técnico identificado: não gera pagamento",
                                "trava": True})
             continue
+        # 🆕 16/12 (dele): *"só as aprovadas seguem"*. Deixou de ser aviso e virou TRAVA: serviço sem pedido
+        # aprovado não entra no lote (a rota do Preparar recusa o mesmo, `sem_pedido_aprovado`).
         p = por_os.get(a["numero_os"])
         if not p:
-            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"],
-                               "texto": "o técnico não pediu o pagamento desta OS"})
+            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"], "trava": True,
+                               "texto": "sem pedido aprovado: o técnico não pediu o pagamento desta OS"})
         elif p["estado"] != "aprovado":
-            txt = "; ".join(x["texto"] for x in p["divergencias"]) or "conferido, ainda não aprovado"
-            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"],
-                               "pedido_id": p["id"], "texto": f"pedido #{p['id']}: {txt}"})
+            pendencias.append({"artefato_id": aid, "numero_os": a["numero_os"], "trava": True,
+                               "pedido_id": p["id"], "texto": f"pedido #{p['id']} ainda sem pedido aprovado na coluna Pagamento técnicos"})
     return {"pendencias": pendencias,
             "sem_pendencia": [aid for aid in ids_artefatos
                               if not any(x["artefato_id"] == aid for x in pendencias)]}
@@ -419,13 +453,19 @@ def _tem_tabela() -> bool:
     return bool(banco.um("SELECT to_regclass('pagamento_pedido') AS t")["t"])
 
 
+_ERP_LIDO: dict = {"em": None}
+
+
 def _artefatos_do_erp() -> dict | None:
     from . import fpsl_ponte
     try:
         q = fpsl_ponte.quadro_do_pagamento()
     except Exception as e:  # noqa: BLE001
         log.warning("pagamento técnicos: o quadro do ERP não respondeu: %s", e)
+        _ERP_LIDO["em"] = None
         return None
+    # 16/12: de QUANDO são os valores do ERP -- o carimbo da varredura do FPSL que os trouxe.
+    _ERP_LIDO["em"] = q.get("varrido_em")
     saida: dict[int, dict] = {}
     for col in q.get("colunas") or []:
         for card in col.get("cards") or []:
@@ -524,11 +564,14 @@ def carregar() -> dict:
             "artefatos": artefatos, "internos": internos, "estados": estados}
 
 
-def grupos(hoje: dt.date | None = None) -> dict:
+def grupos(hoje: dt.date | None = None, de: dt.date | None = None, ate: dt.date | None = None) -> dict:
     d = carregar()
-    return montar(d["solicitacoes"], fichas=d["fichas"], orcamentos=d["orcamentos"],
-                  artefatos=d["artefatos"], internos=d["internos"], estados=d["estados"],
-                  etapa_id=etapa_id(), hoje=hoje or dt.datetime.now(FUSO).date())
+    saida = montar(d["solicitacoes"], fichas=d["fichas"], orcamentos=d["orcamentos"],
+                   artefatos=d["artefatos"], internos=d["internos"], estados=d["estados"],
+                   etapa_id=etapa_id(), hoje=hoje or dt.datetime.now(FUSO).date(), de=de, ate=ate)
+    # 🆕 16/12 (dele: *"a data atual da origem dos valores"*): quando o ERP foi lido pela última vez.
+    saida["erp_lido_em"] = _ERP_LIDO["em"] if d["artefatos"] is not None else None
+    return saida
 
 
 def por_tecnico(hoje: dt.date | None = None) -> dict:
@@ -590,6 +633,31 @@ def _pedido_da_coluna(solicitacao_id: int) -> dict:
     return linha
 
 
+DESFECHO_POR_EXTENSO = {"resolvido": "atendimento feito", "nao_atendido": "não atendido", "virou_os": "virou OS"}
+COLUNA_POR_EXTENSO = {"movimentacao": "Movimentação", "preparacao": "Preparação", "validacao": "Validação",
+                      "procfy": "Procfy", "enviado": "Pagamento enviado"}
+
+
+def _linha_do_pedido(solicitacao_id: int) -> dict | None:
+    """A linha do pedido como a coluna a mostra (com a conferência e o que já seguiu). None se não está na coluna."""
+    g = grupos()
+    for p in [x for grupo in g.get("grupos") or [] for x in grupo["pedidos"]] + list((g.get("sem_tecnico") or {}).get("pedidos") or []):
+        if p["id"] == int(solicitacao_id):
+            return p
+    return None
+
+
+def sem_pedido_aprovado(ids_artefatos: list[int]) -> list[int]:
+    """🆕 16/12 (dele: *"só as aprovadas seguem"*): as OS, entre os serviços pedidos, que NÃO têm pedido aprovado.
+    Levanta `Recusa` se o ERP não respondeu: sem conferir, não se prepara."""
+    artefatos = _artefatos_do_erp()
+    if artefatos is None:
+        raise Recusa("O ERP não respondeu agora; tente de novo em alguns minutos.")
+    por_id = {int(a["id"]): n for n, a in artefatos.items() if a.get("id") is not None}
+    aprovadas = os_aprovadas()
+    return sorted({por_id[int(i)] for i in ids_artefatos if int(i) in por_id and por_id[int(i)] not in aprovadas})
+
+
 def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
                  atendente_id: int | None) -> dict:
     """aprovado | aberto (desfaz) | devolvido (com motivo) | descartado (com
@@ -600,6 +668,19 @@ def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
     if estado in ("devolvido", "descartado") and not motivo:
         raise Recusa("Diga o motivo: ele fica no registro do pedido.")
     p = _pedido_da_coluna(solicitacao_id)
+    if estado in ("aprovado", "aberto"):
+        linha = _linha_do_pedido(p["id"])
+        # 🆕 16/12, dele: *"o objetivo não é aprovar com divergência ... por isso ele pode aprovar justificando
+        # ou alterar à mão ou pedir para gerar outro pedido"*. Aprovar o que diverge EXIGE a justificativa.
+        if estado == "aprovado" and linha and not linha.get("conferido") and not motivo:
+            quais = "; ".join(x["texto"] for x in linha.get("divergencias") or []) or "pedido sem conferência"
+            raise Recusa(f"Este pedido tem divergência ({quais}). Para aprovar assim, escreva a justificativa; "
+                         "ou corrija o orçamento ou a OS, ou devolva ao técnico para ele gerar outro pedido.")
+        # 🆕 16/12: aprovação cujo serviço já seguiu não se desfaz -- o pedido voltaria a aberto com o
+        # serviço adiante. Primeiro o serviço volta à Movimentação.
+        if estado == "aberto" and linha and linha.get("estado") == "aprovado" and not linha.get("pode_desfazer", True):
+            onde = ", ".join(f"OS {x['numero_os']} em {COLUNA_POR_EXTENSO.get(x['coluna'], x['coluna'])}" for x in linha["ja_seguiu"])
+            raise Recusa(f"Este pedido já tem serviço adiante ({onde}). Devolva o serviço à Movimentação antes de desfazer a aprovação.")
     with banco.cursor() as cur:
         _registrar(cur, p["id"], estado, motivo, atendente_id)
     if estado == "descartado" and p.get("card_id") and not p.get("desfecho"):
@@ -608,9 +689,12 @@ def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
     return {"ok": True, "id": p["id"], "estado": estado}
 
 
-def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None) -> dict:
-    """"Aprovar os conferidos": só os SEM divergência do grupo."""
-    g = grupos()
+def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None,
+                       de: dt.date | None = None, ate: dt.date | None = None) -> dict:
+    """"Aprovar os conferidos": só os SEM divergência do grupo.
+    🆕 16/12: com o filtro de data do card aberto, aprova só os pedidos DO PERÍODO que a pessoa está vendo
+    (dele: *"cada técnico é um fechamento"*)."""
+    g = grupos(de=de, ate=ate)
     grupo = next((x for x in g["grupos"] if x["tecnico_contato_id"] == int(tecnico_contato_id)), None)
     if not grupo:
         raise Recusa("Este técnico não tem pedidos na coluna.")
@@ -764,3 +848,67 @@ def concluir_pagos(atendente_id: int | None) -> dict:
                 pipeline.finalizar(s["card_id"], "resolvido", atendente_id)
             feitos.append(s["id"])
     return {"ok": True, "pagos": feitos}
+
+
+# ── 16/12/2026: a coluna mora na aba Serviço dos técnicos, e a Movimentação só traz o aprovado ──
+# 🔵 Dele: *"O botão 'aprovar' são os itens que aparecerão na coluna movimentação apenas. Então na
+# coluna movimentação só aparece os valores que foram clicados em aprovados pelo operador. Os itens
+# aprovados, se forem antes da data de corte, consultam mesmo assim."*
+def os_aprovadas() -> set[int]:
+    """As OS dos pedidos em estado `aprovado` que seguem vivos (card sem desfecho).
+    ⚠️ A data de corte NÃO entra aqui: OS aprovada anterior ao corte conta (quem a traz para o
+    quadro é o `_trazer_os_dos_pedidos`)."""
+    if not _tem_tabela():
+        return set()
+    linhas = banco.varios(
+        """SELECT s.valores
+             FROM formulario_solicitacao s
+             JOIN formulario f ON f.id = s.formulario_id
+             JOIN pagamento_pedido p ON p.solicitacao_id = s.id
+             LEFT JOIN pipeline_card c ON c.solicitacao_id = s.id
+            WHERE f.slug = %s AND p.estado = 'aprovado' AND c.desfecho IS NULL""", (SLUG,))
+    return {n for l in linhas for n in numeros((l["valores"] or {}).get(CAMPO["os"]))}
+
+
+def pedidos_na_coluna() -> int:
+    """Quantos pedidos estão na coluna "Pagamento técnicos" (card sem desfecho)."""
+    etapa = etapa_id()
+    if not etapa:
+        return 0
+    return banco.um(
+        """SELECT count(*) AS n FROM pipeline_card c
+             JOIN formulario_solicitacao s ON s.id = c.solicitacao_id
+             JOIN formulario f ON f.id = s.formulario_id
+            WHERE f.slug = %s AND c.etapa_id = %s AND c.desfecho IS NULL""", (SLUG, etapa))["n"]
+
+
+def so_aprovados_na_movimentacao(quadro: dict, aprovadas: set[int]) -> int:
+    """Deixa na coluna Movimentação só os serviços cuja OS está em pedido aprovado. Refaz os totais
+    do card, tira o card que ficou sem serviço e devolve QUANTOS serviços ficaram de fora (a tela
+    conta, não esconde calada). As outras colunas não mudam: o que já foi preparado segue o fluxo."""
+    fora = 0
+    lista: list[dict] = []
+    for coluna in quadro.get("colunas") or []:
+        if coluna.get("chave") != "movimentacao":
+            continue
+        cards = []
+        for card in coluna.get("cards") or []:
+            todos = card.get("artefatos") or []
+            ficam = [a for a in todos if a.get("numero_os") in aprovadas]
+            fora += len(todos) - len(ficam)
+            # 🆕 16/12 (dele: *"pode ter um ícone para visualizar isso ... para não perder eles, mas a regra é
+            # eles pedirem"*): o que ficou fora vai numa lista SÓ DE CONSULTA.
+            lista += [{"numero_os": a.get("numero_os"), "tecnico": a.get("tecnico_provisorio") or card.get("tecnico_nome"),
+                       "cliente": a.get("cliente"), "data_os": a.get("data_os"),
+                       "valor_pagamento": a.get("valor_pagamento"), "valor_km": a.get("valor_km")}
+                      for a in todos if a.get("numero_os") not in aprovadas]
+            if not ficam:
+                continue
+            card["artefatos"] = ficam
+            card["total_pagamento"] = round(sum(float(a.get("valor_pagamento") or 0) for a in ficam), 2)
+            card["total_km"] = round(sum(float(a.get("valor_km") or 0) for a in ficam), 2)
+            cards.append(card)
+        coluna["cards"] = cards
+        coluna["total"] = len(cards)
+    quadro["sem_aprovacao_lista"] = lista
+    return fora

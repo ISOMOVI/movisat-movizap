@@ -193,5 +193,6 @@ def teste_o_quadro_continua_respondendo_as_cinco_colunas(cliente, token_owner,
                                                          sem_fpsl):
     r = cliente.get(CAMINHO_DO_QUADRO,
                     headers={"Authorization": f"Bearer {token_owner}"})
+    # 🔵 16/12 (dele, migração 157): entrou "Pagamento técnicos" na frente; as cinco de 18/11 seguem na ordem.
     assert [c["chave"] for c in r.json()["colunas"]] == [
-        "movimentacao", "preparacao", "validacao", "procfy", "enviado"]
+        "pagamento_tecnicos", "movimentacao", "preparacao", "validacao", "procfy", "enviado"]

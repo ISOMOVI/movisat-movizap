@@ -190,19 +190,23 @@ class TestOFormulario:
                 ORDER BY ordem, id""")
         # 🔵 27/11, DEPOIS DO MOCKUP: ele pediu o valor estimado, e **só o
         # campo** -- o painel não soma nem ordena por ele (migração 123).
-        assert [c["nome"] for c in campos] == ["SUGESTAO", "VALOR", "ANEXO",
+        # 🆕 16/12 (migrações 155 e 156): entrou o item do inventário, logo depois da
+        # Justificativa na TELA; a chave é longa de propósito (fica depois de
+        # CONTACT_NAME na ordem do jsonb e não entra no resumo do card).
+        assert [c["nome"] for c in campos] == ["SUGESTAO", "ITEM_DO_INVENTARIO", "VALOR", "ANEXO",
                                                "CONTACT_NAME"]
-        assert [c["rotulo"] for c in campos] == ["Justificativa",
+        assert [c["rotulo"] for c in campos] == ["Justificativa", "Item do inventário",
                                                  "Valor estimado", "Anexo",
                                                  "Solicitante"]
+        assert len("ITEM_DO_INVENTARIO") > len("CONTACT_NAME")
         # ⚠️ `string`, NÃO `double`: o `double` da casa é CNPJ, CPF, RG e
         # quantidade, e valida como número -- *"R$ 184,00"* seria recusado.
-        assert [c["tipo"] for c in campos] == ["text", "string", "file",
+        assert [c["tipo"] for c in campos] == ["text", "list", "string", "file",
                                                "string"]
         # ⚠️ O valor NÃO é obrigatório: quem pede nem sempre sabe o preço, e
         # campo obrigatório que ninguém consegue preencher vira número
         # inventado -- pior que vazio, porque tem cara de dado.
-        assert [c["obrigatorio"] for c in campos] == [True, False, False, True]
+        assert [c["obrigatorio"] for c in campos] == [True, False, False, False, True]
         # 🚨 E A ORDEM DAS CHAVES É O QUE DECIDE O RESUMO, não a coluna
         # `ordem`: `valores` é `jsonb` e ordena por TAMANHO de chave.
         # `VALOR` (5) < `SUGESTAO` (8) < `CONTACT_NAME` (12), então o resumo

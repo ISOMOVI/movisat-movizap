@@ -119,13 +119,17 @@ def _card(etapa="Comprado", codigo="PNL_1.7"):
 @pytest.fixture
 def fpsl(monkeypatch):
     """O Financeiro fingido: guarda o que recebeu e responde o que o teste mandar."""
-    estado = {"chamadas": [], "gasto": Resp(200, {"id": 4321})}
+    estado = {"chamadas": [], "gasto": Resp(200, {"id": 4321}), "lista": [], "lista_resp": None}
 
     def falso(usuario, metodo, caminho, corpo=None):
         estado["chamadas"].append((metodo, caminho, corpo))
         if caminho == "gastos/categorias":
             return Resp(200, {"categorias": ["Equipamentos e rastreadores", "Outros"], "centros_custo": ["Operação"],
                               "formas_pagamento": ["PIX"]})
+        if metodo == "GET" and caminho == "gastos":
+            # 16/12: a listagem do Financeiro, no formato real de `listar_gastos` do FPSL.
+            return estado["lista_resp"] or Resp(200, {"gastos": estado["lista"], "total_centavos": 0,
+                                                    "total": "0,00", "por_categoria": []})
         if callable(estado["gasto"]):
             return estado["gasto"]()
         return estado["gasto"]
@@ -237,7 +241,8 @@ def teste_a_observacao_do_card_traz_compra_item_e_gasto(cliente, cab, fpsl, item
         card = _card()
         banco.executar("UPDATE pipeline_card SET solicitacao_id = %s WHERE id = %s", (sol, card))
         d = cliente.get(f"/api/paineis/compras/card/{card}/compra", headers=cab).json()
-        assert d["pedido"] == {"justificativa": MARCA + " pedido", "valor_estimado": "R$ 1.300,00", "solicitante": "Teste"}
+        assert d["pedido"] == {"justificativa": MARCA + " pedido", "valor_estimado": "R$ 1.300,00", "solicitante": "Teste",
+                               "item_codigo": ""}   # 16/12: o pedido passou a dizer o item (vazio quando não escolheu)
         c = _registrar(cliente, cab, card, item_id=item["id"]).json()
         obs = banco.varios("SELECT texto FROM os_observacao WHERE solicitacao_id = %s", (sol,))
         assert len(obs) == 1
@@ -343,3 +348,155 @@ def teste_no_app_de_verdade_as_rotas_vem_antes_do_curinga():
     for p in ("/api/paineis/compras/card/{card_id}/compra", BASE, BASE + "/{compra_id}", BASE + "/{compra_id}/comprovante",
               BASE + "/{compra_id}/receber", BASE + "/{compra_id}/gasto", BASE + "/{compra_id}/anular"):
         assert p in caminhos and caminhos.index(p) < spa, p
+
+
+# ── 16/12: CHAVE CONTRA GASTO EM DOBRO ────────────────────────────────────
+# 🔵 Dele, 15/12 e 16/12: "ok" para a chave contra gasto em dobro.
+# O caso: o Financeiro GRAVOU o gasto e a resposta se perdeu (rede, tempo). A compra fica
+# "não lançado" e o "Tentar o gasto de novo" lançaria o SEGUNDO gasto da mesma compra.
+# A chave: antes de tentar de novo, procurar no Financeiro o gasto com a marca da compra.
+def _gasto_do_financeiro(compra_id, gid=555, **mais):
+    """Uma linha de `GET gastos` no formato real do FPSL (`_gasto`)."""
+    return {"id": gid, "data": HOJE, "descricao": f"Compra #{compra_id}: x", "valor_centavos": 123456, "valor": "1.234,56",
+            "categoria": "Equipamentos e rastreadores", "centro_custo": "Operação", "fornecedor": "Fornecedor X",
+            "observacao": f"MoviZap · compra #{compra_id} · card #1 · 10 un", "anulado_em": None, "anulado": False, **mais}
+
+
+def _compra_com_gasto_que_caiu(cliente, cab, fpsl, item):
+    def cai():
+        raise RuntimeError("a resposta se perdeu")
+    fpsl["gasto"] = cai
+    r = _registrar(cliente, cab, _card(), item_id=item["id"])
+    assert r.status_code == 201 and r.json()["gasto_id"] is None, r.text
+    assert not [c for c in fpsl["chamadas"] if c[0] == "GET" and c[1] == "gastos"], "na 1ª tentativa não há o que conferir"
+    fpsl["gasto"] = Resp(200, {"id": 777})
+    return r.json()
+
+
+def teste_gasto_que_ja_existe_no_financeiro_e_adotado_e_nao_sai_outro(cliente, cab, fpsl, item):
+    c = _compra_com_gasto_que_caiu(cliente, cab, fpsl, item)
+    fpsl["lista"] = [_gasto_do_financeiro(c["id"] + 1000000, gid=554), _gasto_do_financeiro(c["id"], gid=555)]
+    t = cliente.post(f"{BASE}/{c['id']}/gasto", headers=cab)
+    assert t.status_code == 200 and t.json()["gasto_id"] == 555 and t.json()["gasto_erro"] is None, t.text
+    assert len(_gastos(fpsl)) == 1, "o gasto já existia: não sai um segundo pedido de lançamento"
+
+
+def teste_marca_de_outra_compra_ou_gasto_anulado_nao_valem(cliente, cab, fpsl, item):
+    c = _compra_com_gasto_que_caiu(cliente, cab, fpsl, item)
+    fpsl["lista"] = [_gasto_do_financeiro(int(str(c["id"]) + "9"), gid=600),            # compra #129 não é a #12
+                     _gasto_do_financeiro(c["id"], gid=601, anulado_em="2026-12-16T10:00:00", anulado=True),
+                     {**_gasto_do_financeiro(c["id"], gid=602), "observacao": None}]
+    t = cliente.post(f"{BASE}/{c['id']}/gasto", headers=cab)
+    assert t.status_code == 200 and t.json()["gasto_id"] == 777, t.text
+    assert len(_gastos(fpsl)) == 2
+
+
+@pytest.mark.parametrize("resposta", [Resp(500, None), Resp(200, {"ok": True}), Resp(200, None)])
+def teste_sem_conseguir_conferir_nao_lanca(cliente, cab, fpsl, item, resposta):
+    c = _compra_com_gasto_que_caiu(cliente, cab, fpsl, item)
+    fpsl["lista_resp"] = resposta
+    t = cliente.post(f"{BASE}/{c['id']}/gasto", headers=cab)
+    assert t.status_code == 200 and t.json()["gasto_id"] is None, t.text
+    assert "conferir" in t.json()["gasto_erro"]
+    assert len(_gastos(fpsl)) == 1, "sem saber se o gasto existe, não se lança outro"
+    # o Financeiro volta a responder a listagem: aí sim lança
+    fpsl["lista_resp"] = None
+    t = cliente.post(f"{BASE}/{c['id']}/gasto", headers=cab)
+    assert t.status_code == 200 and t.json()["gasto_id"] == 777 and len(_gastos(fpsl)) == 2
+
+
+# ── 16/12: "NOVA COMPRA" DIRETO PELO ESTOQUE (sem card) ───────────────────
+# 🔵 Dele, 15/12 e 16/12: "Nova compra" direto pelo Estoque -- "ok"/"sim".
+def _nova(cliente, cab, arquivo=True, **campos):
+    dados = {"descricao": MARCA + " compra avulsa", "fornecedor": "Fornecedor Y", "quantidade": "3",
+             "valor_total_centavos": "45000", "data": HOJE, "categoria": "Equipamentos e rastreadores",
+             "centro_custo": "Operação", "forma_pagamento": "PIX", **{k: str(v) for k, v in campos.items()}}
+    files = {"comprovante": ("recibo.pdf", b"%PDF-1.4 teste", "application/pdf")} if arquivo else None
+    return cliente.post(BASE, data=dados, files=files, headers=cab)
+
+
+def teste_nova_compra_pede_login_e_a_tela(cliente):
+    assert cliente.get(BASE + "/nova").status_code == 401
+    assert cliente.post(BASE, data={}).status_code == 401
+
+
+def teste_a_rota_nova_nao_e_engolida_pela_rota_do_numero():
+    caminhos = [getattr(r, "path", None) for r in main.app.routes]
+    assert caminhos.index(BASE + "/nova") < caminhos.index(BASE + "/{compra_id}") < caminhos.index(SPA)
+
+
+def teste_o_passo_a_passo_da_nova_compra_traz_itens_e_listas(cliente, cab, fpsl, item):
+    r = cliente.get(BASE + "/nova", headers=cab)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["card_id"] is None and d["compra"] is None and d["pedido"] == {}
+    assert item["id"] in [i["id"] for i in d["itens"]]
+    assert d["opcoes"]["categorias"] and d["opcoes"]["centros_custo"]
+
+
+def teste_nova_compra_grava_sem_card_lanca_o_gasto_e_recebe(cliente, cab, fpsl, item):
+    r = _nova(cliente, cab, item_id=item["id"])
+    assert r.status_code == 201, r.text
+    c = r.json()
+    assert c["card_id"] is None and c["solicitacao_id"] is None and c["item_id"] == item["id"]
+    assert c["gasto_id"] == 4321 and c["situacao"] == "a_receber"
+    corpo = _gastos(fpsl)[0][2]
+    assert f"compra #{c['id']}" in corpo["observacao"] and "card #" not in corpo["observacao"]
+    assert c["id"] in [x["id"] for x in cliente.get(BASE, headers=cab).json()["compras"]]
+    antes = inv.obter(item["id"])["saldos"]["novo"]
+    rec = cliente.post(f"{BASE}/{c['id']}/receber", json={"estado": "novo"}, headers=cab)
+    assert rec.status_code == 200 and inv.obter(item["id"])["saldos"]["novo"] == antes + 3
+
+
+def teste_a_mesma_nova_compra_duas_vezes_seguidas_e_recusada(cliente, cab, fpsl, item):
+    a = _nova(cliente, cab, item_id=item["id"], descricao=MARCA + " duplo clique")
+    assert a.status_code == 201, a.text
+    b = _nova(cliente, cab, item_id=item["id"], descricao=MARCA + " duplo clique")
+    assert b.status_code == 409 and f"#{a.json()['id']}" in b.json()["detail"], b.text
+    assert banco.um("SELECT count(*) n FROM estoque_compra WHERE descricao = %s", (MARCA + " duplo clique",))["n"] == 1
+    assert len(_gastos(fpsl)) == 1, "a repetida não lança gasto"
+    # outra compra de verdade (valor diferente) passa
+    assert _nova(cliente, cab, item_id=item["id"], descricao=MARCA + " duplo clique", valor_total_centavos="45001").status_code == 201
+
+
+def teste_nova_compra_sem_comprovante_ou_sem_valor_nao_grava(cliente, cab, fpsl):
+    antes = banco.um("SELECT count(*) n FROM estoque_compra")["n"]
+    assert _nova(cliente, cab, arquivo=False, descricao=MARCA + " sem nota").status_code == 400
+    assert _nova(cliente, cab, descricao=MARCA + " sem valor", valor_total_centavos="0").status_code == 400
+    assert banco.um("SELECT count(*) n FROM estoque_compra")["n"] == antes
+
+
+# ── 16/12: o campo "Item do inventário" no formulário de sugestão de compras ──
+def teste_o_formulario_de_sugestao_tem_o_item_do_inventario_lido_na_hora(item):
+    from movizap import formularios
+    d = formularios.definicao("compras")
+    campo = [c for c in d["campos"] if c["nome"] == "ITEM_DO_INVENTARIO"]
+    assert len(campo) == 1, "o campo do item não existe no formulário compras"
+    campo = campo[0]
+    assert campo["tipo"] == "list" and campo["fonte"] == "estoque_itens" and campo["obrigatorio"] is False
+    assert [c["nome"] for c in d["campos"]][:2] == ["SUGESTAO", "ITEM_DO_INVENTARIO"]
+    # 🚨 A chave fica DEPOIS de CONTACT_NAME na ordem do jsonb (por tamanho): o resumo do card não muda.
+    from movizap.paineis import _resumo
+    com = {"SUGESTAO": "Cabo de rede", "VALOR": "R$ 184,00", "CONTACT_NAME": "Fulano", "ITEM_DO_INVENTARIO": item["codigo"]}
+    sem = {k: v for k, v in com.items() if k != "ITEM_DO_INVENTARIO"}
+    assert _resumo(com) == _resumo(sem)
+    so_texto = {"SUGESTAO": "Cabo de rede", "CONTACT_NAME": "Fulano"}
+    assert _resumo({**so_texto, "ITEM_DO_INVENTARIO": item["codigo"]}) == _resumo(so_texto)
+    ativos = [i for i in inv.listar() if i["ativo"]]
+    assert len(campo["opcoes"]) == len(ativos)
+    minha = [o for o in campo["opcoes"] if o["value"] == item["codigo"]]
+    assert minha == [{"value": item["codigo"], "label": f"{item['codigo']} {item['nome']}"}]
+
+
+def teste_o_card_leva_o_item_do_pedido_para_o_registro(cliente, cab, fpsl, item):
+    form = banco.um("SELECT id FROM formulario WHERE slug = 'compras'")["id"]
+    sol = banco.um("INSERT INTO formulario_solicitacao (formulario_id, valores) VALUES (%s, %s::jsonb) RETURNING id",
+                   (form, json.dumps({"SUGESTAO": MARCA + " pedido com item", "ITEM_DO_INVENTARIO": item["codigo"], "CONTACT_NAME": "Teste"})))["id"]
+    card = _card()
+    banco.executar("UPDATE pipeline_card SET solicitacao_id = %s WHERE id = %s", (sol, card))
+    try:
+        d = cliente.get(f"/api/paineis/compras/card/{card}/compra", headers=cab).json()
+        assert d["pedido"]["item_codigo"] == item["codigo"]
+    finally:
+        banco.executar("DELETE FROM pipeline_card WHERE id = %s", (card,))
+        banco.executar("DELETE FROM formulario_solicitacao WHERE id = %s", (sol,))

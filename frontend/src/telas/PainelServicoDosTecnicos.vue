@@ -60,6 +60,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ErroDeApi } from '../api/cliente.js'
 import { baixarArquivo } from '../util/baixar.js'
 import CabecalhoDoPainel from '../componentes/CabecalhoDoPainel.vue'
+import PagamentoTecnicos from '../componentes/PagamentoTecnicos.vue'
+import HistoricoDoPainel from '../componentes/HistoricoDoPainel.vue'
+import ServicosSemPedido from '../componentes/ServicosSemPedido.vue'
 import BarraDeRolagem from '../componentes/BarraDeRolagem.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
 import { sessao } from '../estado/sessao.js'
@@ -113,6 +116,8 @@ const inputDoAnexo = ref(null)
 const previa = ref(null)
 
 const TITULOS = {
+  /* 🔵 16/12, dele: a coluna do Financeiro veio para cá, e é a primeira (migração 157). */
+  pagamento_tecnicos: 'Pagamento técnicos',
   movimentacao: 'Movimentação',
   preparacao: 'Preparação',
   validacao: 'Validação',
@@ -380,6 +385,7 @@ const tituloDoPainel = 'Financeiro'
 const desdeDoQuadro = computed(() => quadro.value?.desde || '')
 const escondidosPelaData = computed(
   () => Number(quadro.value?.escondidos_pela_data) || 0)
+const semAprovacao = computed(() => Number(quadro.value?.sem_aprovacao) || 0)
 
 /* 🚨 QUANDO O QUADRO FOI VARRIDO — `M12`, e é o par da linha do corte.
    Dizer "a partir de 16/11" sem dizer **quando se olhou** deixa um quadro de
@@ -1197,7 +1203,27 @@ const temas = computed(() => {
   ]
 })
 
+/* 🔵 16/12, dele: *"A melhoria de deixar as colunas 'fechadas' em caso de card zerado, ficou boa,
+   aplique em todas e incorpore no padrão das abas"*. A MESMA regra da Operação e do `PainelAba.vue`
+   (15/12): coluna SEM card é uma faixa estreita, com o nome na vertical e o zero; o clique no título
+   alarga e estreita. ⚠️ A PRIMEIRA coluna é a fila de trabalho: nunca vira faixa.
+   Trava do padrão: `colunas_estreitas_1612.teste.js` (vale para toda tela com `painel__quadro`). */
+const alargadas = ref({})
+function vazia(coluna) {
+  /* ⚠️ Vale o total do servidor OU os cards que vieram: coluna com card nunca é faixa, mesmo se o
+     total faltar na resposta (a faixa esconderia o corpo, e com ele os gestos do card). */
+  return !coluna.total && !(coluna.cards || []).length
+}
+function estreita(coluna) {
+  if ((quadro.value?.colunas || [])[0] === coluna) return false
+  return vazia(coluna) && !alargadas.value[coluna.chave]
+}
 function alternarColuna(coluna) {
+  if (vazia(coluna) && (quadro.value?.colunas || [])[0] !== coluna) {
+    alargadas.value[coluna.chave] = !alargadas.value[coluna.chave]
+    abertas.value[coluna.chave] = true
+    return
+  }
   abertas.value[coluna.chave] = !abertas.value[coluna.chave]
 }
 
@@ -1246,9 +1272,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
       <!-- 🚨 O TEXTO NÃO SE PERDE, ELE SE RECOLHE: o balão abre no hover
            **e** no foco, então quem usa teclado também o lê. -->
       <template #ajuda>
-        Fecha o pagamento dos técnicos: a varredura das <strong>05:10</strong>
-        traz a OS com valor de serviço ou km, o card anda pelas cinco colunas
-        e o arquivo do Procfy sai da Validação.
+        Fecha o pagamento dos técnicos: o pedido do técnico chega em
+        <strong>Pagamento técnicos</strong>; aprovado, o serviço entra na Movimentação
+        (a varredura das <strong>05:10</strong> traz a OS com valor de serviço ou km),
+        segue pelas colunas e o arquivo do Procfy sai da Validação.
         <strong>Só aparece serviço de {{ dataCurta(desdeDoQuadro) }} em
         diante</strong>, e o que é anterior segue no banco.
       </template>
@@ -1285,6 +1312,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <span class="pilula pilula--valor">{{ moeda(totalAPagar) }}</span>
       </template>
       <template #acoes>
+        <!-- 🆕 16/12, dele: o histórico de alterações, em ícone discreto, nas duas abas do Financeiro. -->
+        <HistoricoDoPainel codigo="PNL_1.6" />
         <button class="botao" type="button" @click="varrer">
           <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
           Buscar serviços
@@ -1327,6 +1356,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
           &middot; {{ escondidosPelaData }}
           {{ escondidosPelaData === 1 ? 'artefato anterior' : 'artefatos anteriores' }}
           fora de vista (seguem no banco)
+        </template>
+        <!-- 🆕 16/12: a Movimentação só traz serviço de pedido aprovado; o resto é CONTADO aqui. -->
+        <template v-if="semAprovacao">
+          &middot; <span data-e="sem-aprovacao">{{ semAprovacao }}
+          {{ semAprovacao === 1 ? 'serviço' : 'serviços' }} sem pedido aprovado, fora da Movimentação</span>
+          <!-- 🆕 16/12, dele: um ícone para VER esses serviços (não se perdem), sem virar o foco. -->
+          <ServicosSemPedido :lista="quadro.sem_aprovacao_lista || []" />
         </template>
         <!-- 🚨 `M12`: o quadro diz QUANDO olhou. A varredura roda às 05:10 e,
              sem esta parte, quadro de seis dias atrás tem cara de quadro de
@@ -1389,12 +1425,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
       <RolagemDaBorda :rolo="rolo" rotulo="quadro" />
       <div ref="rolo" class="painel__quadro">
         <div v-for="(coluna, indice) in quadro.colunas" :key="coluna.chave"
-             class="coluna" :class="{ 'coluna--vazia': !coluna.total }"
+             class="coluna"
+             :class="{ 'coluna--estreita': estreita(coluna),
+                       'coluna--fila': coluna.chave === 'pagamento_tecnicos',
+                       'coluna--vazia': !coluna.total }"
              :style="{ borderTopColor: corDaColuna(indice) }"
              :aria-label="TITULOS[coluna.chave] || coluna.chave">
           <h2 class="coluna__titulo">
             <button class="coluna__botao" type="button"
-                    :aria-expanded="abertas[coluna.chave] ? 'true' : 'false'"
+                    :aria-expanded="(estreita(coluna) ? false : abertas[coluna.chave]) ? 'true' : 'false'"
+                    :title="estreita(coluna) ? (TITULOS[coluna.chave] || coluna.chave) : null"
                     @click="alternarColuna(coluna)">
               <span class="coluna__nome">
                 {{ TITULOS[coluna.chave] || coluna.chave }}
@@ -1406,7 +1446,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
             </button>
           </h2>
 
-          <div v-if="abertas[coluna.chave]" class="coluna__corpo">
+          <div v-if="abertas[coluna.chave] && !estreita(coluna)" class="coluna__corpo">
+            <!-- 🆕 16/12 (dele): os pedidos do formulário, agrupados por técnico e sexta de
+                 pagamento. Aprovar aqui é o que leva o serviço para a Movimentação: por isso o
+                 `mudou` relê o quadro. -->
+            <PagamentoTecnicos v-if="coluna.chave === 'pagamento_tecnicos'" @mudou="carregar" />
             <!-- ================= COLUNA 1 — Movimentação ================= -->
             <template v-if="coluna.chave === 'movimentacao'">
               <!-- 🔵 23/11, dele: *"o card fechado só com resumo, dados e
@@ -1562,6 +1606,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
           <span v-if="colunaAberta !== 'movimentacao'" class="apagado">
             &middot; lote {{ cardAberto.lote_id }}
           </span>
+          <!-- 🆕 16/12, dele: o histórico de alterações DESTE card (os serviços dele e o lote), em toda etapa. -->
+          <HistoricoDoPainel codigo="PNL_1.6" :artefatos="(cardAberto.artefatos || []).map((a) => a.id)"
+                             :nome="cardAberto.tecnico_nome || ''" />
         </h3>
 
         <!-- ================= COLUNA 1 — Movimentação ================= -->
@@ -1623,7 +1670,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                          @change="definirFiltro(cardAberto, 'ate', $event.target.value)" />
                 </label>
                 <button v-if="filtroDo(cardAberto).de || filtroDo(cardAberto).ate"
-                        class="botao botao--fantasma" type="button"
+                        class="botao botao--contorno" type="button"
                         @click="limparFiltro(cardAberto)">
                   <i class="bi bi-x-lg" aria-hidden="true"></i>
                   Limpar o filtro
@@ -1831,7 +1878,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                         Concordo, preparar
                         ({{ avisoPreparar.ids.length - avisoPreparar.tirar.length }})
                       </button>
-                      <button class="botao botao--fantasma" type="button"
+                      <button class="botao botao--contorno" type="button"
                               @click="avisoPreparar = null">Voltar</button>
                     </div>
                   </div>
@@ -1904,7 +1951,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                       Só os artefatos marcados vão para a Preparação.
                     </span>
                     <div class="modal__acoes">
-                      <button class="botao botao--fantasma" type="button"
+                      <button class="botao botao--contorno" type="button"
                               @click="fecharCardDoTecnico">Fechar</button>
                     </div>
                   </div>
@@ -1988,7 +2035,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                              dispara os webhooks deles e manda push para o
                              técnico. -->
                         <button v-if="colunaAberta === 'validacao'"
-                                class="botao botao--fantasma"
+                                class="botao botao--contorno"
                                 type="button" @click="abrirDatascope(a)">
                           <i class="bi bi-pencil-square" aria-hidden="true"></i>
                           Corrigir situação no DataScope
@@ -2167,7 +2214,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                       cada artefato.
                     </span>
                     <div class="modal__acoes">
-                      <button class="botao botao--fantasma" type="button"
+                      <button class="botao botao--contorno" type="button"
                               @click="fecharCardDoTecnico">Fechar</button>
                     </div>
                   </div>
@@ -2209,7 +2256,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
           </li>
         </ul>
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button"
+          <button class="botao botao--contorno" type="button"
                   @click="conferindo = null">Fechar</button>
           <!-- 🔵 *"irá mover o card somente com os cientes de situação e não
                negados para a próxima coluna"*. -->
@@ -2247,7 +2294,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <input v-model="justificativa" class="campo" maxlength="400"
                placeholder="ex.: OS ainda em Agendar serviço" />
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button"
+          <button class="botao botao--contorno" type="button"
                   @click="devolvendo = null">Cancelar</button>
           <button class="botao" type="button" :disabled="!justificativa.trim()"
                   @click="devolver">Remover</button>
@@ -2279,7 +2326,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         <input v-model="justificativa" class="campo" maxlength="400"
                placeholder="ex.: lote montado com o técnico errado" />
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button"
+          <button class="botao botao--contorno" type="button"
                   @click="devolvendoLote = null">Cancelar</button>
           <button class="botao" type="button" :disabled="!justificativa.trim()"
                   @click="devolverLote">Excluir o card</button>
@@ -2382,7 +2429,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
             artefato fica parado na Validação quando o arquivo for montado.
           </span>
           <div class="modal__acoes">
-            <button class="botao botao--fantasma" type="button"
+            <button class="botao botao--contorno" type="button"
                     @click="comprovando = null">Cancelar</button>
             <button class="botao" type="button" :disabled="!comprovantePodeSalvar"
                     @click="salvarComprovante">Salvar</button>
@@ -2429,7 +2476,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         </div>
 
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button"
+          <button class="botao botao--contorno" type="button"
                   @click="previa = null">Fechar</button>
           <button v-if="previa.card && previa.card.coluna === 'validacao'"
                   class="botao" type="button"
@@ -2486,7 +2533,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         </div>
 
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button"
+          <button class="botao botao--contorno" type="button"
                   @click="osAberta = null">Fechar</button>
         </div>
       </div>
@@ -2537,7 +2584,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
             </button>
           </div>
           <div class="modal__acoes">
-            <button class="botao botao--fantasma" type="button"
+            <button class="botao botao--contorno" type="button"
                     @click="fecharDatascope">Fechar</button>
           </div>
         </div>
@@ -2750,6 +2797,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   padding: var(--e-3);
 }
 .coluna--vazia { opacity: .8; }
+/* 🔵 16/12, dele: *"Largura, sim ajuste de volta"*. 📏 A Movimentação media 1.175 px: a linha dos nomes
+   provisórios (`white-space: nowrap`) esticava a coluna, porque item de flex não encolhe abaixo do conteúdo.
+   Com `min-width: 0` a coluna fica nos 360 px das outras e a linha corta com reticências (o `title` tem tudo).
+   ⚠️ Menos a 1ª coluna (a fila dos pedidos), que mantém a largura do conteúdo dela. */
+.coluna:not(.coluna--fila) { min-width: 0; }
+/* A fila de trabalho (a 1ª coluna): o azul do padrão dos painéis. */
+.coluna--fila { background: var(--acento-suave); border-color: var(--acento-borda); opacity: 1; }
+/* 🔵 16/12: a coluna SEM card é uma faixa estreita -- nome na vertical e o zero (padrão das abas). */
+.coluna--estreita { flex: 0 0 52px; padding: var(--e-2) var(--e-1); min-height: 200px; }
+.coluna--estreita .coluna__botao {
+  flex-direction: column-reverse; justify-content: flex-end; align-items: center;
+  gap: var(--e-2); padding: 0;
+}
+.coluna--estreita .coluna__nome {
+  writing-mode: vertical-rl; white-space: nowrap;
+  max-height: 240px; overflow: hidden; text-overflow: ellipsis;
+  font-weight: var(--peso-normal); color: var(--texto-fraco);
+}
 .coluna__titulo { margin: 0; font-size: var(--txt-sm); }
 .coluna__botao {
   width: 100%; display: flex; align-items: center;
@@ -2908,9 +2973,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
    `cursor` padrão do navegador. Sem este bloco o card perderia a cara que
    tinha e ficaria centralizado, com fonte de sistema -- e nenhum teste de
    jsdom veria, porque o jsdom não faz layout. */
+/* 🚨 16/12, medido no Chromium: esta regra vinha DEPOIS da `.card__abrir` e apagava a borda, o respiro e o
+   fundo do card (`border: 0; padding: 0; background: none`) -- o card fechado ficava sem cara de card, com o
+   texto encostado na coluna. Ela só acerta o que é de BOTÃO (fonte, cor, cursor); a caixa é da `.card__abrir`. */
 .card__abrir--botao {
   width: 100%; text-align: left; font: inherit; color: inherit;
-  background: none; border: 0; padding: 0; margin: 0; cursor: pointer;
+  margin: 0; cursor: pointer;
 }
 /* 🚨 **NÃO SE DECLARA `:focus-visible` AQUI.** O `estilo/base.css:55` já o faz
    para TODO elemento focável, com `outline: none` e `box-shadow: var(--foco)`.
@@ -3045,6 +3113,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
 .card__nomes {
   font-size: var(--txt-xs); color: var(--texto-fraco);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; max-width: 100%;
 }
 .card__pe {
   display: flex; justify-content: space-between; gap: var(--e-2); width: 100%;
@@ -3063,12 +3132,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
 /* O rodapé de ação FIXO: o que está marcado, quanto soma, e as ações. */
 .acoes--rodape {
   position: sticky; bottom: 0; z-index: 1;
-  flex-direction: row; flex-wrap: wrap; align-items: flex-start;
+  /* 16/12: `stretch`, e os grupos em coluna -- "Marcar todos" media 60 px ao lado de "Preparar" com 78. */
+  flex-direction: row; flex-wrap: wrap; align-items: stretch;
   padding: var(--e-3) 0 var(--e-1);
   background: var(--superficie);
   border-top: var(--borda-fina) solid var(--borda);
 }
-.acoes--rodape .acoes__grupo { flex: 1 1 260px; }
+.acoes--rodape .acoes__grupo { flex: 1 1 260px; display: flex; flex-direction: column; }
+.acoes--rodape .acoes__grade { flex: 1 1 auto; }
 .acoes__conta {
   flex-basis: 100%; margin: 0;
   font-size: var(--txt-sm); color: var(--texto);

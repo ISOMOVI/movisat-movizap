@@ -85,6 +85,38 @@ def listar(incluir_anuladas: bool = False, usuario: dict = Depends(auth.requer_t
             "estados": [{"estado": e, "rotulo": r} for e, r, _ in inv.ESTADOS]}
 
 
+# 🆕 16/12: "Nova compra" direto pelo Estoque. 🚨 ANTES da rota do número: `/nova` não é número,
+# e depois dela viraria 422.
+@router.get(BASE + "/nova")
+async def dados_da_nova_compra(usuario: dict = Depends(auth.requer_tela(TELA))):
+    try:
+        return await run_in_threadpool(compras.dados_para_nova, usuario)
+    except Exception as e:  # noqa: BLE001
+        _traduzir(e)
+
+
+@router.post(BASE, status_code=201)
+async def nova_compra(descricao: str = Form(""), fornecedor: str = Form(""),
+                      quantidade: str = Form(""), valor_total_centavos: str = Form(""),
+                      data: str = Form(""), categoria: str = Form(""),
+                      centro_custo: str = Form(""), forma_pagamento: str = Form(""),
+                      item_id: str = Form(""),
+                      comprovante: UploadFile | None = File(None),
+                      usuario: dict = Depends(auth.requer_tela(TELA))):
+    """Grava a compra sem card (com o comprovante) e lança o gasto no Financeiro."""
+    dados = await comprovante.read() if comprovante is not None else None
+    campos = {"descricao": descricao, "fornecedor": fornecedor, "quantidade": quantidade,
+              "valor_total_centavos": valor_total_centavos, "data": data, "categoria": categoria,
+              "centro_custo": centro_custo, "forma_pagamento": forma_pagamento, "item_id": item_id}
+    try:
+        return await run_in_threadpool(
+            compras.registrar, None, usuario, campos,
+            comprovante.filename if comprovante is not None else None, dados,
+            comprovante.content_type if comprovante is not None else None)
+    except Exception as e:  # noqa: BLE001
+        _traduzir(e)
+
+
 @router.get(BASE + "/{compra_id}")
 def uma(compra_id: int, usuario: dict = Depends(auth.requer_tela(TELA))):
     c = compras.obter(compra_id)

@@ -251,7 +251,10 @@ describe('o rodapé numa faixa só', () => {
     const tela = await abrirATela()
     const d = await abrirOCardDa(tela, 'Validação')
     const fechar = d.findAll('button').find((b) => b.text() === 'Fechar')
-    expect(fechar.classes()).toContain('botao--fantasma')
+    /* 🔵 16/12, dele: *"botões ... sem bordas"* nesta aba. O Fechar ganhou a borda de contorno; a regra de 25/11
+       continua: ele não é o botão mais forte do card (nem primário, nem o botão cheio). */
+    expect(fechar.classes()).toContain('botao--contorno')
+    expect(fechar.classes()).not.toContain('botao--primario')
   })
 
   it('o rodapé diz a regra do lote, não só os botões', async () => {

@@ -188,6 +188,8 @@ def test_erp_mudo_nao_derruba_e_diz():
 
 
 # --------------------------------------------- o aviso do Preparar (8)
+# 🔵 16/12 (dele): *"só as aprovadas seguem"*. A conferência do Preparar deixou de só listar: serviço sem pedido
+# aprovado é TRAVA (o nome do teste ficou; a regra de 10/12, "nada é barrado", foi trocada por ele).
 def test_previa_do_preparar_lista_o_que_vai_sem_acordo_e_nao_barra():
     r = montar([sol(1, 9, "Franck", "S", cpf=CPF_FRANCK, orc=[7], os_=[17153], valor="271,00"),
                 sol(2, 9, "Franck", "S", cpf=CPF_FRANCK, os_=[17154], valor="999,00")],
@@ -201,8 +203,9 @@ def test_previa_do_preparar_lista_o_que_vai_sem_acordo_e_nao_barra():
     v = pt.previa_do_preparar([78, 79, 80, 81], artefatos_por_id=por_id, pedidos=pedidos)
     assert v["sem_pendencia"] == [78]
     texto = {x["numero_os"]: x["texto"] for x in v["pendencias"]}
-    assert texto[17155] == "o técnico não pediu o pagamento desta OS"
-    assert texto[17154].startswith("pedido #2: pedido R$ 999,00, ERP R$ 50,00")
+    assert texto[17155] == "sem pedido aprovado: o técnico não pediu o pagamento desta OS"
+    assert texto[17154] == "pedido #2 ainda sem pedido aprovado na coluna Pagamento técnicos"
+    assert all(x.get("trava") for x in v["pendencias"]), "nada sem pedido aprovado entra no lote"
     assert texto[17196] == "sem técnico identificado: não gera pagamento"
 
 

@@ -233,6 +233,19 @@ def teste_DADO_FALTANDO_numa_OS_barra_a_mensagem_e_diz_qual(monkeypatch):
     assert str(OS[1]) in aviso["motivo"]
 
 
+def teste_DADO_FALTANDO_no_grupo_DIZ_A_CAUSA_de_cada_OS(monkeypatch):
+    """🆕 16/12 (dele: *"informar já na mensagem do erro"*): o aviso do grupo diz a
+    causa como o do card sozinho, por OS, e só da OS que tem o dado vazio."""
+    _borda(monkeypatch, sem_termo={OS[1]})
+    _etapa("Termo {{Termo}}:\n{{Grupo: OS e placas}}")
+    from movizap import mover_grupo
+    for motivo in (mover_grupo.previa(OS[:2], ETAPA)["grupos"][0]["motivo"],
+                   mover_grupo.mover(_cards(OS[:2]), ETAPA, None, avisar=True)["avisos"][0]["motivo"]):
+        assert f"OS {OS[1]}: A descrição da OS não traz o termo" in motivo
+        assert f"OS {OS[0]}:" not in motivo          # a que tem o termo não é citada
+        assert motivo.rstrip().endswith("pela conversa.")
+
+
 def teste_WHATSAPP_CAI_solta_a_reserva_e_PARA_os_envios_seguintes(monkeypatch):
     chamado = _borda(monkeypatch, whatsapp_cai=True, telefone={OS[2]: TEL_B})
     _etapa()

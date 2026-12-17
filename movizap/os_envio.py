@@ -213,6 +213,48 @@ def numero_e164(bruto) -> str:
     return d if 12 <= len(d) <= 13 else ""
 
 
+# ── 16/12/2026: o erro de envio segue as regras do "Não enviei" dos cards ──
+# 🔵 Dele: *"OS num arquivo e checklist no outro, se der erro de envio, mesmas regras dos disparos
+# de cards para o operador"*. É a MESMA régua (`disparo_etapa._falha_envio`): a causa, quem resolve
+# (operador ou Iago), como resolver; o que é do Iago ele recebe na hora (um por causa por hora).
+class NaoEnviei(Recusa):
+    """O envio não saiu. A frase é a do "Não enviei"; `falha` leva os campos (causa, quem_resolve, como)."""
+
+    def __init__(self, falha: dict):
+        self.falha = falha
+        quem = "Precisa do Iago." if falha.get("quem_resolve") == "iago" else "Você pode resolver."
+        frase = f"Não enviei: {falha['motivo']}. {quem} {falha.get('como') or ''}".strip()
+        if falha.get("iago_avisado"):
+            frase += " O Iago já recebeu este aviso pelo WhatsApp."
+        super().__init__(frase)
+
+
+def _nao_enviei(numero: int, causa: str, motivo: str, como: str | None = None):
+    from . import disparo_etapa
+    falha = disparo_etapa._falha_envio(causa, motivo, como)
+    if falha["quem_resolve"] == "iago":
+        falha["iago_avisado"] = disparo_etapa.avisar_iago(causa, motivo, numero, "envio da OS")
+    raise NaoEnviei(falha)
+
+
+def _mandar_pdf(numero: int, canal: dict, destino: str, dados: bytes, nome: str, legenda: str) -> None:
+    """Um PDF pelo WhatsApp, com UMA tentativa a mais quando o WhatsApp recusa e o canal segue conectado."""
+    from . import disparo_etapa, evolution
+    from .config import settings
+    corpo = base64.b64encode(dados).decode()
+    try:
+        evolution.enviar_midia(settings.evolution_instancia, destino, corpo, "application/pdf", nome, legenda)
+        return
+    except evolution.ErroEvolution as e:
+        nao_tentar = disparo_etapa._pode_tentar_envio_de_novo(canal["id"])
+        if nao_tentar:
+            _nao_enviei(numero, "envio", f"o WhatsApp recusou o envio: {e}", nao_tentar)
+    try:
+        evolution.enviar_midia(settings.evolution_instancia, destino, corpo, "application/pdf", nome, legenda)
+    except evolution.ErroEvolution as e:
+        _nao_enviei(numero, "envio", f"o WhatsApp recusou duas vezes: {e}")
+
+
 def enviar(usuario: dict, numero: int, por: str, atendente_id: int | None) -> dict:
     if por not in ("whatsapp", "email"):
         raise Recusa("Envio desconhecido.")
@@ -229,20 +271,29 @@ def enviar(usuario: dict, numero: int, por: str, atendente_id: int | None) -> di
         from movizap import evolution
         from movizap.config import settings
         destino = numero_e164(o.get("contato_celular") or o.get("contato_telefone"))
+        from . import disparo_etapa
+        como_tel = "Corrija o celular de contato na OS e envie de novo, ou fale com o cliente pela conversa."
         if not destino:
-            raise Recusa("A OS não tem celular de contato válido para o WhatsApp.")
-        try:
-            evolution.enviar_midia(settings.evolution_instancia, destino, base64.b64encode(pdf).decode(), "application/pdf", nome, texto)
-            if ck:
-                evolution.enviar_midia(settings.evolution_instancia, destino, base64.b64encode(ck).decode(), "application/pdf", nome_ck, "Checklist do serviço.")
-        except evolution.ErroEvolution as e:
-            raise Recusa(f"O WhatsApp recusou o envio: {e}")
+            _nao_enviei(numero, "telefone", "a OS não tem celular de contato válido para o WhatsApp", como_tel)
+        canal = disparo_etapa._canal_de_atendimento()
+        if not canal:
+            _nao_enviei(numero, "sem_canal", "sem canal de atendimento conectado")
+        # ⚠️ `None` = o WhatsApp não soube dizer: não barra (a recusa, se vier, é tratada no envio).
+        if evolution.tem_whatsapp(settings.evolution_instancia, "+" + destino) is False:
+            _nao_enviei(numero, "telefone", f"o celular de contato da OS (+{destino}) não tem WhatsApp", como_tel)
+        _mandar_pdf(numero, canal, destino, pdf, nome, texto)
+        if ck:
+            try:
+                _mandar_pdf(numero, canal, destino, ck, nome_ck, "Checklist do serviço.")
+            except NaoEnviei as e:
+                raise NaoEnviei({**e.falha, "motivo": "a OS foi enviada, mas o checklist não: " + e.falha["motivo"]})
         mostrado = "+" + destino
     else:
         from movizap import email_contas, enviar as envio_email
         destino = (o.get("contato_email") or "").strip()
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", destino):
-            raise Recusa("A OS não tem e-mail de contato válido.")
+            _nao_enviei(numero, "email_da_os", "a OS não tem e-mail de contato válido",
+                        "Corrija o e-mail de contato na OS e envie de novo.")
         caixas = (email_contas.abas_do_atendente(atendente_id) or {}).get("caixas") if atendente_id else []
         if not caixas:
             raise Recusa("Você não tem caixa de e-mail conectada no MoviZap para enviar.")
@@ -251,7 +302,8 @@ def enviar(usuario: dict, numero: int, por: str, atendente_id: int | None) -> di
             anexos = [envio_email.guardar_anexo(nome, pdf)["id"]] + ([envio_email.guardar_anexo(nome_ck, ck)["id"]] if ck else [])
             envio_email.enviar(conta_id, destino, f"Ordem de Serviço nº {numero} - Movisat", texto, atendente_id=atendente_id, anexos=anexos)
         except envio_email.EnvioRecusado as e:
-            raise Recusa(str(e))
+            _nao_enviei(numero, "envio_email", str(e).rstrip("."),
+                        "Confira o e-mail de contato na OS e a sua caixa de e-mail conectada, e envie de novo.")
         mostrado = destino
     r = ponte.repassar(usuario, "POST", f"os/{numero}/enviada", "", json.dumps({"por_onde": "WhatsApp" if por == "whatsapp" else "E-mail", "destino": mostrado}).encode(), "application/json")
     return {"ok": True, "destino": mostrado, "registrado": r.status_code == 200, "checklist": bool(ck)}

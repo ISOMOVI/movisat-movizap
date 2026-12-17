@@ -997,3 +997,59 @@ class TestOMoverNaoEnvia:
         """🚨 Deixá-la viva seria deixar o caminho antigo à mão de quem não leu
         esta decisão."""
         assert not hasattr(disparo_etapa, "enviar_da_etapa")
+
+
+# ── 16/12/2026: `TERMO:8943` (dois-pontos, sem espaço) e o erro que diz a causa ──
+# 🔵 Dele: *"arrume ... se não tiver termo descrito ou tiver divergência de campo,
+# informar já na mensagem do erro"*. O caso: OS 17240, MANUTENÇÃO COM TROCA, movida
+# para a 251 às 09:37; a descrição trazia `TERMO:8943`, o leitor só aceitava
+# `TERMO 8943`, o aviso foi barrado por "não tem esse dado" e o cliente não soube.
+DESC_17240 = ("MANUTENÇÃO COM TROCA: QTZ 2C81 | TERMO:8943 | SAIRÁ: 1610035593 (Suntech ST4305) | "
+              "ENTRARÁ: NUMERO DE SERIE (modelo nao localizado) | O.S: 17240")
+
+
+class TestTermoComDoisPontosEOErroQueDizACausa:
+    def test_a_descricao_real_da_17240(self):
+        d = disparo_etapa._da_descricao(DESC_17240)
+        assert d["termo"] == "8943" and d["servico"] == "MANUTENÇÃO COM TROCA" and d["placa"] == "QTZ 2C81"
+
+    @pytest.mark.parametrize("texto,termo", [
+        ("Retirada: BUS 0168 | FIAT | TERMO 8937 | O.S: 17081", "8937"),
+        ("X: A | B | TERMO: 8927 | O.S: 1", "8927"),
+        ("X: A | B | termo:8927", "8927"),
+        ("X: A | B | TERMO : 8927", "8927"),
+        ("Cliente aceitou os TERMOS de uso: A | B", ""),
+        ("X: A | B | TERMO | O.S: 1", ""),
+        ("X: A | B | TERMO: | O.S: 1", ""),
+    ])
+    def test_o_termo_com_espaco_ou_dois_pontos_e_so_ele(self, texto, termo):
+        assert disparo_etapa._da_descricao(texto)["termo"] == termo
+
+    def test_campo_tecnico_no_lugar_do_veiculo_nao_vira_veiculo(self):
+        """🚨 Na 17240 o 2º segmento era `TERMO:8943`: iria ao cliente como veículo."""
+        assert disparo_etapa._da_descricao(DESC_17240)["veiculo"] == ""
+        for seg in ("SAIRÁ: 123 (ST310)", "ENTRARÁ: 9", "O.S: 17240", "TERMO 8943"):
+            assert disparo_etapa._da_descricao(f"X: ABC1D23 | {seg} | Y")["veiculo"] == "", seg
+        assert disparo_etapa._da_descricao("Instalação: ABC1D23 | FIAT UNO | 123 (ST310) | TERMO 9000")["veiculo"] == "FIAT UNO"
+
+    def test_o_erro_diz_que_a_descricao_nao_traz_o_termo(self):
+        frase = disparo_etapa._porque_faltou("MANUTENÇÃO NO LOCAL: ABC1D23 | FIAT UNO | O.S: 17238", ["{{Termo}}"])
+        assert "não traz o termo" in frase and "TERMO 0000" in frase
+
+    def test_o_erro_diz_o_trecho_que_esta_fora_do_formato(self):
+        frase = disparo_etapa._porque_faltou("X: ABC1D23 | FIAT | TERMO nº | O.S: 1", ["{{Termo}}"])
+        assert "fora do formato" in frase and "TERMO nº" in frase
+
+    def test_o_erro_diz_quando_a_descricao_nao_esta_no_formato(self):
+        frase = disparo_etapa._porque_faltou("Cliente pediu visita amanhã", ["{{Serviço Técnico}}", "{{Veículo e Placa}}"])
+        assert "não está no formato" in frase and "Serviço: placa | veículo" in frase
+        assert "sem descrição" in disparo_etapa._porque_faltou("", ["{{Serviço Técnico}}"])
+        assert "sem descrição" in disparo_etapa._porque_faltou(None, ["{{Termo}}"])
+
+    def test_o_erro_diz_o_cabecalho_sem_servico_e_nao_inventa_para_o_resto(self):
+        assert "cabeçalho" in disparo_etapa._porque_faltou(DESC_17240, ["{{Tipo de Solicitação}}"])
+        assert disparo_etapa._porque_faltou(DESC_17240, []) == ""
+        assert disparo_etapa._porque_faltou(DESC_17240, ["{{Nome}}"]) == ""
+
+    def test_o_preparo_e_a_conferencia_previa_usam_a_causa(self):
+        assert "_porque_faltou(" in inspect.getsource(disparo_etapa.preparar_da_etapa)

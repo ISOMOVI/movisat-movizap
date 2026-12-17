@@ -166,6 +166,20 @@ def nome_legivel(rotulo: str, nome_origem: str, usados: set) -> str:
 # ----------------------------------------------------------------------------
 # Leitura da definição
 # ----------------------------------------------------------------------------
+def _opcoes_da_fonte(campos: list[dict]) -> list[dict]:
+    """🆕 16/12: campo `list` com `fonte = 'estoque_itens'` tem as opções LIDAS DO INVENTÁRIO na hora
+    (item ativo; o valor é o CÓDIGO do item, que é o mesmo do catálogo). A coluna `opcoes` desse
+    campo fica vazia no banco: lista copiada envelheceria a cada item novo."""
+    if any(c.get("fonte") == "estoque_itens" for c in campos):
+        from . import estoque_inventario
+        opcoes = [{"value": i["codigo"], "label": f"{i['codigo']} {i['nome']}"}
+                  for i in estoque_inventario.listar() if i["ativo"]]
+        for c in campos:
+            if c.get("fonte") == "estoque_itens":
+                c["opcoes"] = opcoes
+    return campos
+
+
 def definicao(slug: str, so_ativo: bool = True) -> dict:
     """O formulário inteiro: cabeçalho, campos na ordem e regras.
 
@@ -204,6 +218,7 @@ def definicao(slug: str, so_ativo: bool = True) -> dict:
     linha["regras"] = banco.varios(
         """SELECT ordem, logica, lista FROM formulario_regra
             WHERE formulario_id = %s ORDER BY ordem, id""", (linha["id"],))
+    _opcoes_da_fonte(linha["campos"])
     return linha
 
 
@@ -956,9 +971,10 @@ def uma(solicitacao_id: int) -> dict | None:
         return None
 
     campos = banco.varios(
-        """SELECT nome, nosso_nome, rotulo, tipo, ordem, opcoes
+        """SELECT nome, nosso_nome, rotulo, tipo, ordem, opcoes, fonte
              FROM formulario_campo WHERE formulario_id = %s
             ORDER BY ordem, id""", (linha["formulario_id"],))
+    _opcoes_da_fonte(campos)   # 16/12: o rótulo do item do inventário
     por_nome = {c["nome"]: c for c in campos}
 
     respostas = []

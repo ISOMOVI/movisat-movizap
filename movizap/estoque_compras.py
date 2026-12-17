@@ -144,6 +144,15 @@ def card_de_compra(card_id: int) -> dict:
     return card
 
 
+def dados_para_nova(usuario: dict) -> dict:
+    """🆕 16/12: o passo a passo da "Nova compra" direto pelo Estoque (sem card e sem pedido)."""
+    return {"card_id": None, "pedido": {}, "compra": None,
+            "itens": [{"id": i["id"], "codigo": i["codigo"], "nome": i["nome"], "unidade": i["unidade"],
+             "grupo": i["grupo"]} for i in inv.listar() if i["ativo"]],
+            "opcoes": opcoes_do_gasto(usuario),
+            "estados": [{"estado": e, "rotulo": r} for e, r, _ in inv.ESTADOS]}
+
+
 def dados_do_card(card_id: int, usuario: dict) -> dict:
     """O que o passo a passo precisa: o que o pedido já diz, a compra (se houver) e as listas do gasto."""
     card = card_de_compra(card_id)
@@ -153,7 +162,9 @@ def dados_do_card(card_id: int, usuario: dict) -> dict:
         v = (s or {}).get("valores") or {}
         pedido = {"justificativa": str(v.get("SUGESTAO") or "").strip(),
                   "valor_estimado": str(v.get("VALOR") or "").strip(),
-                  "solicitante": str(v.get("CONTACT_NAME") or "").strip()}
+                  "solicitante": str(v.get("CONTACT_NAME") or "").strip(),
+                  # 🆕 16/12: o item que o pedido já escolheu (campo "Item do inventário").
+                  "item_codigo": str(v.get("ITEM_DO_INVENTARIO") or "").strip()}
     compra = do_card(card_id)
     # ⚠️ Os itens vêm AQUI, e não de `/api/estoque/inventario`: quem tem o painel Compras pode não ter a
     # tela do Inventário, e o botão do card pediria uma lista que a pessoa não pode ler.
@@ -216,6 +227,31 @@ def _observar(solicitacao_id, texto: str, atendente_id) -> None:
         (solicitacao_id, texto, atendente_id))
 
 
+def _gasto_ja_lancado(usuario: dict, compra_id: int) -> tuple[int | None, str | None]:
+    """🚨 CHAVE CONTRA GASTO EM DOBRO (16/12, dele: "ok"). Procura no Financeiro o gasto vivo que
+    leva a marca desta compra na observação (é o que `lancar_gasto` escreve lá).
+    Devolve (número do gasto, None) se achou; (None, None) se conferiu e não há;
+    (None, frase) se NÃO deu para conferir -- e aí nada se lança."""
+    marca = f"MoviZap · compra #{int(compra_id)}"
+    dados = None
+    try:
+        r = _fpsl(usuario, "GET", "gastos")
+        if r.status_code == 200:
+            dados = r.json()
+    except Exception:  # noqa: BLE001 -- rede, tempo, corpo que não é JSON
+        log.exception("compra %s: não deu para conferir o gasto no Financeiro", compra_id)
+    if not isinstance(dados, dict) or not isinstance(dados.get("gastos"), list):
+        return None, ("Não deu para conferir no Financeiro se o gasto desta compra já existe; "
+                      "nada foi lançado. Tente de novo.")
+    for g in dados["gastos"]:
+        if g.get("anulado") or g.get("anulado_em"):
+            continue
+        obs = str(g.get("observacao") or "")
+        if (obs == marca or obs.startswith(marca + " ")) and g.get("id"):
+            return int(g["id"]), None
+    return None, None
+
+
 def lancar_gasto(compra_id: int, usuario: dict) -> dict:
     """Lança o gasto da compra no Financeiro e grava o resultado. Devolve a compra."""
     c = obter(compra_id)
@@ -237,6 +273,14 @@ def lancar_gasto(compra_id: int, usuario: dict) -> dict:
                       + f" · {c['quantidade']} {c['item_unidade'] or 'un'}",
     }
     gasto_id, erro = None, None
+    if c["gasto_tentado_em"]:
+        # Já houve tentativa: o gasto pode ter sido gravado lá e a resposta se perdido.
+        achado, sem_conferir = _gasto_ja_lancado(usuario, c["id"])
+        if achado or sem_conferir:
+            banco.executar(
+                "UPDATE estoque_compra SET gasto_id = %s, gasto_erro = %s, gasto_tentado_em = now() WHERE id = %s",
+                (achado, sem_conferir, int(compra_id)))
+            return obter(compra_id)
     try:
         r = _fpsl(usuario, "POST", "gastos", corpo)
         try:
@@ -259,9 +303,13 @@ def lancar_gasto(compra_id: int, usuario: dict) -> dict:
 
 def registrar(card_id: int, usuario: dict, campos: dict, arquivo_nome: str | None,
               arquivo_dados: bytes | None, arquivo_mime: str | None = None) -> dict:
-    card = card_de_compra(card_id)
-    if do_card(card_id):
-        raise Conflito("Este card já tem compra registrada.")
+    if card_id is None:
+        # 🆕 16/12 (dele: "ok"): "Nova compra" direto pelo Estoque -- compra sem card.
+        card = {"id": None, "solicitacao_id": None}
+    else:
+        card = card_de_compra(card_id)
+        if do_card(card_id):
+            raise Conflito("Este card já tem compra registrada.")
     descricao = _texto(campos.get("descricao"), "Descrição", 300)
     fornecedor = _texto(campos.get("fornecedor"), "Fornecedor")
     quantidade = _inteiro(campos.get("quantidade"), "Quantidade")
@@ -275,6 +323,18 @@ def registrar(card_id: int, usuario: dict, campos: dict, arquivo_nome: str | Non
         item_id = _inteiro(campos.get("item_id"), "Item")
         if not banco.um("SELECT 1 AS ok FROM estoque_item WHERE id = %s", (item_id,)):
             raise Recusa("Item do inventário não encontrado.")
+    if card_id is None:
+        # 🚨 CHAVE CONTRA COMPRA (E GASTO) EM DOBRO: o card tem o índice único; a compra sem card
+        # não tem. A mesma compra, da mesma pessoa, repetida em 2 minutos é duplo clique.
+        repetida = banco.um(
+            """SELECT id FROM estoque_compra
+                WHERE card_id IS NULL AND anulada_em IS NULL AND criado_por IS NOT DISTINCT FROM %s
+                  AND descricao = %s AND fornecedor = %s AND quantidade = %s
+                  AND valor_total_centavos = %s AND data = %s
+                  AND criado_em > now() - interval '2 minutes' LIMIT 1""",
+            (usuario.get("id"), descricao, fornecedor, quantidade, valor, data))
+        if repetida:
+            raise Conflito(f"Esta compra acabou de ser registrada (compra #{repetida['id']}).")
     # 🚨 RECUSA ANTES DE ESCREVER NO DISCO: sem comprovante não há compra.
     if not arquivo_dados:
         raise Recusa("O comprovante é obrigatório.")

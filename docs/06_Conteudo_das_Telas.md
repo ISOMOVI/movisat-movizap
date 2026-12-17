@@ -10435,7 +10435,7 @@ técnico, ao fazer isso abre a conversa dele do movizap já com o link no corpo 
 precisa ser objetivo"*; as etapas *"nascem fechadas"* e o técnico preenche na ordem que quiser.
 
 - **Dentro da OS, seção "Checklist do técnico":** **Gerar link** (um por OS; pede técnico
-  agendado; vale 72 horas e morre ao enviar), **Copiar link**, **Enviar ao técnico** (abre
+  agendado; vale 24 horas e morre ao enviar), **Copiar link**, **Enviar ao técnico** (abre
   `/atendimento?numero=<telefone da ficha do técnico>&texto=<texto pronto>`: a Caixa de entrada
   só põe o texto no campo, quem envia é a pessoa), **Preencher aqui** (o operador, na `OPE_3.1`)
   e **Cancelar link**. Recebido o checklist, a seção mostra os DADOS: as respostas por etapa, as
@@ -10455,7 +10455,7 @@ precisa ser objetivo"*; as etapas *"nascem fechadas"* e o técnico preenche na o
   `~/fpsl_interno/fpsl_interno/checklist.py`.
 - **No envio da OS ao cliente:** quando a OS tem checklist que não foi devolvido, o PDF dele
   (respostas, fotos e assinaturas) segue junto do PDF da OS (`movizap/os_envio.py`).
-- Escolhas minhas, que ele pode trocar: 72 horas de validade; depois de enviado o técnico não
+- O link vale 24 horas (decisão dele, 14/12; no ar em 16/12). Escolhas minhas, que ele pode trocar: depois de enviado o técnico não (16/12, decisão dele: o técnico não edita, mas o operador gera link novo sobre o mesmo atendimento e ele reabre a resposta já enviada — ver `03_Registro_Telas.md`, 16/12.)
   edita; quando é o operador que preenche, as duas assinaturas deixam de ser obrigatórias e a
   resposta guarda quem preencheu.
 

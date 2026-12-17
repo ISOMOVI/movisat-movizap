@@ -1,21 +1,22 @@
 <script setup>
 /* ============================================================================
-   EST_1.4 — Estoque › Base tecnológica (09/12/2026). Dados no FPSL (espelho
-   de LEITURA do Harmonit), pela ponte.
+   EST_1.4 — Estoque › Base tecnológica. 16/12/2026: passou para a BASE NOVA
+   (`/api/estoque/base`). Até 15/12 lia o espelho do Harmonit no FPSL, vazio.
 
-   Rastreadores (série, modelo, instalado ou fora de veículo, placa, chip) e
-   chips (ICCID, linha, em rastreador ou solto). 🔵 Dele: correções (chip sem
-   ICCID, ICCID "DUPLIC") "nascem zeradas, depois conciliamos com as
-   planilhas" -- a tela mostra o dado como veio, sem corrigir.
+   Rastreadores (série, modelo, código do inventário, placa, chip) e chips
+   (ICCID, linha, operadora, código, rastreador, placa) QUE ESTÃO NOS VEÍCULOS
+   dos clientes -- a base que nasce da planilha da WESO, no FPSL interno.
+   O que está fora de veículo é saldo do Inventário, por item (não por série).
    Padrão dele: cabeçalho + grade + ficha na gaveta, sem cartões no topo.
+   🚨 A tela mostra o dado como veio, sem corrigir e sem comentar.
    ============================================================================ */
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { fpsl } from '../../api/fpsl.js'
+import { api, ErroDeApi } from '../../api/cliente.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import GavetaFin from '../financeiro/GavetaFin.vue'
 import GradeFin from '../financeiro/GradeFin.vue'
-import { porNome, textoDoErro } from '../financeiro/formatos.js'
+import { porNome } from '../financeiro/formatos.js'
 
 const tipo = ref('rastreador')
 const dados = ref({ itens: [] })
@@ -26,10 +27,10 @@ const ficha = ref(null)
 async function carregar() {
   carregando.value = true
   try {
-    dados.value = await fpsl.get('estoque/base?tipo=' + tipo.value)
+    dados.value = await api.get('/api/estoque/base?tipo=' + tipo.value)
     erro.value = ''
   } catch (e) {
-    erro.value = 'Não deu para carregar a base: ' + textoDoErro(e)
+    erro.value = 'Não deu para carregar a base' + (e instanceof ErroDeApi ? ': ' + e.message : '.')
   } finally {
     carregando.value = false
   }
@@ -37,35 +38,37 @@ async function carregar() {
 watch(tipo, () => { ficha.value = null; carregar() })
 
 const COL_R = [
-  { rotulo: 'Série', largura: '16%', valor: (r) => r.equipamento, forte: true },
+  { rotulo: 'Série', largura: '17%', valor: (r) => r.equipamento, forte: true },
   { rotulo: 'Modelo', valor: (r) => r.modelo || '' },
-  { rotulo: 'Situação', largura: '15%', valor: (r) => (r.instalado ? 'Instalado' : 'Fora de veículo') },
-  { rotulo: 'Placa', largura: '12%', valor: (r) => r.placa || '' },
+  { rotulo: 'Código', largura: '9%', valor: (r) => r.codigo || '' },
+  { rotulo: 'Placa', largura: '13%', valor: (r) => r.placa || '' },
   { rotulo: 'Chip (ICCID)', largura: '22%', valor: (r) => r.numero_chip || '' },
 ]
 const COL_C = [
-  { rotulo: 'ICCID', largura: '26%', valor: (c) => c.numero_chip || '', forte: true },
-  { rotulo: 'Linha', largura: '18%', valor: (c) => c.numero_linha || '' },
-  { rotulo: 'Operadora', largura: '12%', valor: (c) => (c.operadora_id ? String(c.operadora_id) : '') },
-  { rotulo: 'Situação', largura: '15%', valor: (c) => (c.rastreador ? 'Em rastreador' : 'Solto') },
+  { rotulo: 'ICCID', largura: '22%', valor: (c) => c.numero_chip || '', forte: true },
+  { rotulo: 'Linha', largura: '16%', valor: (c) => c.numero_linha || '' },
+  { rotulo: 'Operadora', largura: '12%', valor: (c) => c.operadora || '' },
+  { rotulo: 'Código', largura: '9%', valor: (c) => c.codigo || '' },
   { rotulo: 'Rastreador', valor: (c) => c.rastreador || '' },
+  { rotulo: 'Placa', largura: '13%', valor: (c) => c.placa || '' },
 ]
+const opcoesDe = (campo) => (ls) => [...new Set(ls.map((l) => l[campo]).filter(Boolean))].sort().map((m) => [m, m])
 const colunas = computed(() => (tipo.value === 'chip' ? COL_C : COL_R))
 const filtros = computed(() => (tipo.value === 'chip'
-  ? [{ chave: 'sit', rotulo: 'Situação', tipo: 'select', opcoes: [['solto', 'Solto'], ['em', 'Em rastreador']],
-      testar: (c, v) => (v === 'solto' ? !c.rastreador : !!c.rastreador) },
+  ? [{ chave: 'operadora', rotulo: 'Operadora', tipo: 'select', opcoes: opcoesDe('operadora'), testar: (c, v) => c.operadora === v },
      { chave: 'iccid', rotulo: 'ICCID', tipo: 'select', opcoes: [['sem', 'Sem ICCID'], ['duplic', 'Marcado DUPLIC']],
-      testar: (c, v) => (v === 'sem' ? !c.numero_chip : /DUPLIC/i.test(c.numero_chip || '')) }]
-  : [{ chave: 'sit', rotulo: 'Situação', tipo: 'select', opcoes: [['fora', 'Fora de veículo'], ['inst', 'Instalado']],
-      testar: (r, v) => (v === 'fora' ? !r.instalado : r.instalado) },
-     { chave: 'modelo', rotulo: 'Modelo', tipo: 'select',
-       opcoes: (ls) => [...new Set(ls.map((r) => r.modelo).filter(Boolean))].sort().map((m) => [m, m]),
-       testar: (r, v) => r.modelo === v }]))
+      testar: (c, v) => (v === 'sem' ? !c.numero_chip : /DUPLIC/i.test(c.numero_chip || '')) },
+     { chave: 'codigo', rotulo: 'Código', tipo: 'select', opcoes: [['sem', 'Sem código']], testar: (c) => !c.codigo }]
+  : [{ chave: 'modelo', rotulo: 'Modelo', tipo: 'select', opcoes: opcoesDe('modelo'), testar: (r, v) => r.modelo === v },
+     { chave: 'chip', rotulo: 'Chip', tipo: 'select', opcoes: [['sem', 'Sem chip']], testar: (r) => !r.numero_chip },
+     { chave: 'codigo', rotulo: 'Código', tipo: 'select', opcoes: [['sem', 'Sem código']], testar: (r) => !r.codigo }]))
 const ordens = computed(() => (tipo.value === 'chip'
-  ? [{ rotulo: 'ICCID', comparar: (a, b) => porNome(a.numero_chip, b.numero_chip) }]
+  ? [{ rotulo: 'ICCID', comparar: (a, b) => porNome(a.numero_chip, b.numero_chip) },
+     { rotulo: 'Placa', comparar: (a, b) => porNome(a.placa, b.placa) }]
   : [{ rotulo: 'Modelo', comparar: (a, b) => porNome(a.modelo, b.modelo) || porNome(a.equipamento, b.equipamento) },
-     { rotulo: 'Série', comparar: (a, b) => porNome(a.equipamento, b.equipamento) }]))
-const textoDe = (l) => [l.equipamento, l.modelo, l.placa, l.numero_chip, l.numero_linha, l.rastreador].join(' ')
+     { rotulo: 'Série', comparar: (a, b) => porNome(a.equipamento, b.equipamento) },
+     { rotulo: 'Placa', comparar: (a, b) => porNome(a.placa, b.placa) }]))
+const textoDe = (l) => [l.equipamento, l.modelo, l.codigo, l.placa, l.numero_chip, l.numero_linha, l.rastreador, l.operadora].join(' ')
 
 onMounted(carregar)
 </script>
@@ -75,7 +78,7 @@ onMounted(carregar)
     <header class="tela__cabecalho">
       <h1>Base tecnológica</h1>
       <AjudaDaTela>
-        Os rastreadores e chips como estão no Harmonit, lidos pelo espelho do estoque.
+        Os rastreadores e chips que estão nos veículos dos clientes, com o código do item no Inventário.
         Busque por série, ICCID, linha ou placa.
       </AjudaDaTela>
       <div class="est__topo">
@@ -97,30 +100,29 @@ onMounted(carregar)
       :filtros="filtros"
       :ordens="ordens"
       :texto="textoDe"
-      :placeholder="tipo === 'chip' ? 'ICCID ou linha' : 'Série, placa ou chip'"
+      :placeholder="tipo === 'chip' ? 'ICCID, linha ou placa' : 'Série, placa ou chip'"
       :rotulo-total="tipo === 'chip' ? 'chips' : 'rastreadores'"
       :carregando="carregando"
       @abrir="(l) => (ficha = l)"
     />
 
     <GavetaFin :aberta="!!ficha" :titulo="ficha ? (tipo === 'chip' ? (ficha.numero_chip || 'Chip sem ICCID') : ficha.equipamento) : ''"
-               :sub="ficha ? (tipo === 'chip' ? (ficha.rastreador ? 'Em rastreador' : 'Solto') : (ficha.modelo || '')) : ''"
+               :sub="ficha ? (tipo === 'chip' ? (ficha.operadora || '') : (ficha.modelo || '')) : ''"
                @fechar="ficha = null">
       <dl v-if="ficha && tipo !== 'chip'" class="est__dados">
         <div><dt>Série</dt><dd>{{ ficha.equipamento }}</dd></div>
         <div><dt>Modelo</dt><dd>{{ ficha.modelo || '—' }}</dd></div>
-        <div><dt>Situação</dt><dd>{{ ficha.instalado ? 'Instalado' : 'Fora de veículo' }}</dd></div>
+        <div><dt>Código no Inventário</dt><dd>{{ ficha.codigo || '—' }}</dd></div>
         <div><dt>Placa</dt><dd>{{ ficha.placa || '—' }}</dd></div>
         <div><dt>Chip (ICCID)</dt><dd>{{ ficha.numero_chip || '—' }}</dd></div>
-        <div><dt>Linha</dt><dd>{{ ficha.numero_linha || '—' }}</dd></div>
-        <div><dt>Id no Harmonit</dt><dd>{{ ficha.harmonit_id }}</dd></div>
       </dl>
       <dl v-else-if="ficha" class="est__dados">
         <div><dt>ICCID</dt><dd>{{ ficha.numero_chip || '—' }}</dd></div>
         <div><dt>Linha</dt><dd>{{ ficha.numero_linha || '—' }}</dd></div>
-        <div><dt>Operadora</dt><dd>{{ ficha.operadora_id || '—' }}</dd></div>
+        <div><dt>Operadora</dt><dd>{{ ficha.operadora || '—' }}</dd></div>
+        <div><dt>Código no Inventário</dt><dd>{{ ficha.codigo || '—' }}</dd></div>
         <div><dt>Rastreador</dt><dd>{{ ficha.rastreador || '—' }}</dd></div>
-        <div><dt>Id no Harmonit</dt><dd>{{ ficha.harmonit_id }}</dd></div>
+        <div><dt>Placa</dt><dd>{{ ficha.placa || '—' }}</dd></div>
       </dl>
     </GavetaFin>
   </div>

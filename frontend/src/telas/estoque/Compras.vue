@@ -18,6 +18,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 import { api, ErroDeApi, pedirBlob } from '../../api/cliente.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
+import RegistrarCompra from '../../componentes/RegistrarCompra.vue'
 import { paraReais } from '../../util/dinheiro.js'
 
 const BASE = '/api/estoque/compras'
@@ -33,6 +34,7 @@ const ocupado = ref(false)
 const erro = ref('')
 const ok = ref('')
 const atual = ref(null)
+const nova = ref(false)   // 16/12: "Nova compra" direto pelo Estoque, sem card
 const f = reactive({ busca: '', situacao: '', anuladas: false })
 const acao = reactive({ estado: 'novo', motivo: '', anulando: false })
 
@@ -63,6 +65,10 @@ async function carregar() {
 }
 onMounted(carregar)
 function ir(a) { aba.value = a; ok.value = '' }
+async function aoRegistrar(c) {
+  await carregar()
+  ok.value = `Compra #${c.id} registrada` + (c.gasto_id ? `; gasto nº ${c.gasto_id} lançado no Financeiro.` : '; o gasto não foi lançado.')
+}
 function abrir(c) { atual.value = c; Object.assign(acao, { estado: 'novo', motivo: '', anulando: false }); ir('compra') }
 async function depois(nova, frase) { atual.value = nova; await carregar(); ok.value = frase }
 
@@ -104,12 +110,18 @@ async function baixar() {
       <div>
         <h1>Compras</h1>
         <AjudaDaTela>
-          As compras registradas pelo card do painel <strong>Compras</strong>, na coluna Comprado. Aqui se abre a compra,
+          As compras registradas pelo card do painel <strong>Compras</strong>, na coluna Comprado, e as lançadas aqui em
+          <strong>Nova compra</strong>. Aqui se abre a compra,
           se dá o <strong>Receber</strong> (entrada no saldo do item) e se vê o gasto lançado no Financeiro.
         </AjudaDaTela>
       </div>
-      <div class="linha"><a class="botao botao--contorno" href="/paineis/compras">Abrir o painel Compras</a></div>
+      <div class="linha">
+        <a class="botao botao--contorno" href="/paineis/compras">Abrir o painel Compras</a>
+        <button type="button" class="botao botao--primario" data-e="nova-compra" @click="nova = true">Nova compra</button>
+      </div>
     </header>
+
+    <RegistrarCompra v-if="nova" @fechar="nova = false" @registrada="aoRegistrar" />
 
     <nav class="ope__abas" role="tablist" aria-label="Abas das Compras">
       <button v-for="a in ABAS" :key="a[0]" type="button" role="tab" class="ope__aba" :class="{ 'ope__aba--ativa': aba === a[0] }" :aria-selected="aba === a[0]" @click="ir(a[0])">{{ a[1] }}</button>

@@ -57,9 +57,38 @@ def _paineis():
 
 
 # 🆕 09/12 (tarde): "Estoque" entrou -- página própria na CFG_15.1 (EST_1.x).
-def test_os_grupos_concediveis_sao_os_cinco():
+# 🆕 16/12 (dele): *"coloque essa tela [Solicitações] na tela de permissões e
+# qualquer outra que esteja faltando também"* -- entram "Atendimento" (só a
+# FRM_1.1 é owner lá) e "Operacional" (OPE_1.1, 2.1, 3.1).
+def test_os_grupos_concediveis_sao_os_sete():
     assert set(pp.GRUPOS_CONCEDIVEIS) == {"Painéis", "Financeiro", "Contratual", "Cadastro",
-                                          "Estoque"}
+                                          "Estoque", "Atendimento", "Operacional"}
+
+
+def test_solicitacoes_e_o_operacional_entram_na_tela_1612():
+    codigos = pp.codigos_concediveis()
+    assert {"FRM_1.1", "OPE_1.1", "OPE_2.1", "OPE_3.1"} <= codigos
+    assert pp.codigos_concediveis("Atendimento") == {"FRM_1.1"}, \
+        "do Atendimento só a tela owner entra; as de perfil seguem pelo perfil"
+    nomes = [p["nome"] for p in pp.grade()["grupos"]]
+    assert "Atendimento" in nomes and "Operacional" in nomes
+
+
+def test_configuracao_segue_fora_da_concessao_1612():
+    # 🚨 A trava que não muda: nenhuma tela de Configuração é concedível --
+    # nem os canais (CFG_1.1) nem a própria tela de permissões (CFG_15.1).
+    assert not {c for c in pp.codigos_concediveis() if c.startswith("CFG_")}
+    assert "Configuração" not in pp.GRUPOS_CONCEDIVEIS
+
+
+def test_concessao_de_solicitacoes_abre_e_fecha_a_tela_1612(duas):
+    a, _ = duas
+    quem = banco.um("SELECT * FROM atendente WHERE id = %s", (a,))
+    pp.definir_pagina("Atendimento", [{"atendente_id": a, "codigos": ["FRM_1.1"]}])
+    assert "FRM_1.1" in pp.do_atendente(a)
+    pp.definir_pagina("Atendimento", [{"atendente_id": a, "codigos": []}])
+    assert "FRM_1.1" not in pp.do_atendente(a)
+    assert quem["perfil"] == "atendimento"
 
 
 def test_so_tela_owner_e_concedivel():

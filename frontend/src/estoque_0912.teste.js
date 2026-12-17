@@ -1,33 +1,44 @@
 // @vitest-environment jsdom
 /* ============================================================================
-   Estoque (09/12/2026) — EST_1.1 Resumo, EST_1.2 Compras, EST_1.3 Inventário,
-   EST_1.4 Base tecnológica, EST_1.5 Relatórios. Dados no FPSL, pela ponte.
-   🔵 Dele, sobre o mockup: "o cabeçalho também deve ser o mesmo padrão dos
+   Estoque — EST_1.1 Resumo, EST_1.4 Base tecnológica, EST_1.5 Relatórios.
+   🆕 16/12/2026: as três passaram para a BASE NOVA do MoviZap (`/api/estoque/...`,
+   pelo `api/cliente.js`). Até 15/12 liam o estoque do FPSL pela ponte (`api/fpsl.js`),
+   que estava vazio. 🔵 Dele, 15/12 e 16/12: trazer para a base nova.
+   🔵 Dele, sobre o mockup de 09/12: "o cabeçalho também deve ser o mesmo padrão dos
    demais e itens por grid ... lógica de ficha de itens também permanece --
    cards no topo com resumo não devem permanecer em nenhuma aba - o padrão é o
    cabeçalho e o grid". Daí a trava: toda tela tem `tela__cabecalho` + grade, a
    linha abre a ficha na gaveta, e nenhuma tem bloco de cartões.
-   🚨 Escrito antes das telas (M17.1): com os provisórios, falha.
+   🚨 A trava de 16/12: NENHUMA das três fala mais com o FPSL (a ponte é dublada
+   para acusar qualquer chamada).
    ============================================================================ */
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const estado = vi.hoisted(() => ({ respostas: {}, chamadas: [] }))
+const estado = vi.hoisted(() => ({ respostas: {}, chamadas: [], fpsl: [], Erro: class ErroDeApi extends Error {} }))
 
 vi.mock('./api/fpsl.js', () => {
-  const responder = (metodo, caminho, corpo) => {
-    estado.chamadas.push({ metodo, caminho, corpo })
-    const r = estado.respostas[metodo + ' ' + caminho.split('?')[0]]
-    return Promise.resolve(typeof r === 'function' ? r(corpo, caminho) : r)
-  }
+  const acusar = (m) => (c) => { estado.fpsl.push(m + ' ' + c); return Promise.resolve({}) }
+  return { fpsl: { get: acusar('GET'), post: acusar('POST'), put: acusar('PUT'), del: acusar('DEL'), baixar: acusar('BAIXAR') } }
+})
+
+vi.mock('./api/cliente.js', () => {
   return {
-    fpsl: {
-      get: (c) => responder('GET', c),
-      post: (c, b) => responder('POST', c, b),
-      put: (c, b) => responder('PUT', c, b),
-      del: (c) => responder('DEL', c),
-      baixar: (c, nome) => { estado.chamadas.push({ metodo: 'BAIXAR', caminho: c, corpo: nome }); return Promise.resolve() },
+    api: {
+      get: (rota) => {
+        estado.chamadas.push({ metodo: 'GET', rota })
+        const r = estado.respostas[rota.split('?')[0]]
+        if (r instanceof Error) return Promise.reject(r)
+        return Promise.resolve(typeof r === 'function' ? r(rota) : r)
+      },
+      post: (rota, corpo) => { estado.chamadas.push({ metodo: 'POST', rota, corpo }); return Promise.resolve({}) },
+      put: (rota, corpo) => { estado.chamadas.push({ metodo: 'PUT', rota, corpo }); return Promise.resolve({}) },
+      del: () => Promise.resolve({}),
     },
+    ErroDeApi: estado.Erro,
+    definirToken: () => {},
+    temToken: () => true,
+    quandoPerderSessao: () => {},
   }
 })
 
@@ -35,52 +46,38 @@ import EstoqueResumo from './telas/estoque/EstoqueResumo.vue'
 import BaseTecnologica from './telas/estoque/BaseTecnologica.vue'
 import Relatorios from './telas/estoque/Relatorios.vue'
 
-const ESTADOS = [{ estado: 'novo', rotulo: 'Novo' }, { estado: 'rotativo', rotulo: 'Rotativo' },
-  { estado: 'reutilizavel', rotulo: 'Reutilizável' }, { estado: 'danificado', rotulo: 'Danificado' }]
+// O formato real de `GET /api/estoque/resumo` (estoque_base.resumo, 16/12).
 const RESUMO = {
-  espelho: { lido_em: '2026-12-09T15:00:00+00:00', resultado: { produtos: 117 } },
-  interruptores: { espelho_ativo: false, harmonit_compras_ativo: false },
-  produtos: { total: 117, ativos: 106, sem_grupo: 13 },
-  rastreadores: { total: 4109, instalados: 2321, fora_de_veiculo: 1788 },
-  chips: { total: 5876, em_rastreador: 3680, soltos: 2196 },
-  locais: [{ harmonit_id: 1068, descricao: 'Novos', inativo: false, estado: 'novo' },
-    { harmonit_id: 72, descricao: 'Estoque sem contabilidade', inativo: false, estado: null }],
-  saldo_total: 0, estados: ESTADOS,
+  produtos: { total: 128 }, saldo_total: 131,
+  rastreadores: { instalados: 1878, em_estoque: 42 },
+  chips: { em_rastreador: 1848, em_estoque: 14 },
+  veiculos_lidos_em: '2026-12-14T14:14:51+00:00',
+  arvore: { grupos: [
+    { id: 9, nome: 'Rastreador', quantidade: 42, saldo: 42, filhos: [
+      { id: 90, nome: 'SUNTECH', quantidade: 13, saldo: 13, filhos: [{ id: 900, nome: '4G', quantidade: 5, saldo: 5, filhos: [] }] }] },
+    { id: 11, nome: 'Acessório', quantidade: 48, saldo: 51, filhos: [] }] },
 }
-const ARVORE = { grupos: [{ id: 20, nome: 'RASTREADORES', quantidade: 33, filhos: [
-  { id: 21, nome: '4G', quantidade: 13, filhos: [] }] }, { id: 10, nome: 'ACESSÓRIOS', quantidade: 61, filhos: [] }],
-  sem_grupo: 13 }
-const OPCOES = { estados: ESTADOS, locais: [{ harmonit_id: 1068, descricao: 'Novos', inativo: 0 }],
-  itens: [{ item_tipo: 'modelo', item_ref: '33', descricao: 'SUNTECH 8 FIOS' },
-    { item_tipo: 'produto', item_ref: '1', descricao: 'ADESIVO RFID' }], fornecedores: ['Fornecedor X'] }
-const COMPRAS = { compras: [
-  { id: 5, data: '2026-12-09', fornecedor: 'Fornecedor X', item_tipo: 'modelo', item_ref: '33',
-    descricao: 'SUNTECH 8 FIOS', quantidade: 10, valor_unitario_centavos: 12345, valor_total_centavos: 123450,
-    local_id: 1068, estado: 'novo', nota: 'NF 1', recebida_em: null, series: [], harmonit_resultado: null,
-    anulado_em: null, por: 'movizap:Iago' }], total_centavos: 123450 }
-const SALDOS = { saldos: [{ id: 1, item_tipo: 'modelo', item_ref: '33', descricao: 'SUNTECH 8 FIOS',
-  local_id: 1068, estado: 'novo', quantidade: 7, atualizado_em: '2026-12-09T16:00:00+00:00' }], total: 7 }
 const BASE_R = { tipo: 'rastreador', itens: [
-  { harmonit_id: 7, equipamento: '907011861', modelo: 'SUNTECH 8 FIOS', instalado: false, placa: null, numero_chip: '8955A' },
-  { harmonit_id: 8, equipamento: '907011862', modelo: 'SUNTECH 8 FIOS', instalado: true, placa: 'ABC1D23', numero_chip: '8955B' }] }
-const BASE_C = { tipo: 'chip', itens: [{ harmonit_id: 72, numero_chip: '8955C', numero_linha: '551192', operadora_id: 0, rastreador: null }] }
-const REL = { fora_de_veiculo_por_modelo: [{ modelo: 'SUNTECH 8 FIOS', quantidade: 573 }],
-  instalados_por_modelo: [{ modelo: 'SUNTECH 8 FIOS', quantidade: 669 }], chips_soltos: 2196, chips_em_rastreador: 3680,
-  saldo_por_estado: ESTADOS.map((e) => ({ ...e, quantidade: 0 })), danificados: [] }
+  { equipamento: '907011861', modelo: 'SUNTECH 8 FIOS', codigo: 'P-094', instalado: true, placa: 'XYZ9K88', numero_chip: '8955A' },
+  { equipamento: '907011862', modelo: 'SUNTECH 8 FIOS', codigo: '', instalado: true, placa: 'ABC1D23', numero_chip: '' }] }
+const BASE_C = { tipo: 'chip', itens: [
+  { numero_chip: '8955C', numero_linha: '551192', operadora: 'ESEYE', codigo: 'P-024', rastreador: '907011861', placa: 'XYZ9K88' }] }
+const REL = {
+  fora_de_veiculo_por_modelo: [{ modelo: 'P-094 SUNTECH 8 FIOS', quantidade: 573 }],
+  instalados_por_modelo: [{ modelo: 'SUNTECH 8 FIOS', quantidade: 669 }],
+  chips_em_estoque: 14, chips_em_rastreador: 1848,
+  saldo_por_estado: [{ estado: 'novo', rotulo: 'Novo', quantidade: 131 }, { estado: 'rotativo', rotulo: 'Rotativo', quantidade: 0 },
+    { estado: 'reutilizavel', rotulo: 'Reutilizável', quantidade: 0 }, { estado: 'danificado', rotulo: 'Danificado', quantidade: 2 }],
+  danificados: [{ item_ref: 'P-007', descricao: 'P-007 BUZZER 12V', quantidade: 2 }],
+}
 
 beforeEach(() => {
   estado.chamadas = []
+  estado.fpsl = []
   estado.respostas = {
-    'GET estoque/resumo': RESUMO, 'GET estoque/arvore': ARVORE, 'GET estoque/opcoes': OPCOES,
-    'GET estoque/compras': COMPRAS, 'GET estoque/saldos': SALDOS, 'GET estoque/inventarios': { inventarios: [] },
-    'GET estoque/movimentos': { movimentos: [] }, 'GET estoque/relatorios': REL,
-    'GET estoque/base': (_, c) => (c.includes('tipo=chip') ? BASE_C : BASE_R),
-    'GET estoque/interruptores': RESUMO.interruptores,
-    'POST estoque/espelho/rodar': { locais: 7, produtos: 117, rastreadores: 4109, chips: 5876 },
-    'PUT estoque/interruptores': (b) => ({ ...RESUMO.interruptores, ...b }),
-    'POST estoque/compras': (b) => ({ ...COMPRAS.compras[0], id: 6, ...b }),
-    'POST estoque/compras/5/receber': { ...COMPRAS.compras[0], recebida_em: 'x', harmonit: { enviado: false } },
-    'POST estoque/inventarios': { id: 1, itens: 1 },
+    '/api/estoque/resumo': RESUMO,
+    '/api/estoque/relatorios': REL,
+    '/api/estoque/base': (rota) => (rota.includes('tipo=chip') ? BASE_C : BASE_R),
   }
 })
 
@@ -90,57 +87,102 @@ const TELAS = [['Resumo', EstoqueResumo],
   ['Base tecnológica', BaseTecnologica], ['Relatórios', Relatorios]]
 
 describe('o padrão de toda tela do Estoque', () => {
-  it.each(TELAS)('%s: cabeçalho padrão + grade, e sem bloco de cartões', async (nome, Tela) => {
+  it.each(TELAS)('%s: cabeçalho padrão + grade, sem bloco de cartões e sem falar com o FPSL', async (nome, Tela) => {
     const t = mount(Tela, { attachTo: document.body })
     await flushPromises()
     expect(t.find('.tela__cabecalho h1').text()).toBe(nome)
     expect(t.find('.grade-fin__caixa').exists(), 'tem grade').toBe(true)
     expect(t.findAll('.cartoes, .tile, .cartao-resumo, .resumo-cartoes').length, 'sem cartões no topo').toBe(0)
+    expect(estado.fpsl, 'a tela não lê mais o estoque do FPSL').toEqual([])
+    expect(estado.chamadas.every((c) => c.rota.startsWith('/api/estoque/'))).toBe(true)
+    t.unmount()
+  })
+
+  it.each(TELAS)('%s: servidor que recusa vira aviso com a frase, não tela vazia calada', async (nome, Tela) => {
+    const recusa = new estado.Erro('Não deu para ler: a base dos veículos não respondeu (ConnectError).')
+    estado.respostas = { '/api/estoque/resumo': recusa, '/api/estoque/relatorios': recusa, '/api/estoque/base': recusa }
+    const t = mount(Tela, { attachTo: document.body })
+    await flushPromises()
+    expect(t.find('[role="alert"]').text()).toContain('a base dos veículos não respondeu')
     t.unmount()
   })
 })
 
 describe('EST_1.1 Resumo', () => {
-  it('Atualizar agora lê o Harmonit e os interruptores gravam pelo servidor', async () => {
+  it('a árvore tipo › grupo › subgrupo com itens e saldo, e a linha dos números', async () => {
+    const t = mount(EstoqueResumo, { attachTo: document.body })
+    await flushPromises()
+    expect(t.text()).toContain('Rastreador')
+    expect(t.text()).toContain('SUNTECH › 4G')
+    expect(t.find('.est__linha').text()).toContain('128 itens')
+    expect(t.find('.est__linha').text()).toContain('rastreadores: 1878 em veículos, 42 em estoque')
+    expect(t.find('.est__linha').text()).toContain('chips: 1848 em veículos, 14 em estoque')
+    t.unmount()
+  })
+
+  it('Atualizar lê de novo o resumo; os interruptores do Harmonit saíram', async () => {
     const t = mount(EstoqueResumo)
     await flushPromises()
-    expect(t.text()).toContain('RASTREADORES')
-    await t.find('button.est__atualizar').trigger('click')
+    const botao = t.find('button.est__atualizar')
+    expect(botao.attributes('aria-label')).toBe('Atualizar')
+    await botao.trigger('click')
     await flushPromises()
-    expect(estado.chamadas.some((c) => c.metodo === 'POST' && c.caminho === 'estoque/espelho/rodar')).toBe(true)
-    await t.find('input[name="harmonit_compras_ativo"]').setValue(true)
-    await flushPromises()
-    const put = estado.chamadas.find((c) => c.metodo === 'PUT' && c.caminho === 'estoque/interruptores')
-    expect(put.corpo).toEqual({ harmonit_compras_ativo: true })
+    expect(estado.chamadas.filter((c) => c.rota === '/api/estoque/resumo').length).toBe(2)
+    expect(t.find('input[name="harmonit_compras_ativo"]').exists()).toBe(false)
+    expect(t.find('input[name="espelho_ativo"]').exists()).toBe(false)
+    expect(t.text()).not.toContain('Harmonit')
   })
 })
 
 describe('EST_1.4 Base tecnológica', () => {
-  it('rastreadores e chips, e a linha abre a ficha', async () => {
+  it('rastreadores e chips com o código do inventário, e a linha abre a ficha', async () => {
     const t = mount(BaseTecnologica, { attachTo: document.body })
     await flushPromises()
     expect(t.text()).toContain('907011861')
+    expect(t.text()).toContain('P-094')
+    expect(t.text()).not.toContain('Harmonit')
     const abrir = t.findAll('button').find((b) => b.text() === 'Abrir')
     await abrir.trigger('click')
     expect(document.body.querySelector('.gaveta-fin')).not.toBeNull()
     await t.find('select[name="tipo"]').setValue('chip')
     await flushPromises()
-    expect(estado.chamadas.some((c) => c.caminho.startsWith('estoque/base?tipo=chip'))).toBe(true)
+    expect(estado.chamadas.some((c) => c.rota === '/api/estoque/base?tipo=chip')).toBe(true)
     expect(t.text()).toContain('8955C')
+    expect(t.text()).toContain('ESEYE')
     t.unmount()
   })
 })
 
 describe('EST_1.5 Relatórios', () => {
-  it('fora de veículo por modelo, e a linha abre a ficha com os aparelhos', async () => {
+  it('fora de veículo por item é quantidade, sem ficha de séries', async () => {
     const t = mount(Relatorios, { attachTo: document.body })
     await flushPromises()
     expect(t.text()).toContain('573')
+    expect(t.findAll('button').find((b) => b.text() === 'Abrir')).toBeUndefined()
+    t.unmount()
+  })
+
+  it('instalados por modelo: a linha abre a ficha com os aparelhos por série', async () => {
+    const t = mount(Relatorios, { attachTo: document.body })
+    await flushPromises()
+    await t.find('select[name="relatorio"]').setValue('instalados')
+    await flushPromises()
+    expect(t.text()).toContain('669')
     const abrir = t.findAll('button').find((b) => b.text() === 'Abrir')
     await abrir.trigger('click')
     await flushPromises()
-    expect(estado.chamadas.some((c) => c.caminho.startsWith('estoque/base?tipo=rastreador'))).toBe(true)
-    expect(document.body.querySelector('.gaveta-fin')).not.toBeNull()
+    expect(estado.chamadas.some((c) => c.rota === '/api/estoque/base?tipo=rastreador')).toBe(true)
+    expect(document.body.querySelector('.gaveta-fin').textContent).toContain('907011861')
+    t.unmount()
+  })
+
+  it('chips: em rastreador e em estoque', async () => {
+    const t = mount(Relatorios, { attachTo: document.body })
+    await flushPromises()
+    await t.find('select[name="relatorio"]').setValue('chips')
+    await flushPromises()
+    expect(t.text()).toContain('1848')
+    expect(t.text()).toContain('Em estoque')
     t.unmount()
   })
 })

@@ -44,7 +44,15 @@ GRUPO = "Painéis"
 # permissão própria (perfil) e não entram aqui -- a concessão é a exceção
 # nomeada para o que nasceu fechado.
 # 🆕 09/12 (tarde): "Estoque" (EST_1.x) ganhou página própria.
-GRUPOS_CONCEDIVEIS = ("Painéis", "Financeiro", "Contratual", "Cadastro", "Estoque")
+# 🆕 16/12 (dele): *"coloque essa tela [Solicitações] na tela de permissões e
+# qualquer outra que esteja faltando também"*. Entram "Atendimento" (lá só a
+# FRM_1.1 é `owner`; as outras têm perfil e seguem fora, pela regra acima) e
+# "Operacional" (OPE_1.1, 2.1, 3.1).
+# 🚨 "Configuração" SEGUE FORA, de propósito: é onde moram os canais do
+# WhatsApp (CFG_1.1) e esta própria tela (CFG_15.1) -- ninguém se concede a
+# própria chave. Trava em `teste_permissao_pagina_0912.py`.
+GRUPOS_CONCEDIVEIS = ("Painéis", "Financeiro", "Contratual", "Cadastro", "Estoque",
+                      "Atendimento", "Operacional")
 
 
 def _concedivel(t: dict, grupo: str | None = None) -> bool:

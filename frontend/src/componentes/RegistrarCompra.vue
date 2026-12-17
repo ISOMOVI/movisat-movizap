@@ -13,16 +13,20 @@
    🚨 Gasto que não sai fica DITO: a compra mostra a frase do Financeiro e o
    botão "Tentar o gasto de novo". Nunca "lançado" sem o número do gasto.
    · Dinheiro vai em centavos inteiros (`util/dinheiro.js`).
+   🆕 16/12 (dele: "ok"): SEM CARD é a "Nova compra" direto pelo Estoque (EST_1.2) -- o mesmo
+   passo a passo, gravando em `/api/estoque/compras`. E o item que o pedido já trouxe
+   (campo "Item do inventário" do formulário de sugestão) nasce escolhido.
    ============================================================================ */
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { api, enviarFormulario, ErroDeApi } from '../api/cliente.js'
 import { paraReais } from '../util/dinheiro.js'
 
-const props = defineProps({ card: { type: Object, required: true } })
+const props = defineProps({ card: { type: Object, default: null } })
 const emit = defineEmits(['fechar', 'registrada'])
 
-const rota = computed(() => `/api/paineis/compras/card/${props.card.id}/compra`)
+const rota = computed(() => (props.card ? `/api/paineis/compras/card/${props.card.id}/compra` : '/api/estoque/compras'))
+const rotaDosDados = computed(() => (props.card ? rota.value : '/api/estoque/compras/nova'))
 const dados = ref(null)
 const compra = ref(null)
 const passo = ref(1)
@@ -74,10 +78,12 @@ async function rodar(fn, padrao) {
   try { await fn() } catch (e) { erro.value = textoDoErro(e, padrao) } finally { ocupado.value = false }
 }
 onMounted(() => rodar(async () => {
-  dados.value = await api.get(rota.value)
+  dados.value = await api.get(rotaDosDados.value)
   compra.value = dados.value.compra
   const p = dados.value.pedido || {}
   f.descricao = (p.justificativa || '').slice(0, 300)
+  const doPedido = p.item_codigo && (dados.value.itens || []).find((i) => i.codigo === p.item_codigo)
+  if (doPedido) f.item_id = doPedido.id
   const o = dados.value.opcoes || {}
   if ((o.centros_custo || []).length === 1) f.centro_custo = o.centros_custo[0]
 }, 'Não consegui abrir o registro da compra.'))
@@ -114,7 +120,7 @@ async function tentarGasto() {
   <Teleport to="body">
     <div class="modal rc" role="dialog" aria-modal="true" aria-label="Registrar compra" @click.self="emit('fechar')">
       <div class="modal__caixa rc__caixa">
-        <header class="rc__topo"><h2 class="modal__titulo">{{ compra ? 'Compra #' + compra.id : 'Registrar compra' }} · card #{{ card.id }}</h2></header>
+        <header class="rc__topo"><h2 class="modal__titulo">{{ compra ? 'Compra #' + compra.id : (card ? 'Registrar compra' : 'Nova compra') }}<template v-if="card"> · card #{{ card.id }}</template></h2></header>
 
         <div class="rc__corpo">
           <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>

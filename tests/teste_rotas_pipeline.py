@@ -89,6 +89,51 @@ def token():
     return auth.criar_token(settings.admin_login)
 
 
+# 🚨 16/12/2026: ESTE ARQUIVO FALAVA COM GENTE DE VERDADE. Mover as OS fictícias
+# (90990, 90996) pela rota real fazia o preparo do aviso da etapa ler a OS no
+# FPSL (502: a OS não existe), gravar "[sistema] não deu para preparar..." em
+# `os_observacao` (220 linhas desde 17/11) e mandar o alerta ao WhatsApp do Iago
+# (saiu um em 16/12 09:39) -- armando a trava de 60 min que calaria um 502 real.
+# A guarda vale para TODO teste deste arquivo: nenhum manda WhatsApp, e o
+# preparo do aviso responde o retorno REAL de etapa sem aviso ("desligado").
+# O disparo da etapa tem os testes dele; aqui se testa a rota e o log.
+OS_FICTICIAS = [90989, 90990, 90996, 90997]
+
+
+@pytest.fixture(autouse=True)
+def sem_falar_com_ninguem(monkeypatch):
+    from movizap import evolution
+
+    def proibido(*a, **k):
+        raise AssertionError("teste de rota tentou mandar WhatsApp de verdade")
+
+    monkeypatch.setattr(evolution, "enviar_texto", proibido)
+    monkeypatch.setattr(passagem.disparo_etapa, "preparar_da_etapa",
+                        lambda numero_os, situacao_id: {"pergunta": False, "motivo": "desligado"})
+    yield
+    banco.executar("DELETE FROM os_observacao WHERE numero_os = ANY(%s) "
+                   "AND texto LIKE %s", (OS_FICTICIAS, "[sistema] não deu para preparar%"))
+
+
+def test_mover_os_ficticia_nao_deixa_observacao_nem_arma_a_trava_do_alerta(cliente, token, monkeypatch):
+    def gravar(numero_os, situacao_id, situacao_esperada=None, conferir_antes=True):
+        return {"ok": True, "gravou": True, "numero_os": numero_os, "de": 38, "para": situacao_id}
+
+    monkeypatch.setattr(passagem.fpsl_ponte, "gravar_situacao_da_os", gravar)
+    conta = "SELECT count(*) AS n FROM os_observacao WHERE numero_os = 90996"
+    trava = "SELECT count(*) AS n, max(atualizado_em) AS em FROM config WHERE chave LIKE 'aviso_disparo_etapa:%%'"
+    antes, trava_antes = banco.um(conta)["n"], banco.um(trava)
+    r = cliente.post("/api/paineis/operacao/mover",
+                     json={"numero_os": 90996, "para_situacao": 1316, "situacao_esperada": 38},
+                     headers={"Authorization": f"Bearer {token}"})
+    try:
+        assert r.status_code == 200, r.text
+        assert banco.um(conta)["n"] == antes, "o teste gravou observação na OS fictícia"
+        assert banco.um(trava) == trava_antes, "o teste armou a trava do alerta ao Iago"
+    finally:
+        banco.executar("DELETE FROM os_passagem WHERE numero_os = %s", (90996,))
+
+
 def _valores_bons(d: dict) -> dict:
     """Valores que a validacao do servidor ACEITA, campo por campo.
 

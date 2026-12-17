@@ -25,7 +25,7 @@ vi.mock('./api/cliente.js', () => ({
   api: {
     get: (rota) => {
       estado.chamadas.push({ metodo: 'GET', rota })
-      if (rota.startsWith('/api/paineis/compras/card/')) return Promise.resolve(estado.dados)
+      if (rota.startsWith('/api/paineis/compras/card/') || rota === '/api/estoque/compras/nova') return Promise.resolve(estado.dados)
       return Promise.resolve({ compras: estado.compras, estados: ESTADOS })
     },
     post: (rota, corpo) => { estado.chamadas.push({ metodo: 'POST', rota, corpo }); return Promise.resolve(estado.resposta(rota, corpo)) },
@@ -263,6 +263,57 @@ describe('EST_1.2 — Estoque › Compras', () => {
     await flushPromises()
     expect(posts('/7/anular')[0].corpo).toEqual({ motivo: 'card errado' })
     expect(t.find('.os__ok').text()).toBe('Compra #7 anulada.')
+    t.unmount()
+  })
+})
+
+// 🆕 16/12/2026 — 🔵 dele: "Nova compra" direto pelo Estoque e o campo "item do inventário" no
+// formulário de sugestão ("ok" em 15/12, "sim" em 16/12).
+describe('Nova compra — direto pelo Estoque, sem card (16/12)', () => {
+  it('o botão da tela Compras abre o mesmo passo a passo, lendo e gravando nas rotas do Estoque', async () => {
+    estado.dados = { ...DADOS(), card_id: null, pedido: {} }
+    const t = mount(Compras, { attachTo: document.body })
+    await flushPromises()
+    expect(q('[role="dialog"]')).toBeNull()
+    await clicar('[data-e="nova-compra"]')
+    expect(q('[role="dialog"] .modal__titulo').textContent.trim()).toBe('Nova compra')
+    expect(estado.chamadas.some((c) => c.metodo === 'GET' && c.rota === '/api/estoque/compras/nova')).toBe(true)
+    await por('select[name="rc-item"]', '30')
+    await por('input[name="rc-descricao"]', 'Buzzer avulso')
+    await por('input[name="rc-quantidade"]', '2')
+    await por('input[name="rc-valor"]', '90,00')
+    await por('input[name="rc-fornecedor"]', 'Fornecedor Y')
+    await por('select[name="rc-categoria"]', 'Equipamentos e rastreadores')
+    await por('select[name="rc-centro"]', 'Operação')
+    await clicar('[data-e="avancar"]')
+    const arq = new File(['%PDF'], 'recibo.pdf', { type: 'application/pdf' })
+    const campo = q('input[name="rc-comprovante"]')
+    Object.defineProperty(campo, 'files', { value: [arq] })
+    campo.dispatchEvent(new Event('change'))
+    await flushPromises()
+    await clicar('[data-e="avancar"]')
+    const listasAntes = estado.chamadas.filter((c) => c.metodo === 'GET' && c.rota.startsWith('/api/estoque/compras') && !c.rota.endsWith('/nova')).length
+    await clicar('[data-e="gravar"]')
+    const f = forms()[0]
+    expect(f.rota).toBe('/api/estoque/compras')
+    expect(f.corpo).toMatchObject({ descricao: 'Buzzer avulso', quantidade: '2', valor_total_centavos: '9000', item_id: '30' })
+    const listasDepois = estado.chamadas.filter((c) => c.metodo === 'GET' && c.rota.startsWith('/api/estoque/compras') && !c.rota.endsWith('/nova')).length
+    expect(listasDepois, 'a lista é lida de novo depois de registrar').toBe(listasAntes + 1)
+    t.unmount()
+  })
+
+  it('no card, o item que o pedido já escolheu nasce selecionado; código que não existe mais não escolhe nada', async () => {
+    estado.dados = { ...DADOS(), pedido: { ...DADOS().pedido, item_codigo: 'P-090' } }
+    let t = mount(RegistrarCompra, { props: { card: { id: 5887 } }, attachTo: document.body })
+    await flushPromises()
+    expect(q('select[name="rc-item"]').value).toBe('31')
+    expect(q('[role="dialog"] .modal__titulo').textContent).toContain('card #5887')
+    t.unmount()
+    document.body.innerHTML = ''
+    estado.dados = { ...DADOS(), pedido: { ...DADOS().pedido, item_codigo: 'P-999' } }
+    t = mount(RegistrarCompra, { props: { card: { id: 5887 } }, attachTo: document.body })
+    await flushPromises()
+    expect(q('select[name="rc-item"]').value).toBe('')
     t.unmount()
   })
 })

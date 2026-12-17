@@ -4714,3 +4714,10 @@ Regra que o banco não trava e o código garante: o saldo de cada item é a soma
 ## Migração 154 — elimina o painel Pós-venda (15/12/2026)
 
 Apaga as abas 161 (`PNL_1.2`) e 162 (`PNL_1.3`) de `painel_aba`; pela cascata saem as 8 etapas (465 a 472) e o destino da situação 15695 em `pipeline_destino`. Apaga as 8 linhas de `tela_concedida` das duas telas. Os formulários `ces`, `nps`, `contato` e `ideias-sugestoes` ficam com `painel` e `etapa_destino_id` nulos. `pos_venda` sai dos CHECK `painel_aba_painel_conhecido` e `formulario_painel_check` (valem `operacao`, `contratual`, `financeiro`, `compras`). A migração para se houver card (havia 0 em toda a vida). Para desfazer: a 094 recria abas e etapas, a 108 reaponta, e os CHECK voltam com a lista antiga.
+
+## 16/12/2026 — migrações 155 e 156 (formulário de sugestão de compras) e 157 (Pagamento técnicos na aba Serviço dos técnicos)
+
+- **155:** a restrição `formulario_campo_fonte_check` passa a aceitar `'estoque_itens'` (além de `'weso_placas'`); o formulário `compras` ganha o campo de lista "Item do inventário" (opcional, ordem 2, `opcoes = []`, `fonte = 'estoque_itens'`). Sem coluna nova.
+- **156:** a chave do campo passa de `ITEM` para `ITEM_DO_INVENTARIO` (`nosso_nome = item_do_inventario`), para ficar depois de `CONTACT_NAME` na ordem do jsonb e não entrar no resumo do card.
+- `estoque_compra.card_id` já era opcional desde a 151: a "Nova compra" do Estoque grava com `card_id` e `solicitacao_id` nulos, sem migração.
+- **157:** a etapa "Pagamento técnicos" (id em `config.pagamento_tecnicos_etapa_id`) passa da aba `PNL_1.4` para a `PNL_1.6` (`pipeline_etapa.aba_id`, `ordem = 0`), e todo `pipeline_card` de solicitação do formulário `pagamento-tecnicos` vai para essa aba e essa etapa (abertos e finalizados). Sem coluna nova. Retrato de antes em `~/backups/pagamento_cards_antes_da_157.txt`.

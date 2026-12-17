@@ -1,0 +1,93 @@
+-- 158 — API EXTERNA v1 (CRM e Prospect). PROPOSTA de 16/12: NÃO APLICADA.
+-- A extensão `.proposta` é de propósito: só vira `.sql` e só se aplica com a palavra dele.
+-- Aplicar pede restart no mesmo minuto (regra 1.4) e só a sessão principal aplica.
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS api_externa_chave (
+    id                  bigserial PRIMARY KEY,
+    consumidor          text NOT NULL CHECK (consumidor IN ('crm', 'prospect')),
+    prefixo             text NOT NULL UNIQUE CHECK (prefixo ~ '^[0-9a-f]{8}$'),
+    hash_chave          text NOT NULL CHECK (hash_chave ~ '^[0-9a-f]{64}$'),
+    -- cifrado (Fernet, `cifra.py`); o HMAC precisa do segredo em claro para conferir
+    segredo_assinatura  text NOT NULL CHECK (segredo_assinatura LIKE 'enc1:%'),
+    criada_em           timestamptz NOT NULL DEFAULT now(),
+    criada_por          integer REFERENCES atendente(id) ON DELETE SET NULL,
+    revogada_em         timestamptz,
+    revogada_por        integer REFERENCES atendente(id) ON DELETE SET NULL,
+    ultimo_uso_em       timestamptz
+);
+COMMENT ON TABLE api_externa_chave IS
+    'Chaves da API externa. A chave em claro NUNCA fica aqui: só o SHA-256. Até duas vivas por '
+    'consumidor durante a troca (regra do código, não do banco).';
+
+CREATE TABLE IF NOT EXISTS api_externa_chamada (
+    id          bigserial PRIMARY KEY,
+    quando      timestamptz NOT NULL DEFAULT now(),
+    consumidor  text,
+    chave_id    bigint REFERENCES api_externa_chave(id) ON DELETE SET NULL,
+    metodo      text NOT NULL,
+    rota        text NOT NULL,
+    status      integer NOT NULL,
+    ip          text
+);
+CREATE INDEX IF NOT EXISTS api_externa_chamada_quando ON api_externa_chamada (quando);
+COMMENT ON TABLE api_externa_chamada IS
+    'Registro de toda chamada da API externa. Sem corpo e sem chave.';
+
+CREATE TABLE IF NOT EXISTS api_externa_termo (
+    id              bigserial PRIMARY KEY,
+    consumidor      text NOT NULL,
+    chave_id        bigint REFERENCES api_externa_chave(id) ON DELETE SET NULL,
+    id_externo      text NOT NULL,
+    protocolo       text NOT NULL,
+    recebido_em     timestamptz NOT NULL DEFAULT now(),
+    numero_termo    text NOT NULL,
+    tipo_operacao   text NOT NULL,
+    dados           jsonb NOT NULL,
+    sha256_pdf      text NOT NULL CHECK (sha256_pdf ~ '^[0-9a-f]{64}$'),
+    teste           boolean NOT NULL DEFAULT false,
+    pendencias      jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ip              text,
+    solicitacao_id  bigint REFERENCES formulario_solicitacao(id) ON DELETE SET NULL,
+    card_id         bigint REFERENCES pipeline_card(id) ON DELETE SET NULL,
+    UNIQUE (consumidor, id_externo)
+);
+COMMENT ON TABLE api_externa_termo IS
+    'Termo assinado recebido do CRM: o JSON validado (com valores, em centavos), o hash do PDF, '
+    'o protocolo de rastreio e o chamado que nasceu. UNIQUE (consumidor, id_externo) é o que '
+    'impede o mesmo termo de virar dois chamados.';
+
+-- O formulário interno que dá forma ao chamado. Sem página pública (`interno`), `ativo = false`
+-- como o de Compras; o destino é a coluna Chamados da Operação, que a rota resolve na hora.
+INSERT INTO formulario (codigo, slug, titulo, setor, botao, descricao,
+                        ativo, ordem, gera_os, painel, interno, formato, bitrix_id)
+     SELECT 'TERMO_ASSINADO', 'termo-assinado', 'Termo assinado (CRM)', 'Operação', 'Enviar',
+            'Termo assinado recebido do CRM pela API. Não tem página: entra só pela integração.',
+            false, 110, false, 'operacao', true, 'classico', NULL
+      WHERE NOT EXISTS (SELECT 1 FROM formulario WHERE codigo = 'TERMO_ASSINADO');
+
+INSERT INTO formulario_campo
+       (formulario_id, nome, nosso_nome, rotulo, tipo, obrigatorio, multiplo, visivel, ordem, opcoes, ajuda, linhas)
+     SELECT f.id, t.nome, t.nosso_nome, t.rotulo, t.tipo, false, t.multiplo, true, t.ordem, '[]'::jsonb, NULL, t.linhas
+       FROM formulario f
+       CROSS JOIN (VALUES
+         ('OPERACAO',         'operacao',        'Operação',            'string', false,  1, NULL),
+         ('NUMERO_DO_TERMO',  'numero_do_termo', 'Número do termo',     'string', false,  2, NULL),
+         ('CLIENTE',          'cliente',         'Cliente',             'string', false,  3, NULL),
+         ('CONTATO',          'contato',         'Contato',             'string', false,  4, NULL),
+         ('ASSINATURA',       'assinatura',      'Assinatura',          'string', false,  5, NULL),
+         ('ITENS',            'itens',           'Itens (por código)',  'text',   false,  6, 8),
+         ('VEICULOS',         'veiculos',        'Veículos',            'text',   false,  7, 8),
+         ('CONDICOES',        'condicoes',       'Condições',           'text',   false,  8, 3),
+         ('OBSERVACOES',      'observacoes',     'Observações',         'text',   false,  9, 4),
+         ('PENDENCIAS',       'pendencias',      'Pendências',          'text',   false, 10, 4),
+         ('TESTE',            'teste',           'Teste',               'string', false, 11, NULL),
+         ('PROTOCOLO',        'protocolo',       'Protocolo',           'string', false, 12, NULL),
+         ('ID_NO_CRM',        'id_no_crm',       'Identificador no CRM','string', false, 13, NULL),
+         ('TERMO_ASSINADO',   'termo_assinado',  'Termo assinado',      'file',   false, 14, NULL),
+         ('ANEXOS',           'anexos',          'Anexos',              'file',   true,  15, NULL)
+       ) AS t(nome, nosso_nome, rotulo, tipo, multiplo, ordem, linhas)
+      WHERE f.codigo = 'TERMO_ASSINADO'
+        AND NOT EXISTS (SELECT 1 FROM formulario_campo c WHERE c.formulario_id = f.id AND c.nome = t.nome);
+
+COMMIT;

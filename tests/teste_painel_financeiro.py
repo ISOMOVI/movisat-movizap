@@ -49,8 +49,9 @@ CODIGO = "PNL_1.4"
 # 🔵 10/12: entrou "Pagamento técnicos" (pedido dele: coluna do Financeiro com o grupo técnico × sexta de
 # pagamento), na FRENTE das dez. Este teste ficou esperando dez de 10/12 a 15/12, vermelho; o nome `AS_DEZ`
 # fica para não mexer nas referências -- hoje são onze.
+# 🔵 16/12 (dele, migração 157): a coluna "Pagamento técnicos" SAIU do Financeiro e é a primeira da aba
+# Serviço dos técnicos. O Financeiro volta às dez de 06/11, e `AS_DEZ` volta a ser dez.
 AS_DEZ = [
-    "Pagamento técnicos",
     "Nova solicitação",
     "Contratos assinados",
     "Contrato vinculado no financeiro",
@@ -128,7 +129,7 @@ def teste_sao_dez_e_nenhuma_coluna_a_mais():
     """⚠️ Conta fechada: coluna sobrando é tão errado quanto coluna faltando --
     e seria o sintoma de a migração ter rodado duas vezes com nome diferente."""
     aba = pipeline.aba_por_codigo(CODIGO)
-    assert len(pipeline.etapas(aba["id"])) == 11   # as dez de 06/11 + "Pagamento técnicos" de 10/12
+    assert len(pipeline.etapas(aba["id"])) == 10   # as dez de 06/11; "Pagamento técnicos" foi para a PNL_1.6 em 16/12
 
 
 def teste_os_dois_fins_sao_os_dois_e_so_eles():

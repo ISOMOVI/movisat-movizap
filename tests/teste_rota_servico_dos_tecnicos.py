@@ -101,7 +101,8 @@ def teste_o_quadro_responde_e_nao_cai_no_curinga(cliente, token_owner,
     # 🚨 A FRASE DO DEFEITO, nomeada: se ela voltar, o curinga está comendo a
     # rota outra vez -- e um 400 genérico não diria qual erro é.
     assert "Painel desconhecido" not in r.text
-    assert [c["chave"] for c in r.json()["colunas"]][0] == "movimentacao"
+    # 🔵 16/12 (dele, migração 157): "Pagamento técnicos" é a PRIMEIRA coluna; a Movimentação vem depois.
+    assert [c["chave"] for c in r.json()["colunas"]][:2] == ["pagamento_tecnicos", "movimentacao"]
 
 
 def teste_sem_login_e_401(cliente):

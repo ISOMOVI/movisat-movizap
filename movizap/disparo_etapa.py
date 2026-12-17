@@ -181,7 +181,13 @@ def definir(situacao_id: int, texto: str | None, ativo: bool,
 # ⚠️ MANUTENÇÃO NÃO TEM TERMO, e isso é da natureza dela: não vem de contrato,
 # e o template dela não escreve TERMO nenhum. `{{Termo}}` sair vazio ali é
 # certo, não defeito -- medido: 1 das 6 OS da amostra tinha TERMO.
-_RX_TERMO = re.compile(r"TERMO\s+([A-Za-z0-9][A-Za-z0-9\-/\.]*)", re.I)
+# 🆕 16/12: `TERMO:8943` TAMBÉM VALE. O molde da MANUTENÇÃO COM TROCA escreve com dois-pontos e sem
+# espaço, e o leitor só aceitava `TERMO 8943`: a OS 17240 teve o aviso barrado por "não tem esse dado"
+# com o termo escrito na descrição. ⚠️ Continua exigindo espaço OU dois-pontos depois de TERMO:
+# "TERMOS de uso" não é termo.
+_RX_TERMO = re.compile(r"\bTERMO(?:\s*:\s*|\s+)([A-Za-z0-9][A-Za-z0-9\-/\.]*)", re.I)
+# Segmento que é campo técnico da descrição (termo, série que sai/entra, número da OS), não veículo.
+_RX_CAMPO_TECNICO = re.compile(r"^\s*(TERMO|SAIR[ÁA]|ENTRAR[ÁA]|O\.?\s?S)\s*(:|\s|$)", re.I)
 
 
 def _da_descricao(descricao: str | None) -> dict:
@@ -222,7 +228,37 @@ def _da_descricao(descricao: str | None) -> dict:
     # errar do que de acertar. A placa, que é o 1º segmento, foi consistente em
     # 3 de 3 descrições legíveis.
     achado["veiculo"] = partes[1] if len(partes) > 1 else ""
+    # 🆕 16/12: descrição sem o veículo põe um campo técnico no 2º lugar (`TERMO:8943` na 17240), e
+    # ele iria ao cliente como veículo. Campo técnico não é veículo: sai vazio.
+    if _RX_CAMPO_TECNICO.match(achado["veiculo"]):
+        achado["veiculo"] = ""
     return achado
+
+
+def _porque_faltou(descricao: str | None, faltando) -> str:
+    """🆕 16/12 (dele: *"se não tiver termo descrito ou tiver divergência de campo, informar já na
+    mensagem do erro"*). A CAUSA de cada chave vazia, olhando a descrição da OS: não está escrito,
+    ou está escrito fora do formato. Devolve frases prontas, ou vazio quando não há o que dizer.
+    🚨 Só descreve o que LEU; não sugere valor."""
+    faltando = set(faltando or [])
+    da_descricao = {"{{Termo}}", "{{Serviço Técnico}}", "{{Veículo e Placa}}"}
+    texto = (descricao or "").strip()
+    frases = []
+    if faltando & da_descricao:
+        if not texto:
+            frases.append("A OS está sem descrição.")
+        else:
+            if "{{Termo}}" in faltando:
+                m = re.search(r"\bTERMO\b[^|]*", texto, re.I)
+                if m:
+                    frases.append(f"A descrição traz “{m.group(0).strip()[:40]}”, fora do formato “TERMO 0000”.")
+                else:
+                    frases.append("A descrição da OS não traz o termo (falta o trecho “TERMO 0000”).")
+            if faltando & {"{{Serviço Técnico}}", "{{Veículo e Placa}}"}:
+                frases.append("A descrição não está no formato “Serviço: placa | veículo | ...”.")
+    if "{{Tipo de Solicitação}}" in faltando:
+        frases.append("O cabeçalho da OS está sem o serviço.")
+    return " ".join(frases)
 
 
 # As chaves que podem sair vazias sem barrar o envio.
@@ -797,8 +833,12 @@ def preparar_da_etapa(numero_os: int, situacao_id: int) -> dict:
     # mas a opção de mandar frase furada não é oferecida.
     if faltando:
         quais = ", ".join(sorted(set(faltando)))
+        # 🆕 16/12: a CAUSA vai na frase (não está escrito × está fora do formato).
+        causa = _porque_faltou(ficha.get("descricao"), faltando)
         motivo = (f"a mensagem desta etapa usa {quais}, e a OS "
-                  f"{numero_os} não tem esse dado. Não enviei — "
+                  f"{numero_os} não tem esse dado. "
+                  + (causa + " " if causa else "")
+                  + "Não enviei — "
                   "corrija a OS ou fale com o cliente pela conversa.")
         # 🆕 10/12: variável que NÃO EXISTE é texto da etapa errado (Iago);
         # variável que existe e veio vazia é dado da OS (operador).
@@ -851,6 +891,7 @@ def preparar_do_grupo(numeros: list[int], situacao_id: int) -> dict:
     from . import campo_etapa, fpsl_ponte
     por_telefone: dict[str, dict] = {}
     fora: list[dict] = []
+    descricoes: dict[int, str | None] = {}   # a descrição de cada OS, para dizer a causa
     for numero in numeros:
         try:
             ficha = fpsl_ponte.ficha_da_os(numero)
@@ -858,6 +899,7 @@ def preparar_do_grupo(numeros: list[int], situacao_id: int) -> dict:
             fora.append({"numero_os": numero,
                          **_sem_pergunta("ficha", f"não consegui ler a OS: {e}")})
             continue
+        descricoes[numero] = ficha.get("descricao")
         destino = telefone_da_os(ficha)
         if not destino["telefone"]:
             fora.append({"numero_os": numero, **_sem_pergunta(
@@ -885,13 +927,24 @@ def preparar_do_grupo(numeros: list[int], situacao_id: int) -> dict:
             continue
         if faltando:
             quais = ", ".join(sorted(set(faltando)))
-            sem = sorted({i["numero_os"] for i in g["itens"]
-                          for chave, campo in (("{{Termo}}", "termo"), ("{{Serviço Técnico}}", "servico"),
-                                               ("{{Veículo e Placa}}", "placa"), ("{{Tipo de Solicitação}}", "tipo"))
-                          if chave in faltando and not str(i.get(campo) or "").strip()})
+            # As chaves vazias de CADA OS (a mesma conta de antes, guardada por OS).
+            vazias = {i["numero_os"]: {
+                chave for chave, campo in (("{{Termo}}", "termo"), ("{{Serviço Técnico}}", "servico"),
+                                           ("{{Veículo e Placa}}", "placa"), ("{{Tipo de Solicitação}}", "tipo"))
+                if chave in faltando and not str(i.get(campo) or "").strip()}
+                for i in g["itens"]}
+            sem = sorted(n for n, chaves in vazias.items() if chaves)
             onde = f"a OS {', '.join(map(str, sem))}" if sem else "o grupo"
-            motivo = (f"a mensagem desta etapa usa {quais}, e {onde} não tem esse "
-                      "dado. Não enviei — corrija a OS ou fale com o cliente pela conversa.")
+            # 🆕 16/12 (dele: *"informar já na mensagem do erro"*): a CAUSA de cada OS, pela
+            # MESMA função do card sozinho (`_porque_faltou`), lendo a descrição DAQUELA OS.
+            causas = []
+            for n in sem:
+                frase = _porque_faltou(descricoes.get(n), vazias[n])
+                if frase:
+                    causas.append(f"OS {n}: {frase}")
+            motivo = (f"a mensagem desta etapa usa {quais}, e {onde} não tem esse dado. "
+                      + (" ".join(causas) + " " if causas else "")
+                      + "Não enviei — corrija a OS ou fale com o cliente pela conversa.")
             if any(c not in VARIAVEIS for c in faltando):
                 grupos.append({**base, **_sem_pergunta("texto_da_etapa", motivo)})
                 continue

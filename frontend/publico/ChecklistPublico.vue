@@ -13,6 +13,8 @@
 
    · O que a OS já sabe (serviço, cliente, placa, técnico) vem pronto no topo e
      NÃO é campo. As etapas nascem fechadas e não trancam: a ordem é do técnico.
+   · 🆕 16/12 (dele): link novo sobre o mesmo atendimento REABRE a resposta já enviada -- a página nasce
+     preenchida (`ctx.anterior`), foto e assinatura que não forem refeitas continuam valendo.
    · O link é só desta OS, vence, e morre ao enviar. O que vale é o servidor:
      ele confere tudo de novo e diz o que falta.
    · O texto digitado fica guardado no aparelho enquanto o link vale (as fotos
@@ -35,6 +37,7 @@ const erro = ref('')
 const enviando = ref(false)
 const iniciadoEm = new Date().toISOString()
 const recebido = ref(null)
+const jaTem = reactive({})              // campo -> quantos arquivos a resposta já enviada tem (correção pelo link novo)
 
 const etapas = computed(() => {
   const saida = []
@@ -46,8 +49,8 @@ const etapas = computed(() => {
   return saida
 })
 function preenchido(c) {
-  if (c.tipo === 'foto') return (arquivos[c.nome] || []).length > 0
-  if (c.tipo === 'assinatura') return !!assinou[c.nome]
+  if (c.tipo === 'foto') return (arquivos[c.nome] || []).length > 0 || (jaTem[c.nome] || 0) > 0
+  if (c.tipo === 'assinatura') return !!assinou[c.nome] || (jaTem[c.nome] || 0) > 0
   const v = valores[c.nome]
   return Array.isArray(v) ? v.length > 0 : String(v ?? '').trim() !== ''
 }
@@ -140,6 +143,10 @@ onMounted(async () => {
     if (!r.ok) { estado.value = 'invalido'; return }
     ctx.value = await r.json()
     for (const c of ctx.value.modelo.campos) if (c.tipo === 'marcar') valores[c.nome] = []
+    if (ctx.value.anterior) {            // a resposta já enviada; o rascunho do aparelho, se houver, vem por cima
+      Object.assign(valores, ctx.value.anterior.valores || {})
+      Object.assign(jaTem, ctx.value.anterior.arquivos || {})
+    }
     try { Object.assign(valores, JSON.parse(localStorage.getItem(CHAVE) || '{}')) } catch { /* rascunho ilegível: começa em branco */ }
     document.title = `Checklist · OS ${ctx.value.os.numero} · Movisat`
     estado.value = 'pronto'
@@ -161,13 +168,14 @@ onMounted(async () => {
     </section>
 
     <section v-else-if="estado === 'enviado'" class="ck__cartao ck__centro">
-      <h1>Checklist enviado.</h1>
+      <h1>{{ ctx.anterior ? 'Checklist corrigido e enviado.' : 'Checklist enviado.' }}</h1>
       <p>OS {{ ctx.os.numero }} · recebido pela Movisat<template v-if="recebido && recebido.id"> (nº {{ recebido.id }})</template>.</p>
       <p class="ck__fraco">Este link não vale mais.</p>
     </section>
 
     <template v-else>
       <p class="ck__validade">Este link é só da OS {{ ctx.os.numero }} e vale até {{ quando(ctx.expira_em) }}.</p>
+      <p v-if="ctx.anterior" class="ck__validade" data-e="correcao">Este checklist já foi enviado em {{ quando(ctx.anterior.enviado_em) }}. Corrija o que precisar e envie de novo: o que você não mexer continua como está.</p>
       <section class="ck__cartao ck__os">
         <strong>OS {{ ctx.os.numero }} · {{ ctx.os.servico }}</strong>
         <span>{{ ctx.os.cliente }}<template v-if="ctx.os.cidade"> · {{ ctx.os.cidade }}</template></span>
@@ -193,6 +201,7 @@ onMounted(async () => {
                 <div class="ck__marcas"><label v-for="o in c.opcoes" :key="o"><input v-model="valores[c.nome]" type="checkbox" :value="o" @change="guardar"> {{ o }}</label></div></div>
               <div v-else-if="c.tipo === 'foto'" class="ck__foto" :class="{ 'ck__foto--feita': (arquivos[c.nome] || []).length }">
                 <strong>{{ c.rotulo }}</strong> <span v-if="c.obrigatorio" class="ck__obrigatoria">obrigatória</span>
+                <p v-if="jaTem[c.nome]" class="ck__fraco" data-e="ja-tem">{{ jaTem[c.nome] }} foto(s) já enviada(s). Enviar nova substitui.</p>
                 <div class="ck__botoes">
                   <label class="botao ck__botao">Tirar foto<input type="file" accept="image/*" capture="environment" @change="escolher(c, $event)"></label>
                   <label class="botao ck__botao">Escolher da galeria<input type="file" accept="image/*" :multiple="!!c.multiplo" @change="escolher(c, $event)"></label>
@@ -200,6 +209,7 @@ onMounted(async () => {
                 <figure v-for="(a, i) in arquivos[c.nome] || []" :key="a.url"><img :src="a.url" :alt="c.rotulo"><button type="button" class="botao botao--pequeno" @click="tirarFoto(c, i)">Tirar esta foto</button></figure>
               </div>
               <div v-else-if="c.tipo === 'assinatura'" class="ck__campo">{{ c.rotulo }} (assine com o dedo)
+                <p v-if="jaTem[c.nome]" class="ck__fraco" data-e="ja-tem">Assinatura já enviada. Assinar de novo substitui.</p>
                 <canvas :ref="(el) => guardarTela(c.nome, el)" width="700" height="260" class="ck__assinatura"
                         @pointerdown.prevent="assinarInicio(c.nome, $event)" @pointermove.prevent="assinarMove(c.nome, $event)" @pointerup="assinarFim" @pointerleave="assinarFim"></canvas>
                 <button type="button" class="botao botao--pequeno" @click="limparAssinatura(c.nome)">Limpar assinatura</button>

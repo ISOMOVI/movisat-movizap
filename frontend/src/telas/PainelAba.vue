@@ -31,6 +31,7 @@ import DialogoDeChamado from '../componentes/DialogoDeChamado.vue'
 import CabecalhoDoPainel from '../componentes/CabecalhoDoPainel.vue'
 import CorpoDoCard from '../componentes/CorpoDoCard.vue'
 import PagamentoTecnicos from '../componentes/PagamentoTecnicos.vue'
+import HistoricoDoPainel from '../componentes/HistoricoDoPainel.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
 import { sessao } from '../estado/sessao.js'
 
@@ -465,6 +466,8 @@ async function soltarNaColuna(coluna) {
         </span>
       </template>
       <template #acoes>
+        <!-- 🆕 16/12, dele: o histórico de alterações, em ícone discreto, nas duas abas do Financeiro. -->
+        <HistoricoDoPainel v-if="codigo === 'PNL_1.4'" :codigo="codigo" />
         <!-- 🆕 10/12, dele: "Atualizar" vira só o ícone; o nome fica no
              `aria-label` (leitor de tela) e no `title` (mouse). -->
         <button class="botao botao--contorno botao--icone" type="button"

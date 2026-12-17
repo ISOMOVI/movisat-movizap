@@ -6559,6 +6559,22 @@ def quadro_do_servico(usuario: dict = Depends(auth.requer_tela("PNL_1.6"))):
     # dividir primeiro nao perderia nada, mas ler o anexo antes mantem a ordem
     # "enriquecer, depois reorganizar", que e mais facil de seguir.
     _dividir_sem_tecnico(quadro)
+    # 🆕 16/12 (dele, migração 157): a coluna "Pagamento técnicos" é a PRIMEIRA desta aba, e a
+    # Movimentação só traz o serviço de pedido APROVADO pelo operador. O que ficou de fora é
+    # contado (`sem_aprovacao`) para a tela dizer, em vez de sumir calado.
+    from . import pagamento_tecnicos
+    quadro["sem_aprovacao"] = pagamento_tecnicos.so_aprovados_na_movimentacao(
+        quadro, pagamento_tecnicos.os_aprovadas())
+    # ⚠️ O contador do cabeçalho ("N artefatos") acompanha o que a tela mostra: sem isto ele dizia 71
+    # ao lado de um valor somado só do visível (medido na foto de 16/12).
+    if isinstance(quadro.get("artefatos"), int):
+        quadro["artefatos"] = max(0, quadro["artefatos"] - quadro["sem_aprovacao"])
+    quadro["colunas"] = [{"chave": "pagamento_tecnicos", "nome": "Pagamento técnicos",
+                          "total": pagamento_tecnicos.pedidos_na_coluna(), "cards": []},
+                         # ⚠️ Sem repetir: se o quadro chegar com a coluna (objeto reaproveitado por
+                         # quem o entrega), ela não entra duas vezes.
+                         *(c for c in (quadro.get("colunas") or [])
+                           if c.get("chave") != "pagamento_tecnicos")]
     return quadro
 
 
@@ -8775,6 +8791,16 @@ def preparar_servicos(dados: ArtefatosMarcados,
                       usuario: dict = Depends(auth.requer_tela("PNL_1.6"))):
     """🔵 *"Os itens flegados e clicados em preparar, vão gerar novo card do
     técnico, agora preparando para pagamento."*"""
+    # 🆕 16/12 (dele: *"só as aprovadas seguem"*): a regra é da ROTA, não só da tela. Serviço sem pedido aprovado
+    # na coluna Pagamento técnicos não entra em lote.
+    from . import pagamento_tecnicos
+    try:
+        fora = pagamento_tecnicos.sem_pedido_aprovado(dados.artefatos)
+    except pagamento_tecnicos.Recusa as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    if fora:
+        raise HTTPException(status_code=422, detail=(
+            "Só serviço de pedido aprovado segue. Sem pedido aprovado: OS " + ", ".join(map(str, fora)) + "."))
     return fpsl_ponte.preparar_pagamentos(dados.artefatos,
                                           por=usuario.get("nome"))
 
@@ -9264,7 +9290,18 @@ def enviar_do_servico(lote_id: int,
                       usuario: dict = Depends(auth.requer_tela("PNL_1.6"))):
     """🔵 *"Depois de ter o arquivo gerado e baixado, os artefatos de valores
     usados nesse arquivo ficam neste card que vai para a próxima coluna."*"""
-    return fpsl_ponte.enviar_pagamento(lote_id, por=usuario.get("nome"))
+    r = fpsl_ponte.enviar_pagamento(lote_id, por=usuario.get("nome"))
+    # 🆕 16/12 (dele, etapa 6: "ok"): marcar o pagamento como enviado CONCLUI os pedidos pagos na hora, sem
+    # depender de alguém lembrar do "Concluir os pagos". ⚠️ O envio vale mesmo se a conclusão falhar: o
+    # motivo vai dito, e o botão da coluna continua lá.
+    from . import pagamento_tecnicos
+    if isinstance(r, dict):
+        try:
+            r["pedidos_concluidos"] = pagamento_tecnicos.concluir_pagos(_atendente_do_usuario(usuario)).get("pagos")
+        except Exception as e:  # noqa: BLE001
+            r["pedidos_concluidos"] = None
+            r["pedidos_erro"] = str(e)
+    return r
 
 
 # ---------------------------------------------------------------------------
@@ -9286,6 +9323,8 @@ from .rotas_orcamento_1012 import router as _rotas_orcamento_1012  # noqa: E402
 from .rotas_avisos_1112 import router as _rotas_avisos_1112  # noqa: E402
 from .rotas_estoque_1512 import router as _rotas_estoque_1512  # noqa: E402
 from .rotas_compras_1512 import router as _rotas_compras_1512  # noqa: E402
+from .rotas_estoque_1612 import router as _rotas_estoque_1612  # noqa: E402
+from .rotas_historico_1612 import router as _rotas_historico_1612  # noqa: E402
 
 app.include_router(_rotas_financeiro_1012)
 app.include_router(_rotas_operacao_1012)
@@ -9298,6 +9337,8 @@ app.include_router(_rotas_orcamento_1012)
 app.include_router(_rotas_avisos_1112)
 app.include_router(_rotas_estoque_1512)
 app.include_router(_rotas_compras_1512)
+app.include_router(_rotas_estoque_1612)
+app.include_router(_rotas_historico_1612)
 
 
 # ------------------------------------------------- a página pública do form
