@@ -12,6 +12,7 @@
    apresentação, não permissão.
    ============================================================================ */
 import { iniciais, corDaInicial } from '../util/avatar.js'
+import TemaDesenho from './TemaDesenho.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -434,6 +435,8 @@ watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, 
         <i class="bi bi-list" aria-hidden="true"></i>
       </button>
     </div>
+    <!-- 🆕 17/12: o fio de luzes do tema de época (mockup aprovado). -->
+    <TemaDesenho v-if="sessao.tema && !visualCompacto" :tema="sessao.tema" tipo="fio" class="menu__fio-tema" />
 
     <nav class="menu__nav" aria-label="Telas">
       <div v-for="grupo in grupos" :key="grupo.nome" class="menu__grupo">
@@ -497,6 +500,9 @@ watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, 
       </p>
     </nav>
 
+    <div v-if="sessao.tema && !visualCompacto" class="menu__pe-tema">
+      <TemaDesenho :tema="sessao.tema" tipo="pe" />
+    </div>
     <div class="menu__rodape">
       <!-- 🆕 09/12 (noite), dele: *"ao clicar no nome, no canto inferior
            'Iago', abrir o 'Minha conta' direto, como atalho"*. -->
@@ -504,9 +510,13 @@ watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, 
                   :class="{ 'menu__eu--atual': rota.path === '/config/minha-conta' }"
                   :title="`${sessao.usuario.nome} — Minha conta`"
                   aria-label="Abrir Minha conta">
-        <img v-if="minhaFoto" :src="minhaFoto" class="menu__eu-foto" alt="" />
-        <span v-else class="menu__eu-foto menu__eu-foto--iniciais" aria-hidden="true"
-              :style="{ background: corDaInicial(sessao.usuario.nome) }">{{ iniciais(sessao.usuario.nome) }}</span>
+        <!-- 🆕 17/12: o enfeite do tema também na MINHA foto (dele: "no ícone do user"). -->
+        <span class="menu__eu-moldura">
+          <TemaDesenho v-if="sessao.tema" :tema="sessao.tema" tipo="enfeite" />
+          <img v-if="minhaFoto" :src="minhaFoto" class="menu__eu-foto" alt="" />
+          <span v-else class="menu__eu-foto menu__eu-foto--iniciais" aria-hidden="true"
+                :style="{ background: corDaInicial(sessao.usuario.nome) }">{{ iniciais(sessao.usuario.nome) }}</span>
+        </span>
         <span class="menu__eu-texto">
           <span class="menu__eu-nome">{{ sessao.usuario.nome }}</span>
           <span class="menu__eu-dica">Minha conta</span>
@@ -843,4 +853,10 @@ watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, 
 .menu__eu-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--txt-sm); }
 .menu--compacto .menu__eu-nome { display: none; }
 .menu__eu-foto--iniciais { user-select: none; letter-spacing: .02em; }
+
+/* 🆕 17/12: tema de época -- o fio de luzes sob a marca e o desenho no pé. */
+.menu__fio-tema { padding: 0 var(--e-3); margin-top: -2px; color: var(--menu-texto); flex: none; }
+.menu__pe-tema { padding: 0 var(--e-3) 0; opacity: .45; flex: none; line-height: 0; }
+.menu__eu-moldura { position: relative; flex: none; display: inline-flex; }
+.menu__eu-moldura :deep(.tema-desenho--enfeite) { z-index: var(--z-conteudo); }
 </style>

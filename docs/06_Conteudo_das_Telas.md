@@ -10542,3 +10542,15 @@ O que saiu em 15/12: o "Entrar" de dentro da barra (foi para o cabeçalho); o "E
 Trava: `frontend/src/ux_bloco_c_1512.teste.js`, bloco "botões da conversa" — nenhum rótulo de ação aparece duas vezes na conversa aberta, nos quatro estados (minha, de fora com dono, de fora sem dono, encerrada), com a barra fechada e aberta. Botão novo na conversa entra nesta tabela e na lista `ACOES` daquele teste.
 
 Não visto no navegador: a conversa aberta (a sonda não abre conversa de verdade); só a lista foi fotografada (92 "Entrar", 8 "Assumir" na aba Todas de um usuário novo).
+
+
+## 17/12/2026 — textos novos nas telas (detalhe em `05_Frontend.md` e `07_Canais.md`)
+
+| Tela | Texto | Quando aparece |
+|---|---|---|
+| Serviço dos técnicos (`PNL_1.6`), card da Movimentação | "Técnico do pedido sem cadastro no Harmonit: <nome>." | card sem técnico do Harmonit que tem pedido; sem pedido continua "Sem técnico identificado: não há a quem pagar." |
+| Pagamento técnicos, grupo aberto | "Técnico sem cadastro no Harmonit: cadastre o técnico para poder aprovar." | grupo de técnico sem cadastro; os três botões de aprovar ficam travados |
+| Pagamento técnicos, depois de aprovar | "#N aprovado com justificativa. Valor do pedido gravado na OS N." | aprovação que gravou o valor do pedido na OS |
+| Pagamento técnicos, recusa do servidor | "<técnico> não tem cadastro de técnico no Harmonit. Cadastre o técnico antes de aprovar o pedido." · "O pedido vale R$ X e a OS está com R$ Y no ERP. ..." · "Não consegui gravar o valor aprovado na OS N: ... O pedido não foi aprovado." | aprovação recusada |
+| Configurações (`CFG_0.1`) | grupos "Geral", "Atendimento", "Operação e painéis", "Sistema" · campo "buscar configuração" · "Nada com esse nome." | sempre; a última só com busca sem resultado |
+| Formulário público "Compra de equipamento" | etapas "Contrato", "Seus dados", "O pedido" · "Quantidade. Deixe em branco se não precisar." · botão "Solicitar pedido" | formulário desligado até ele ligar |

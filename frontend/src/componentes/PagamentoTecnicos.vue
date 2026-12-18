@@ -112,8 +112,10 @@ async function agir(caminho, corpo, frase) {
   erro.value = ''
   aviso.value = ''
   try {
-    await api.post(`${BASE}${caminho}`, corpo || {})
-    aviso.value = frase
+    const r = await api.post(`${BASE}${caminho}`, corpo || {})
+    /* 🆕 17/12: aprovado com valor diferente do ERP, o valor do pedido foi gravado na OS -- a tela diz em quais. */
+    const gravadas = ((r && r.valor_na_os && r.valor_na_os.os) || []).map((x) => x.numero_os)
+    aviso.value = gravadas.length ? `${frase} Valor do pedido gravado na OS ${gravadas.join(', ')}.` : frase
     motivoDe.value = null
     await carregar()
     emit('mudou')
@@ -146,6 +148,10 @@ function aprovarConferidos() {
 }
 function concluirPagos() { return agir('/concluir-pagos', {}, 'Pagos concluídos.') }
 
+/* 🆕 17/12, dele: *"não pode aprovar técnico sem cadastro"*. O servidor recusa; a tela já diz antes do clique.
+   ⚠️ `=== null`, não "falso": resposta sem o campo não trava nada. */
+const PORQUE_SEM_CADASTRO = 'Técnico sem cadastro no Harmonit: cadastre o técnico para poder aprovar.'
+const semCadastro = computed(() => !!aberto.value && !somenteVer.value && aberto.value.harmonit_tecnico_id === null)
 const conferidosAbertos = computed(() => pedidosVisiveis.value
   .filter((p) => p.estado === 'aberto' && p.conferido))
 const anterioresVivos = (p) => (p.duplicado || []).filter((d) => d.anterior)
@@ -291,6 +297,7 @@ defineExpose({ carregar })
             </div>
           </div>
 
+          <p v-if="semCadastro" class="pgt__erro" role="note" data-e="sem-cadastro">{{ PORQUE_SEM_CADASTRO }}</p>
           <p v-if="erro" class="pgt__erro" role="alert">{{ erro }}</p>
           <p v-if="aviso" class="pgt__ok" role="status">{{ aviso }}</p>
 
@@ -342,9 +349,11 @@ defineExpose({ carregar })
                            alterar à mão ou pedir para gerar outro pedido"*. O que confere aprova direto; o que
                            diverge só aprova com a justificativa escrita. -->
                       <button v-if="p.conferido" class="botao botao--pequeno botao--primario"
-                              type="button" :disabled="ocupado" @click="aprovar(p)">Aprovar</button>
+                              type="button" :disabled="ocupado || semCadastro" :title="semCadastro ? PORQUE_SEM_CADASTRO : null"
+                              @click="aprovar(p)">Aprovar</button>
                       <button v-else class="botao botao--pequeno botao--contorno pgt__larga"
-                              type="button" :disabled="ocupado" @click="pedirMotivo(p, 'aprovado')">Aprovar com justificativa</button>
+                              type="button" :disabled="ocupado || semCadastro" :title="semCadastro ? PORQUE_SEM_CADASTRO : null"
+                              @click="pedirMotivo(p, 'aprovado')">Aprovar com justificativa</button>
                       <button v-for="d in anterioresVivos(p)" :key="d.pedido_id"
                               class="botao botao--contorno botao--pequeno pgt__larga" type="button"
                               :disabled="ocupado" @click="substituir(p, d.pedido_id)">
@@ -390,7 +399,8 @@ defineExpose({ carregar })
           <div v-if="!somenteVer" class="pgt__rodape">
             <span>{{ plural(conferidosAbertos.length, 'conferido aberto', 'conferidos abertos') }}</span>
             <button class="botao botao--primario" type="button"
-                    :disabled="ocupado || !conferidosAbertos.length" @click="aprovarConferidos">
+                    :disabled="ocupado || !conferidosAbertos.length || semCadastro"
+                    :title="semCadastro ? PORQUE_SEM_CADASTRO : null" @click="aprovarConferidos">
               Aprovar os {{ conferidosAbertos.length }} conferidos
             </button>
           </div>

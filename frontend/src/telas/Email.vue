@@ -1895,7 +1895,10 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
       </div>
 
       <!-- leitura -->
-      <div class="cartao email__leitura">
+      <!-- 🆕 17/12, dele: no celular *"não abrem leitura ao clicar ... não há
+           espaço em tela, poderia sobrepor e ter 'x'"*. Abaixo de 760 px a
+           leitura abre POR CIMA da lista e o "x" a fecha. -->
+      <div class="cartao email__leitura" :class="{ 'email__leitura--aberta': !!aberta }">
         <div v-if="!aberta" class="email__vazio">
           <i class="bi bi-envelope-open" aria-hidden="true"></i>
           <p>Escolha uma mensagem para ler</p>
@@ -1905,6 +1908,10 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
                QUEM ela é -- e responder sem ver o remetente é como se
                responde para a pessoa errada. -->
           <header class="email__cabecalho">
+            <button class="botao botao--contorno email__fechar-leitura" type="button"
+                    aria-label="Fechar a leitura" @click="aberta = null">
+              <i class="bi bi-x-lg" aria-hidden="true"></i> Fechar
+            </button>
             <div class="email__cabecalho-topo">
               <h2 class="email__titulo">{{ aberta.assunto || '(sem assunto)' }}</h2>
               <div class="linha">
@@ -2162,9 +2169,28 @@ onUnmounted(() => document.removeEventListener('keydown', atalho))
   .email { grid-template-columns: minmax(260px, 320px) 1fr; }
   .email__lado { display: none; }
 }
+/* O "x" da leitura só existe onde ela abre por cima (celular). */
+.email__fechar-leitura { display: none; }
 @media (max-width: 760px) {
   .email { grid-template-columns: 1fr; height: auto; }
-  .email__lista, .email__leitura { max-height: 60vh; }
+  /* 🆕 17/12 (dele): a lista fica com a tela; a leitura só aparece com uma
+     mensagem aberta, POR CIMA de tudo, e fecha no "x". Antes ela abria
+     embaixo da lista, fora da vista: tocar no e-mail parecia não fazer nada. */
+  .email__lista { max-height: none; }
+  .email__leitura { display: none; }
+  .email__leitura.email__leitura--aberta {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    max-height: none;
+    border-radius: 0;
+    overflow-y: auto;
+  }
+  .email__fechar-leitura { display: inline-flex; margin-bottom: var(--e-2); min-height: 44px; }
+  /* Medido na sonda de 390 px: os botões do cabeçalho saíam pela direita. */
+  .email__leitura--aberta .email__cabecalho-topo { flex-direction: column; align-items: stretch; }
+  .email__leitura--aberta .email__cabecalho-topo .linha { flex-wrap: wrap; }
 }
 
 .email__lado { padding: var(--e-2); display: flex; flex-direction: column; gap: 2px; }

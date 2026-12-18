@@ -12,7 +12,8 @@
    lista serve para desenhar menu e negar navegação cedo; a barreira de
    verdade é a rota do backend, que checa de novo em toda requisição.
    ============================================================================ */
-import { reactive, computed, ref } from 'vue'
+import { reactive, computed, ref, watch } from 'vue'
+import { aplicarTema } from '../util/tema.js'
 import { api, definirToken, temToken, quandoPerderSessao } from '../api/cliente.js'
 import { aplicarEscala, aplicarAparencia, APARENCIA_PADRAO } from '../util/fonte.js'
 
@@ -32,6 +33,9 @@ export const sessao = reactive({
   /** true enquanto a restauração de sessão do arranque não terminou */
   carregando: false,
 })
+
+/* 🆕 17/12: toda mudança do tema (login, sair, Minha conta) vai para a raiz da página. */
+watch(() => sessao.tema, (id) => aplicarTema(id), { immediate: true })
 
 export const autenticado = computed(() => Boolean(sessao.usuario))
 
@@ -58,6 +62,7 @@ function limpar() {
   definirToken('')
   aplicarAparencia(APARENCIA_PADRAO)   // e à aparência padrão (09/12)
   sessao.aparencia = { ...APARENCIA_PADRAO }
+  sessao.tema = null
 }
 
 /* 🔵 15/10, decisão dele: *"o login vale até a virada do dia; o rascunho
@@ -117,6 +122,8 @@ export async function carregarEu() {
   aplicarEscala(eu.escala_fonte)
   /* 🆕 09/12 (noite): fundo e letra do menu e a fonte -- idem. */
   sessao.aparencia = aplicarAparencia(eu.aparencia)
+  /* 🆕 17/12: o tema de época que vale para mim hoje (o servidor decide). */
+  sessao.tema = eu.tema || null
   sessao.telas = eu.telas || []
   /* Vem daqui também, e não só da resposta do login: um F5 não refaz o
      login, e quem entra pelo Google nem passa pela rota de senha. */

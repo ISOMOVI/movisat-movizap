@@ -123,6 +123,60 @@ const abas = computed(() =>
 
 const ativa = ref(null)
 
+/* 🆕 17/12 (mockup aprovado: *"mockup novo das configurações ok"*; e antes,
+   *"fica melhor com as abas mesmo, se não o menu lateral fica muito longo"*).
+   AS 17 ABAS NUMA BARRA SÓ VIRARAM DUAS FILEIRAS DE ABAS: em cima o GRUPO,
+   embaixo só as abas do grupo escolhido (no máximo cinco).
+   🚨 NADA SE PERDE: as mesmas 17 abas, os mesmos componentes e as mesmas rotas
+   -- o grupo é só o caminho até a aba. Aba que não estiver em grupo nenhum
+   cai em "Sistema" em vez de sumir.
+   ⚠️ A permissão continua por tela: grupo sem nenhuma aba visível não aparece. */
+const GRUPOS = [
+  { nome: 'Geral', codigos: ['CFG_7.1', 'CFG_10.1', 'CFG_11.1', 'CFG_6.1'] },
+  { nome: 'Atendimento', codigos: ['CFG_1.1', 'CFG_4.1', 'CFG_12.1', 'CFG_5.1', 'CFG_2.1'] },
+  { nome: 'Operação e painéis', codigos: ['CFG_15.1', 'CFG_17.1', 'CFG_16.1', 'CFG_14.1', 'CFG_13.1'] },
+  { nome: 'Sistema', codigos: ['CFG_3.1', 'CFG_8.1', 'CFG_9.1'] },
+]
+const grupos = computed(() => {
+  const visiveis = new Map(abas.value.map((a) => [a.codigo, a]))
+  const agrupados = new Set(GRUPOS.flatMap((g) => g.codigos))
+  const soltas = abas.value.filter((a) => !agrupados.has(a.codigo))
+  return GRUPOS
+    .map((g) => ({
+      nome: g.nome,
+      abas: [...g.codigos.filter((c) => visiveis.has(c)).map((c) => visiveis.get(c)),
+             ...(g.nome === 'Sistema' ? soltas : [])],
+    }))
+    .filter((g) => g.abas.length)
+})
+const grupoDe = (codigo) => grupos.value.find((g) => g.abas.some((a) => a.codigo === codigo))?.nome || null
+const grupoAtivo = computed(() => grupoDe(ativa.value))
+
+/* A busca atravessa os grupos: acha pelo nome da aba ou pelo código. */
+const busca = ref('')
+const termo = computed(() => busca.value.trim().toLowerCase())
+const abasDaFileira = computed(() => {
+  if (termo.value) {
+    return grupos.value.flatMap((g) => g.abas
+      .filter((a) => `${a.rotulo} ${a.codigo}`.toLowerCase().includes(termo.value))
+      .map((a) => ({ ...a, grupo: g.nome })))
+  }
+  return grupos.value.find((g) => g.nome === grupoAtivo.value)?.abas || []
+})
+
+/* Ao trocar de grupo, volta para a última aba usada nele (nesta visita). */
+const ultimaDoGrupo = {}
+watch(ativa, (codigo) => { const g = grupoDe(codigo); if (g) ultimaDoGrupo[g] = codigo })
+function abrirGrupo(grupo) {
+  busca.value = ''
+  const guardada = ultimaDoGrupo[grupo.nome]
+  abrir(grupo.abas.some((a) => a.codigo === guardada) ? guardada : grupo.abas[0].codigo)
+}
+function abrirDaBusca(codigo) {
+  busca.value = ''
+  abrir(codigo)
+}
+
 /* A rota manda: `/config/canais` abre na aba de Canais. É isso que faz link
    antigo, favorito e histórico do navegador continuarem funcionando. */
 function daRota() {
@@ -146,16 +200,36 @@ function abrir(codigo) {
 
 <template>
   <div class="config">
-    <nav class="config__abas" aria-label="Configurações">
-      <button v-for="aba in abas" :key="aba.codigo"
+    <div v-if="abas.length" class="config__topo">
+      <nav class="config__grupos" aria-label="Grupos de configuração">
+        <button v-for="g in grupos" :key="g.nome"
+                class="config__grupo"
+                :class="{ 'config__grupo--ativo': !termo && g.nome === grupoAtivo }"
+                type="button"
+                :aria-current="!termo && g.nome === grupoAtivo ? 'true' : undefined"
+                @click="abrirGrupo(g)">
+          {{ g.nome }}
+          <span class="config__conta">{{ g.abas.length }}</span>
+        </button>
+      </nav>
+      <input v-model="busca" class="campo__entrada config__busca" type="search"
+             name="config-busca" placeholder="buscar configuração"
+             aria-label="Buscar configuração" />
+    </div>
+
+    <nav v-if="abas.length" class="config__abas" aria-label="Configurações">
+      <button v-for="aba in abasDaFileira" :key="aba.codigo"
               class="config__aba"
               :class="{ 'config__aba--ativa': aba.codigo === ativa }"
               type="button"
               :aria-current="aba.codigo === ativa ? 'page' : undefined"
               :title="aba.codigo"
-              @click="abrir(aba.codigo)">
+              @click="termo ? abrirDaBusca(aba.codigo) : abrir(aba.codigo)">
         {{ aba.rotulo }}
+        <span v-if="aba.grupo" class="config__de">{{ aba.grupo }}</span>
+        <span class="config__codigo">{{ aba.codigo }}</span>
       </button>
+      <span v-if="termo && !abasDaFileira.length" class="config__nada">Nada com esse nome.</span>
     </nav>
 
     <p v-if="!abas.length" class="aviso aviso--info">
@@ -176,36 +250,102 @@ function abrir(codigo) {
 <style scoped>
 .config { display: flex; flex-direction: column; min-height: 0; }
 
+/* 🆕 17/12: duas fileiras de abas. As duas ROLAM DE LADO em vez de quebrar
+   linha -- quebrar linha era justamente o "jogado" da barra de 17 nomes. */
+.config__topo {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--e-4);
+  border-bottom: var(--borda-fina) solid var(--borda);
+}
+.config__grupos { display: flex; gap: var(--e-5); overflow-x: auto; min-width: 0; }
+.config__grupo {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e-2);
+  min-height: var(--altura-toque);
+  padding: 0 0 var(--e-1);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--texto-fraco);
+  font-family: inherit;
+  font-size: var(--txt-lg);
+  font-weight: var(--peso-medio);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.config__grupo:hover { color: var(--texto); }
+.config__grupo--ativo { color: var(--texto); font-weight: var(--peso-forte); border-bottom-color: var(--acento); }
+.config__grupo:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.config__conta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--e-1);
+  border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-full);
+  background: var(--superficie-2);
+  color: var(--texto-fraco);
+  font-size: var(--txt-xs);
+  font-weight: var(--peso-medio);
+}
+.config__grupo--ativo .config__conta { background: var(--acento); border-color: var(--acento); color: #fff; }
+.config__busca { flex: none; width: 230px; max-width: 40vw; margin-bottom: var(--e-2); }
+
 .config__abas {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: var(--e-1);
-  padding-bottom: var(--e-3);
+  min-height: calc(var(--altura-toque) + var(--e-3) * 2);
+  padding: var(--e-3) var(--e-3);
   margin-bottom: var(--e-4);
+  background: var(--superficie-2);
   border-bottom: var(--borda-fina) solid var(--borda);
+  overflow-x: auto;
 }
 
 .config__aba {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e-2);
   min-height: var(--altura-toque);
   padding: 0 var(--e-4);
   border: var(--borda-fina) solid transparent;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--texto-fraco);
   font-family: inherit;
   font-size: var(--txt-md);
   font-weight: var(--peso-medio);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--tempo-rapido) var(--curva),
               color var(--tempo-rapido) var(--curva);
 }
-.config__aba:hover { background: var(--superficie-2); color: var(--texto); }
+.config__aba:hover { background: var(--superficie-3); color: var(--texto); }
 .config__aba--ativa {
-  background: var(--acento);
-  border-color: var(--acento);
-  color: #fff;
+  background: var(--superficie);
+  border-color: var(--borda-forte);
+  color: var(--texto);
+  font-weight: var(--peso-forte);
+  box-shadow: var(--sombra-1);
 }
+.config__aba--ativa:hover { background: var(--superficie); }
 .config__aba:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.config__codigo { font-family: var(--fonte-mono); font-size: var(--txt-xs); font-weight: var(--peso-normal); color: var(--texto-apagado); }
+.config__de { font-size: var(--txt-xs); font-weight: var(--peso-normal); color: var(--texto-fraco); }
+.config__nada { color: var(--texto-fraco); font-style: italic; }
+
+@media (max-width: 720px) {
+  .config__topo { flex-direction: column; align-items: stretch; gap: var(--e-2); }
+  .config__busca { width: 100%; max-width: none; }
+}
 
 .config__conteudo { min-height: 0; }
 </style>

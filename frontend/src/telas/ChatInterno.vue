@@ -28,6 +28,10 @@ import BotaoMensagensRapidas from '../componentes/BotaoMensagensRapidas.vue'
 import BotaoFormularioInterno from '../componentes/BotaoFormularioInterno.vue'
 import SeletorEmoji from '../componentes/SeletorEmoji.vue'
 import ColecaoDeFigurinhas from '../componentes/ColecaoDeFigurinhas.vue'
+import TemaDesenho from '../componentes/TemaDesenho.vue'
+import { sessao } from '../estado/sessao.js'
+import { TEMAS, temaValido, estiloDoTema, lerWink, semPrefixoWink, cenaDoWink,
+         winksMudos, silenciarWinks } from '../util/tema.js'
 import HubAnexos from '../componentes/HubAnexos.vue'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
@@ -58,6 +62,38 @@ const recadoDoOutro = computed(() => {
     || (membros.value || []).find((m) => !m.sou_eu)?.recado
     || null
 })
+/* 🆕 17/12, dele: a frase de "como se sente hoje" aparece dentro do chat
+   aberto e *"fica passando em movimento, para quando for maior do que a
+   dimensão do campo, mas não altere a dimensão, somente o sentimento"*. O
+   campo mantém a largura; só o texto corre, e só quando não cabe. */
+/* 🆕 17/12 (tarde), dele: *"o efeito de carrossel no status, tbm na conversa
+   fechada na lista de chats"*. Na lista são várias frases, então a medida é
+   uma diretiva (`v-corre`): cada item mede a si mesmo ao nascer e ao mudar. */
+function medirCorre(el) {
+  const texto = el.firstElementChild
+  const sobra = texto ? texto.scrollWidth - el.clientWidth : 0
+  const corre = sobra > 2
+  el.classList.toggle('ci__recado--corre', corre)
+  if (corre) {
+    el.style.setProperty('--ci-sobra', sobra + 'px')
+    el.style.setProperty('--ci-tempo', Math.max(6, Math.round(sobra / 20)) + 's')
+  }
+}
+const vCorre = { mounted: medirCorre, updated: medirCorre }
+const recadoCab = ref(null)
+const recadoSobra = ref(0)
+const recadoTempo = computed(() => Math.max(6, Math.round(recadoSobra.value / 20)))
+function medirRecado() {
+  const el = recadoCab.value
+  const texto = el?.firstElementChild
+  const sobra = el && texto ? texto.scrollWidth - el.clientWidth : 0
+  recadoSobra.value = sobra > 2 ? sobra : 0
+}
+watch([recadoDoOutro, () => sala.value?.id], () => nextTick(medirRecado), { flush: 'post' })
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', medirRecado)
+  onUnmounted(() => window.removeEventListener('resize', medirRecado))
+}
 const route = useRoute()
 const router = useRouter()
 
@@ -344,6 +380,8 @@ async function carregar({ silencioso = false } = {}) {
 
 async function abrir(salaId, { silencioso = false, recarregarLista = true } = {}) {
   try {
+    // 🆕 17/12: quantas eu ainda não tinha lido, ANTES de a leitura zerar a conta.
+    const naoLidasAntes = salas.value.find((s) => s.id === salaId)?.nao_lidas || 0
     const r = await api.get(`/api/chat/salas/${salaId}`)
     // 🆕 10/12: sala NOVA abre de novo com as 60 mais recentes; o laço de 5 s
     // (mesma sala) não mexe na janela que a pessoa abriu.
@@ -355,6 +393,7 @@ async function abrir(salaId, { silencioso = false, recarregarLista = true } = {}
        continua o MESMO objeto, e sem mudança nenhuma a lista nem é tocada. */
     const m = mesclarPorId(mensagens.value, r.mensagens || [])
     if (m.mudou) mensagens.value = m.lista
+    tocarWinksNovos(salaId, r.mensagens || [], naoLidasAntes)
     // ⚠️ Cada anexo é buscado UMA vez: o `carregarMidia` marca "em andamento"
     // antes de ir, então o laço de 5 s não rebaixa o que já está na mão.
     // 🆕 10/12: só a JANELA busca mídia (as ocultas, quando aparecerem).
@@ -841,6 +880,104 @@ async function enviarArquivo() {
    baixada como o painel já faz para mostrá-la e vai como ARQUIVO pela rota
    que o chat já tem -- nenhuma rota nova, nada sai para o WhatsApp.
    🚨 A figurinha não consome o rascunho: o texto e as menções ficam no campo. */
+/* ---- 🆕 17/12: TEMA DE ÉPOCA E WINKS (mockups aprovados por ele) -----------
+   Na MINHA tela: a borda e o canto do quadro, o fio do cabeçalho e o Enviar.
+   Os COLEGAS veem o enfeite em volta da foto (`sl.com_tema`) e os winks.
+   Wink é uma mensagem de texto fixo ("[wink] Natal · Neve") gravada pela rota
+   própria (um por minuto por conversa); a tela a mostra como nota e toca a
+   cena de 3 s, uma vez, para quem recebe com a conversa aberta. */
+const meuTema = computed(() => temaValido(sessao.tema))
+const estiloTema = computed(() => estiloDoTema(meuTema.value))
+const winksAbertos = ref(false)
+const cenaWink = ref(null)
+const winksMudo = ref(winksMudos())
+let fimDaCena = null
+function tocarWink(tema, indice) {
+  if (!temaValido(tema)) return
+  clearTimeout(fimDaCena)
+  cenaWink.value = { tema, indice, pecas: cenaDoWink(tema, indice) }
+  fimDaCena = setTimeout(() => { cenaWink.value = null }, 3200)
+}
+function winkDe(m) {
+  return m && !m.apagada_em ? lerWink(m.texto) : null
+}
+async function enviarWink(indice) {
+  if (!sala.value || !meuTema.value) return
+  winksAbertos.value = false
+  erro.value = ''
+  try {
+    await api.post(`/api/chat/salas/${sala.value.id}/wink`, { indice })
+    tocarWink(meuTema.value, indice)
+    await abrir(sala.value.id)
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui enviar o wink.'
+  }
+}
+function alternarMudo() {
+  winksMudo.value = !winksMudo.value
+  silenciarWinks(winksMudo.value)
+}
+/* O wink RECEBIDO toca uma vez só. Com a conversa aberta: mensagem com id maior
+   que o último visto. 🆕 17/12 (tarde), dele: *"ao receber fora do chat e
+   entrar, ele roda mesmo? só rodar o último, se houver mais de 1"* -- ao ENTRAR
+   na conversa, toca o ÚLTIMO wink entre as mensagens ainda não lidas (as
+   `naoLidas` do item da lista); o que já foi lido não toca de novo. */
+const winkVisto = { sala: null, id: 0 }
+function tocarWinksNovos(salaId, lista, naoLidas = 0) {
+  const maior = lista.reduce((n, m) => Math.max(n, m.id || 0), 0)
+  if (winkVisto.sala !== salaId) {
+    winkVisto.sala = salaId
+    winkVisto.id = maior
+    if (naoLidas > 0 && !winksMudo.value) {
+      const w = lista.filter((m) => !m.minha).slice(-naoLidas).map(winkDe).filter(Boolean).pop()
+      if (w) tocarWink(w.tema, w.indice)
+    }
+    return
+  }
+  const novos = lista.filter((m) => (m.id || 0) > winkVisto.id && !m.minha)
+  winkVisto.id = Math.max(winkVisto.id, maior)
+  if (winksMudo.value) return
+  const w = novos.map(winkDe).filter(Boolean).pop()
+  if (w) tocarWink(w.tema, w.indice)
+}
+
+/* 🆕 17/12, dele: *"diminua só um pouco o tamanho dela no chat interno"* e
+   *"quando clica na figurinha para salvar, não tem essa função"*. A figurinha
+   viaja como arquivo `figurinha.<ext>` (ver `enviarFigurinha`): é por esse nome
+   que a tela a reconhece. Tocar nela abre a tela cheia COM o botão de salvar. */
+function ehFigurinha(m) {
+  return /^figurinha\./i.test(m?.midia_nome || '')
+}
+const figurinhaAberta = ref(null)
+const salvandoFigurinha = ref(false)
+function abrirImagem(m) {
+  emTelaCheia.value = midias[m.midia_id]
+  figurinhaAberta.value = ehFigurinha(m) ? m : null
+}
+function fecharCheia() {
+  emTelaCheia.value = null
+  figurinhaAberta.value = null
+}
+async function salvarFigurinhaAberta() {
+  const m = figurinhaAberta.value
+  if (!m || !sala.value || salvandoFigurinha.value) return
+  salvandoFigurinha.value = true
+  try {
+    await api.post(`/api/chat/salas/${sala.value.id}/mensagens/${m.id}/salvar-figurinha`)
+    recado.value = 'Figurinha salva na sua coleção.'
+  } catch (e) {
+    erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui salvar a figurinha.'
+  } finally {
+    salvandoFigurinha.value = false
+    fecharCheia()
+  }
+}
+
+/* 🆕 17/12, dele: *"os botões do chat no mobile, podem ficar ocultos tbm, até
+   que eu os abra, dando mais espaço de leitura em tela"*. No celular a fileira
+   mostra só o "+" e o Enviar; o "+" abre o resto. No computador nada muda. */
+const ferramentasAbertas = ref(false)
+
 async function enviarFigurinha(f) {
   if (!sala.value || enviandoArquivo.value) return
   enviandoArquivo.value = true
@@ -1259,11 +1396,9 @@ function quando(iso) {
          sabia. E é a ÚNICA repetição permitida deste recado -- ele já esteve
          em três lugares ao mesmo tempo, e três avisos iguais viram
          decoração que o olho pula. -->
-    <p class="barra-interna" role="note">
-      <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
-      <strong>Conversa interna.</strong>
-      <span>Nada aqui chega ao cliente — para falar com ele, use o WhatsApp.</span>
-    </p>
+    <!-- 🔵 17/12, dele: *"pode remover essa mensagem finalmente"* -- a faixa
+         "Conversa interna. Nada aqui chega ao cliente" saiu. O selo "interno"
+         na barra da conversa continua dizendo onde a pessoa está. -->
 
     <header class="tela__cabecalho">
       <div>
@@ -1385,6 +1520,7 @@ function quando(iso) {
                     aria-hidden="true">
                 <!-- 🔵 05/10: a foto da Minha conta do colega, quando há;
                      senão, as iniciais de sempre. -->
+                <TemaDesenho v-if="sl.com_tema" :tema="sl.com_tema" tipo="enfeite" />
                 <img v-if="sl.com_tem_foto && sl.com_id && fotoDe(sl.com_id)" class="ci__avatar-foto"
                      :src="fotoDe(sl.com_id)" :alt="sl.com || ''" />
                 <template v-else>{{ iniciais(sl.com) }}</template>
@@ -1398,10 +1534,10 @@ function quando(iso) {
                   <span class="apagado pequeno">{{ quando(sl.ultima_em) }}</span>
                 </span>
                 <!-- 🆕 09/12: o recado do colega (como no WhatsApp). -->
-                <span v-if="sl.com_recado" class="ci__recado pequeno apagado">{{ sl.com_recado }}</span>
+                <span v-if="sl.com_recado" v-corre class="ci__recado pequeno apagado" :title="sl.com_recado"><span class="ci__recado-texto">{{ sl.com_recado }}</span></span>
                 <span class="ci__previa pequeno apagado">
                   <span v-if="sl.ultimo_autor" class="fraco">{{ sl.ultimo_autor }}: </span>
-                  {{ sl.ultima_mensagem || (sl.ultima_apagada_em ? 'mensagem excluída' : 'sem mensagem ainda') }}
+                  {{ semPrefixoWink(sl.ultima_mensagem) || (sl.ultima_apagada_em ? 'mensagem excluída' : 'sem mensagem ainda') }}
                 </span>
               </span>
               <span v-if="sl.nao_lidas" class="ci__badge">{{ sl.nao_lidas }}</span>
@@ -1428,7 +1564,7 @@ function quando(iso) {
                 </span>
                 <span class="ci__previa pequeno apagado">
                   <span v-if="sl.ultimo_autor" class="fraco">{{ sl.ultimo_autor }}: </span>
-                  {{ sl.ultima_mensagem || (sl.ultima_apagada_em ? 'mensagem excluída' : `${sl.qtd_membros} pessoas`) }}
+                  {{ semPrefixoWink(sl.ultima_mensagem) || (sl.ultima_apagada_em ? 'mensagem excluída' : `${sl.qtd_membros} pessoas`) }}
                 </span>
               </span>
               <span v-if="sl.nao_lidas" class="ci__badge">{{ sl.nao_lidas }}</span>
@@ -1479,25 +1615,40 @@ function quando(iso) {
       </section>
 
       <!-- ─────────────────────────────────────────── a conversa -->
-      <section class="cartao coluna coluna--larga">
+      <section class="cartao coluna coluna--larga" :class="{ 'ci__quadro--tema': !!meuTema }" :style="estiloTema">
+        <TemaDesenho v-if="meuTema" :tema="meuTema" tipo="canto" class="ci__canto-tema" />
+        <TemaDesenho v-if="meuTema" :tema="meuTema" tipo="cantoBaixo" class="ci__canto-baixo-tema" />
+        <div v-if="cenaWink" class="ci__cena" aria-hidden="true">
+          <span v-for="(p, i) in cenaWink.pecas" :key="i" class="ci__peca" :class="`ci__peca--${p.jeito}`" :style="p.estilo">
+            <TemaDesenho v-if="p.parte" :tema="cenaWink.tema" :tipo="p.parte" />
+            <TemaDesenho v-else :tema="cenaWink.tema" tipo="wink" :wink="cenaWink.indice" :tam="p.tam" />
+          </span>
+        </div>
         <div v-if="!sala" class="vazio">
           <i class="bi bi-chat-text vazio__icone" aria-hidden="true"></i>
           <p class="vazio__titulo">Escolha uma conversa</p>
         </div>
 
         <template v-else>
-          <header class="cartao__cabecalho">
+          <header class="cartao__cabecalho ci__cab" :class="{ 'ci__cab--com-recado': !!recadoDoOutro, 'ci__cab--tema': !!meuTema }">
             <!-- 🔵 25/09, celular: sem a lista ao lado, o caminho de volta é este
                  botão (e o "voltar" do aparelho). Some no computador. -->
             <button class="botao botao--fantasma botao--icone so-celular" type="button"
                     aria-label="Voltar para a lista de conversas" @click="voltarParaLista">
               <i class="bi bi-arrow-left" aria-hidden="true"></i>
             </button>
+            <!-- 🆕 17/12: no celular o nome e a frase ficam um sobre o outro
+                 (`ci__quem`); no computador o grupo não existe para o layout. -->
+            <span class="ci__quem">
             <strong>
               <i v-if="ehGrupo" class="bi bi-people" aria-hidden="true"></i>
               {{ sala.com || sala.nome || 'Conversa' }}
             </strong>
-            <span v-if="recadoDoOutro" class="ci__recado-cab apagado pequeno">{{ recadoDoOutro }}</span>
+            <span v-if="recadoDoOutro" ref="recadoCab" class="ci__recado-cab apagado pequeno"
+                  :class="{ 'ci__recado-cab--corre': recadoSobra > 0 }"
+                  :style="recadoSobra > 0 ? { '--ci-sobra': recadoSobra + 'px', '--ci-tempo': recadoTempo + 's' } : null"
+                  :title="recadoDoOutro"><span class="ci__recado-texto">{{ recadoDoOutro }}</span></span>
+            </span>
             <span class="chip chip--aviso">
               <i class="bi bi-lock" aria-hidden="true"></i> interno
             </span>
@@ -1724,8 +1875,9 @@ function quando(iso) {
                       v-else-if="tipoDaMidia(m) === 'imagem' && midias[m.midia_id]"
                       :src="midias[m.midia_id]"
                       class="balao__imagem balao__imagem--clicavel"
+                      :class="{ 'balao__imagem--figurinha': ehFigurinha(m) }"
                       :alt="m.midia_nome || 'Imagem enviada'"
-                      @click="emTelaCheia = midias[m.midia_id]"
+                      @click="abrirImagem(m)"
                     />
                     <audio
                       v-else-if="tipoDaMidia(m) === 'audio' && midias[m.midia_id]"
@@ -1749,7 +1901,13 @@ function quando(iso) {
                       <span class="apagado pequeno">{{ tamanhoLegivel(m.midia_tamanho) }}</span>
                     </a>
                   </template>
-                  <p v-if="m.texto" class="balao__texto">
+                  <p v-if="winkDe(m)" class="ci__wink-nota">
+                    <TemaDesenho :tema="winkDe(m).tema" tipo="wink" :wink="winkDe(m).indice" :tam="30" />
+                    <span>Wink de {{ winkDe(m).temaNome }}: <strong>{{ winkDe(m).nome }}</strong></span>
+                    <button type="button" class="botao botao--pequeno botao--contorno"
+                            @click="tocarWink(winkDe(m).tema, winkDe(m).indice)">Ver</button>
+                  </p>
+                  <p v-else-if="m.texto" class="balao__texto">
                     <!-- 16/10: o termo da busca aceso DENTRO de cada pedaço,
                          para não apagar o destaque da menção (e vice-versa). -->
                     <template v-for="(p, k) in pedacosDoBalao(m)" :key="k">
@@ -1971,7 +2129,36 @@ function quando(iso) {
               </button>
             </p>
 
-            <div class="linha ci__envio">
+            <div class="linha ci__envio" :class="{ 'ci__envio--aberto': ferramentasAbertas }">
+              <button class="botao botao--contorno botao--icone ci__mais" type="button"
+                      :aria-expanded="ferramentasAbertas"
+                      :aria-label="ferramentasAbertas ? 'Recolher os botões' : 'Mostrar os botões'"
+                      @click="ferramentasAbertas = !ferramentasAbertas">
+                <i class="bi" :class="ferramentasAbertas ? 'bi-x-lg' : 'bi-plus-lg'" aria-hidden="true"></i>
+              </button>
+              <!-- 🆕 17/12: o pacote de 4 winks do tema que EU tenho aplicado. -->
+              <span v-if="meuTema && sala && !ehNotas" class="ci__winks">
+                <button class="botao botao--contorno botao--icone" type="button"
+                        :aria-expanded="winksAbertos" aria-label="Winks do tema" title="Winks do tema"
+                        @click="winksAbertos = !winksAbertos">
+                  <TemaDesenho :tema="meuTema" :tam="18" />
+                </button>
+                <div v-if="winksAbertos" class="ci__bandeja" role="dialog" aria-label="Winks do tema">
+                  <p class="ci__bandeja-titulo">Winks de {{ TEMAS[meuTema].nome }}</p>
+                  <div class="ci__bandeja-grade">
+                    <button v-for="(w, i) in TEMAS[meuTema].winks" :key="w" type="button" class="ci__wink"
+                            @click="enviarWink(i)">
+                      <TemaDesenho :tema="meuTema" tipo="wink" :wink="i" :tam="38" />
+                      <span>{{ w }}</span>
+                    </button>
+                  </div>
+                  <p class="apagado pequeno ci__bandeja-nota">Dura 3 segundos, sem som. Um por minuto em cada conversa.</p>
+                  <label class="pequeno ci__mudo">
+                    <input type="checkbox" :checked="winksMudo" @change="alternarMudo" />
+                    Não tocar os winks que eu receber
+                  </label>
+                </div>
+              </span>
               <!-- Grade própria de emoji: ~4 KB e nenhuma dependência. -->
               <div class="emoji">
                 <button
@@ -2029,13 +2216,15 @@ function quando(iso) {
               </button>
 
               <button
-                class="botao botao--primario"
+                class="botao botao--primario ci__sempre"
+                :class="{ 'ci__enviar--tema': !!meuTema }"
                 type="button"
                 :disabled="enviando || enviandoArquivo || (!texto.trim() && !arquivos.length)"
                 @click="enviar"
               >
                 <span v-if="enviando || enviandoArquivo" class="girando"></span>
                 {{ enviando || enviandoArquivo ? 'Enviando…' : 'Enviar' }}
+                <TemaDesenho v-if="meuTema" :tema="meuTema" tipo="botao" />
               </button>
               <!-- ⚠️ A DICA SEGUE A PREFERÊNCIA (22/09). Ela dizia "Enter
                    envia" para todo mundo; com a preferência desligada, a tela
@@ -2080,8 +2269,12 @@ function quando(iso) {
     <!-- 🆕 09/12: o hub de anexos, EM MODAL (dele: "a tela fica espremida"). -->
     <HubAnexos v-if="hubAberto && sala" :sala-id="sala.id" @fechar="hubAberto = false" />
 
-    <div v-if="emTelaCheia" class="cheia" @click="emTelaCheia = null">
+    <div v-if="emTelaCheia" class="cheia" @click="fecharCheia">
       <img :src="emTelaCheia" class="cheia__img" alt="imagem da conversa" />
+      <button v-if="figurinhaAberta" class="botao botao--primario cheia__salvar" type="button"
+              :disabled="salvandoFigurinha" @click.stop="salvarFigurinhaAberta">
+        <i class="bi bi-bookmark-plus" aria-hidden="true"></i> Salvar figurinha
+      </button>
       <button class="cheia__fechar" type="button" aria-label="Fechar">
         <i class="bi bi-x-lg" aria-hidden="true"></i>
       </button>
@@ -2102,25 +2295,6 @@ function quando(iso) {
    ⚠️ ALTA E LARGA de propósito: ela é a primeira coisa da tela, atravessa a
    largura toda e não rola junto -- aviso que sai de vista com a rolagem avisa
    só quem já sabia. */
-.barra-interna {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--e-2);
-  margin: 0 0 var(--e-4);
-  padding: var(--e-3) var(--e-4);
-  background: var(--aviso-suave);
-  border: var(--borda-fina) solid var(--aviso-borda);
-  /* A faixa grossa à esquerda é o que se enxerga pelo canto do olho, antes
-     mesmo de ler. */
-  border-left: 4px solid var(--aviso);
-  border-radius: var(--r-md);
-  color: var(--aviso);
-  font-size: var(--txt-md);
-}
-.barra-interna strong { font-weight: var(--peso-forte); }
-.barra-interna span { color: var(--texto-fraco); }
-.barra-interna .bi { font-size: 16px; }
 
 /* ---- coluna de pessoas e grupos ----------------------------------------- */
 /* ⚠️ `flex-wrap` desde 28/08: o botão de criar grupo voltou a ter texto, e
@@ -2210,6 +2384,23 @@ function quando(iso) {
   font-style: italic;
 }
 .ci__recado-cab { display: inline-block; max-width: 40ch; }
+.ci__quem { display: contents; }
+/* 🆕 17/12 (dele): o campo NÃO muda de tamanho; quando a frase não cabe, só
+   ela corre, vai e volta, com pausa nas pontas para dar tempo de ler. */
+.ci__recado-texto { display: inline-block; white-space: nowrap; }
+.ci__recado-cab--corre, .ci__recado--corre { text-overflow: clip; }
+.ci__recado-cab--corre .ci__recado-texto,
+.ci__recado--corre .ci__recado-texto {
+  animation: ci-recado-corre var(--ci-tempo, 8s) ease-in-out infinite alternate;
+}
+@keyframes ci-recado-corre {
+  0%, 15% { transform: translateX(0); }
+  85%, 100% { transform: translateX(calc(-1 * var(--ci-sobra, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ci__recado-cab--corre .ci__recado-texto,
+  .ci__recado--corre .ci__recado-texto { animation: none; }
+}
 .ci__nome, .ci__previa {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2274,7 +2465,7 @@ function quando(iso) {
    prévia de 25/09). Agora é UMA COISA POR VEZ: sem sala, a lista; com sala,
    só ela, ocupando a altura toda, e o "Voltar" (ou o do aparelho) traz a
    lista de volta.
-   ⚠️ A BARRA "Conversa interna." FICA, também no celular: é ela que impede
+   ⚠️ (17/12: a barra "Conversa interna." SAIU, a pedido dele.) Antes: ficava, também no celular: é ela que impede
    escrever para o colega achando que é o cliente (27/08). Só fica mais baixa.
    ⚠️ Nada daqui vale acima de 860 px: o computador fica como estava. */
 @media (max-width: 860px) {
@@ -2285,7 +2476,6 @@ function quando(iso) {
   .colunas:not(.colunas--com-sala) > .coluna--larga { display: none; }
   .coluna { flex: 1 1 auto; }
   .tela--com-sala .tela__cabecalho { display: none; }
-  .barra-interna { padding-top: var(--e-2); padding-bottom: var(--e-2); }
 
   /* Com a sala aberta, as mensagens ficam com toda a altura que sobra e o
      campo de escrever fica sempre no rodapé. */
@@ -2296,6 +2486,19 @@ function quando(iso) {
   /* A fileira de envio (emoji, rápidas, Anexar, Gravar, Enviar) quebra
      linha: numa só, o Enviar saía da tela (medido na prévia de 25/09). */
   .ci__envio { flex-wrap: wrap; }
+  /* 🆕 17/12 (dele): a frase de "como se sente hoje" aparece no chat aberto
+     também no celular. Medido em 390 px: na fileira do cabeçalho o campo dela
+     ficava com largura ZERO. Aqui ela ganha uma linha própria, no pé do
+     cabeçalho, sem mexer na fileira do nome e dos ícones. */
+  .ci__cab--com-recado { position: relative; padding-bottom: calc(var(--e-3) + 1.4em); }
+  .ci__cab--com-recado .ci__recado-cab {
+    position: absolute; left: var(--e-4); right: var(--e-4); bottom: var(--e-2);
+    display: block; max-width: none;
+  }
+  /* 🆕 17/12 (dele): no celular os botões ficam recolhidos até ele abrir. */
+  .ci__envio > .ci__mais { display: inline-flex; }
+  .ci__envio:not(.ci__envio--aberto) > *:not(.ci__mais):not(.ci__sempre) { display: none; }
+  .ci__envio:not(.ci__envio--aberto) > .ci__sempre { margin-left: auto; }
 
   /* Alvos de toque: nada abaixo de 44 px. */
   .coluna .botao--icone,
@@ -2613,6 +2816,11 @@ function quando(iso) {
   cursor: zoom-out;
 }
 .cheia__img { max-width: 92vw; max-height: 92vh; object-fit: contain; }
+.cheia__salvar { position: absolute; bottom: var(--e-6, 32px); left: 50%; transform: translateX(-50%); min-height: 44px; }
+/* O "+" da fileira de envio só existe no celular (regra no bloco de 860 px). */
+.ci__mais { display: none; }
+/* 🆕 17/12 (dele): figurinha um pouco menor que uma foto no balão. */
+.balao__imagem.balao__imagem--figurinha { max-width: 150px; max-height: 150px; object-fit: contain; }
 .cheia__fechar {
   position: absolute;
   top: var(--e-4);
@@ -2763,4 +2971,97 @@ function quando(iso) {
 .grupo__opcao input { width: 17px; height: 17px; accent-color: var(--acento); }
 .linha--quebra { flex-wrap: wrap; gap: var(--e-2); }
 textarea.campo__entrada { resize: vertical; }
+
+/* ---- 🆕 17/12 (dele): A BARRA DO CHAT NA COR DO MENU LATERAL ----------------
+   *"na barra que fica do chat interno, que tem o nome, status e botões, a cor
+   do menu lateral tbm - se for tema, o mesmo vale"*. As cores são as do menu
+   da pessoa (`--menu-*`), então acompanham a Aparência dela. */
+.ci__cab {
+  position: relative;
+  background: var(--menu-fundo);
+  color: var(--menu-texto-forte);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+}
+.ci__cab strong { color: var(--menu-texto-forte); }
+.ci__cab .ci__recado-cab { color: var(--menu-texto); }
+.ci__cab .botao--fantasma { color: var(--menu-texto); }
+.ci__cab .botao--fantasma:hover:not(:disabled) { background: var(--menu-hover); color: var(--menu-texto-forte); }
+.ci__cab .botao--fantasma:disabled { opacity: .45; }
+.ci__cab .chip--aviso { background: transparent; color: var(--menu-texto-forte); border-color: var(--menu-borda); }
+
+/* ---- 🆕 17/12: TEMA DE ÉPOCA NA MINHA TELA (mockup aprovado) ---------------- */
+.coluna--larga { position: relative; }
+.ci__cab--tema::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: var(--tema-fio, none);
+}
+.ci__quadro--tema {
+  overflow: visible;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tema-1, transparent) 40%, transparent),
+              0 0 0 3px var(--superficie),
+              0 0 0 4px color-mix(in srgb, var(--tema-3, transparent) 50%, transparent);
+}
+.ci__canto-tema { position: absolute; top: -13px; right: -13px; z-index: var(--z-conteudo); }
+.ci__avatar :deep(.tema-desenho--enfeite) { z-index: var(--z-conteudo); }
+.ci__enviar--tema {
+  display: inline-flex; align-items: center; gap: var(--e-2);
+  background: var(--tema-botao, var(--acento));
+  border-color: transparent;
+  box-shadow: 0 0 0 1.5px var(--superficie), 0 0 0 3px var(--tema-3, transparent);
+}
+.ci__winks { position: relative; display: inline-flex; }
+.ci__bandeja {
+  position: absolute; left: 0; bottom: calc(100% + var(--e-2)); z-index: var(--z-flutuante);
+  width: min(340px, 86vw); padding: var(--e-3);
+  background: var(--superficie); border: var(--borda-fina) solid var(--borda);
+  border-radius: var(--r-md); box-shadow: var(--sombra-2);
+}
+.ci__bandeja-titulo { margin: 0 0 var(--e-2); font-weight: var(--peso-forte); font-size: var(--txt-sm); }
+.ci__bandeja-grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--e-2); }
+.ci__bandeja-nota { margin: var(--e-2) 0 var(--e-1); }
+.ci__wink {
+  display: flex; flex-direction: column; align-items: center; gap: var(--e-1);
+  padding: var(--e-2) var(--e-1); font: inherit; font-size: var(--txt-xs); color: var(--texto);
+  background: var(--fundo); border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md); cursor: pointer;
+}
+.ci__wink:hover { border-color: var(--acento-borda); }
+.ci__mudo { display: flex; align-items: center; gap: var(--e-2); color: var(--texto-fraco); }
+.ci__wink-nota {
+  margin: 0; display: flex; align-items: center; gap: var(--e-2); flex-wrap: wrap;
+  font-size: var(--txt-sm);
+}
+.ci__cena { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: var(--z-rolagem); }
+.ci__peca { position: absolute; display: inline-flex; }
+.ci__peca--chuva { animation: ci-wink-chuva 2s linear both; }
+.ci__peca--salto { animation: ci-wink-salto 3s ease-out both; }
+.ci__peca--balanco { transform-origin: 50% 0; animation: ci-wink-balanco .7s ease-in-out 4, ci-wink-some 3s linear both; }
+.ci__peca--risco { animation: ci-wink-risco 2.6s ease-in both; }
+.ci__peca--sobe { animation: ci-wink-sobe 3s ease-out both; }
+.ci__peca--explode { transform-origin: 50% 50%; animation: ci-wink-explode 1.6s ease-out both; }
+.ci__peca--gira { animation: ci-wink-gira 3s linear both; }
+.ci__peca--brilho { animation: ci-wink-brilho 3s ease-out both; }
+@keyframes ci-wink-sobe { from { transform: translateY(40px); opacity: 0; } 15% { opacity: 1; } to { transform: translateY(-420px); opacity: 0; } }
+@keyframes ci-wink-explode { 0% { transform: scale(.1); opacity: 0; } 30% { opacity: 1; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+@keyframes ci-wink-gira { 0% { transform: rotate(0) scale(.5); opacity: 0; } 15% { opacity: 1; transform: rotate(60deg) scale(1); } 85% { opacity: 1; } 100% { transform: rotate(360deg) scale(1); opacity: 0; } }
+@keyframes ci-wink-brilho { 0%, 40% { opacity: 0; transform: scale(.3); } 65% { opacity: 1; transform: scale(1.3); } 100% { opacity: 0; transform: scale(1.7) translateY(-20px); } }
+/* os cantos e o fundo pontilhado do tema (mockup de Natal aprovado) */
+.ci__canto-baixo-tema { position: absolute; bottom: -10px; left: -10px; z-index: var(--z-conteudo); }
+.ci__quadro--tema .baloes {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--tema-1, transparent) 14%, transparent) 1.2px, transparent 1.6px),
+                    radial-gradient(circle, color-mix(in srgb, var(--tema-2, transparent) 12%, transparent) 1px, transparent 1.4px);
+  background-size: 90px 110px, 130px 150px;
+  background-position: 20px 30px, 70px 90px;
+}
+@keyframes ci-wink-chuva { from { transform: translateY(-24px) rotate(0); opacity: 0; } 12% { opacity: 1; } to { transform: translateY(420px) rotate(240deg); opacity: 0; } }
+@keyframes ci-wink-salto { 0% { transform: translateY(160px) scale(.3); opacity: 0; } 35% { transform: translateY(0) scale(1.1); opacity: 1; } 50% { transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ci-wink-balanco { 0%, 100% { transform: rotate(-20deg); } 50% { transform: rotate(20deg); } }
+@keyframes ci-wink-some { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ci-wink-risco { from { transform: translate(-60px, 40px); opacity: 0; } 15% { opacity: 1; } to { transform: translate(720px, -140px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ci__peca { animation: none; } }
+@media (max-width: 860px) {
+  /* no celular o quadro vai de borda a borda: o canto fica para dentro, senão cria rolagem lateral */
+  .ci__canto-tema { top: -8px; right: 4px; }
+  .ci__canto-baixo-tema { display: none; }
+  .ci__quadro--tema { box-shadow: none; }
+}
 </style>

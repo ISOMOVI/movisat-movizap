@@ -2802,6 +2802,33 @@ def salvar_figurinha(mensagem_id: int, atendente_id: int) -> dict:
     return {"ok": True, "id": linha["id"]}
 
 
+def salvar_figurinha_do_chat(sala_id: int, mensagem_id: int, atendente_id: int) -> dict:
+    """🆕 17/12, dele: *"quando clica na figurinha para salvar, não tem essa
+    função"* (Chat interno, inclusive no celular). No chat a figurinha viaja
+    como ARQUIVO de nome `figurinha.<ext>` (é assim que a tela a envia): só
+    esse arquivo, de imagem, entra na coleção. Quem confere que a pessoa é da
+    sala é a rota (`_minha_sala`). A mesma figurinha não entra duas vezes
+    (chave = hash da mídia), como em `salvar_figurinha`."""
+    m = banco.um(
+        """SELECT c.midia_id, md.hash, md.mime, md.nome_original
+             FROM chat_mensagem c
+             LEFT JOIN midia md ON md.id = c.midia_id
+            WHERE c.id = %s AND c.sala_id = %s""", (mensagem_id, sala_id))
+    nome = ((m or {}).get("nome_original") or "").lower()
+    mime = ((m or {}).get("mime") or "").lower()
+    if not m or not m["midia_id"] or not nome.startswith("figurinha.") or not mime.startswith("image/"):
+        return {"ok": False, "status": 422, "motivo": "Só dá para salvar figurinha."}
+    chave = m["hash"] or f"midia-{m['midia_id']}"
+    banco.executar(
+        """INSERT INTO figurinha (atendente_id, midia_id, chave, origem_mensagem_id)
+           VALUES (%s, %s, %s, NULL)
+           ON CONFLICT (atendente_id, chave) WHERE atendente_id IS NOT NULL DO NOTHING""",
+        (atendente_id, m["midia_id"], chave))
+    linha = banco.um("SELECT id FROM figurinha WHERE atendente_id = %s AND chave = %s",
+                     (atendente_id, chave))
+    return {"ok": True, "id": linha["id"]}
+
+
 def remover_figurinha(figurinha_id: int, atendente_id: int) -> bool:
     """Só da própria coleção; o pacote da casa não sai por aqui."""
     with banco.cursor() as cur:

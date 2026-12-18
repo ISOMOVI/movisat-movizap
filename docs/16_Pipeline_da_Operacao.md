@@ -2261,3 +2261,7 @@ por outro.
   a 8 s, porque avisa e carimba a presença). **Chat interno** não reatribui a
   sala sem mudança (`util/mesclar.js`). Mídia com `Cache-Control: private,
   max-age=86400`.
+
+## 17/12/2026 — textos das 8 etapas que estavam vazias
+
+Dele, 17/12: *"faça o 14"*. Gravados pelo `disparo_etapa.definir`, TODOS DESLIGADOS (nada é enviado até ele ligar em Configurações › Disparos Operação): 16487 Pendente de ação da Movisat · 677 Enviar por correio/transportadora · 15747 Aguardando recebimento (leva o código de acompanhamento) · 15797 Rescisão Aguardando Aviso Prévio · 16489 Confirmação agendamento · 15696 Aguardando devolução de equipamento · 16490 Análise de Equipamentos Retornados · 16491 Não atendido. Só usam variáveis que não dependem da descrição da OS (`{{Nome}}`, `{{Tipo de Solicitação}}`, o primeiro nome e, na 15747, o código de envio). As 5 etapas que já estavam ligadas não foram tocadas.

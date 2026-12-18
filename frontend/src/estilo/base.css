@@ -31,6 +31,29 @@ h1, h2, h3, h4, p, figure, blockquote, dl, dd { margin: 0; }
 h1 { font-size: var(--txt-xl);  font-weight: var(--peso-forte); letter-spacing: -.02em;
      line-height: var(--entrelinha-apertada); }
 h2 { font-size: var(--txt-lg);  font-weight: var(--peso-forte); letter-spacing: -.01em; }
+
+/* 🆕 17/12, dele (mockup aprovado): *"esses títulos de cada aba ... usando a mesma
+   fonte usada no menu lateral para 'MOVIZAP'"* e *"vale para todas as telas e os
+   temas tbm"*. O título de TODA tela do painel ganha a forma da marca do menu
+   (`.menu__nome`: peso forte, MAIÚSCULAS, letras afastadas) e, com tema de época
+   aplicado, um fio curto nas cores do tema embaixo (`--tema-fio`, posto na raiz
+   por `aplicarTema`). ⚠️ Só dentro de `.tela`: o Login e o formulário público
+   não mudam. */
+.tela h1 {
+  font-size: calc(17px * var(--escala));
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+html[data-tema] .tela h1::after {
+  content: "";
+  display: block;
+  width: 120px;
+  max-width: 100%;
+  height: 3px;
+  margin: 6px 0 4px;
+  border-radius: 2px;
+  background: var(--tema-fio);
+}
 h3 { font-size: var(--txt-md);  font-weight: var(--peso-forte); }
 
 a { color: var(--acento); text-decoration: none; }

@@ -82,8 +82,10 @@ class TestOsQuinzeSairam:
         cartoes da pagina sem formulario nosso.
         """
         slugs = [f["slug"] for f in formularios()]
-        assert len(slugs) == 16, slugs
+        # 🆕 17/12: 16 -> 17. "Compra de equipamento" (migracao 159) e NOSSO, nao veio do Bitrix.
+        assert len(slugs) == 17, slugs
         assert "ideias-sugestoes" in slugs
+        assert "compra-de-equipamento" in slugs
 
 
 class TestNenhumaPerguntaFicaDeFORA:
@@ -178,7 +180,7 @@ class TestAValidacaoContinuaDePE:
         """
         assert banco.um(
             "SELECT count(*) n FROM formulario_campo "
-            "WHERE validacao IS NOT NULL")["n"] == 66   # 64 + os dois da Substituição (par_sai_entra e conta_pares), migração 153 de 15/12
+            "WHERE validacao IS NOT NULL")["n"] == 70   # 🆕 17/12: +4 (CNPJ, CPF, e-mail e telefone do "Compra de equipamento", migracao 159). Antes: 64 + os dois da Substituição (par_sai_entra e conta_pares), migração 153 de 15/12
 
     def test_e_nenhum_campo_foi_criado_ou_removido(self):
         """🔵 *"não inventar - Só ajustar"*.
@@ -214,7 +216,7 @@ class TestAValidacaoContinuaDePE:
         assert banco.um(
             """SELECT count(*) n FROM formulario_campo c
                 JOIN formulario f ON f.id = c.formulario_id
-               WHERE NOT f.interno""")["n"] == 251
+               WHERE NOT f.interno""")["n"] == 265   # 🆕 17/12: 251 -> 265, os 14 campos do "Compra de equipamento" (migracao 159)
 
 
 def _carregador():
@@ -355,6 +357,7 @@ class TestACargaNaoApagaOQueEstaNoAr:
         assert mod.BUSCA_CLIENTE == {
             "SUPORTE", "ADITIVO", "ADMINISTRATIVO", "FINANCEIRO", "RESCISAO",
             "SUBSTITUICAO",
+            "COMPRA_EQUIPAMENTO",        # 🆕 17/12 (migracao 159)
         }
         no_banco = {
             r["codigo"]

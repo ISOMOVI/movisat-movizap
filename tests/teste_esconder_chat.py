@@ -157,18 +157,17 @@ class TestABarraDeDistincao:
         return Path("/home/claude/movizap_painel/frontend/src/telas/"
                     "ChatInterno.vue").read_text(encoding="utf-8")
 
-    def test_a_barra_existe_e_diz_que_o_cliente_nao_ve(self):
-        fonte = self._tela()
-        assert 'class="barra-interna"' in fonte
-        assert "chega ao cliente" in fonte
+    def test_a_faixa_saiu_por_decisao_dele(self):
+        """🔵 17/12 (~12:05), dele: *"pode remover essa mensagem finalmente"*. A faixa "Conversa interna. Nada
+        aqui chega ao cliente" e o CSS dela saíram do Chat interno; o selo "interno" na barra da conversa ficou.
 
-    def test_a_barra_e_a_primeira_coisa_da_tela(self):
-        """Aviso depois do conteúdo avisa quem já rolou -- ou seja, quem já
-        estava escrevendo."""
+        🚨 A TRAVA MUDOU DE ALVO, não foi afrouxada: até 17/12 estes dois testes exigiam a faixa (pedido dele de
+        27/08) e ficaram vermelhos na suíte inteira do mesmo dia, porque a retirada não voltou aqui para
+        atualizá-los. Agora guardam a decisão nova: a faixa não volta sem ele pedir."""
         fonte = self._tela()
-        i_barra = fonte.index('class="barra-interna"')
-        i_cabecalho = fonte.index('class="tela__cabecalho"')
-        assert i_barra < i_cabecalho
+        assert 'class="barra-interna"' not in fonte
+        assert ".barra-interna" not in fonte             # nem regra de CSS órfã
+        assert "pode remover essa mensagem finalmente" in fonte   # o porquê fica escrito na tela-fonte
 
     def test_o_botao_de_excluir_nao_promete_apagar_para_todos(self):
         """⚠️ "Excluir conversa" sem mais nada faria parecer que apaga para os

@@ -125,7 +125,8 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
     # 🔵 15/12: o painel Pós-venda foi ELIMINADO por ele (*"pode eliminar,
     # nada nasce ali ... vai parar no CRM externo"*; migração 154).
     assert por_painel.get("pos_venda") is None
-    assert por_painel.get("contratual") == 5
+    # 🆕 17/12: 5 -> 6. O formulario "Compra de equipamento" (migracao 159) nasce no Contratual, pedido dele.
+    assert por_painel.get("contratual") == 6
     assert por_painel.get("financeiro") == 3
 
     # 🚨 A GUARDA SIMÉTRICA, que substitui a de "nomear os dois sem painel":

@@ -33,6 +33,7 @@ import { api } from '../api/cliente.js'
 import { sessao } from '../estado/sessao.js'
 import AvisoDistribuicao from '../componentes/AvisoDistribuicao.vue'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import SeletorEmoji from '../componentes/SeletorEmoji.vue'
 import { repetirVisivel } from '../util/visivel.js'
 
 const router = useRouter()
@@ -97,6 +98,16 @@ const estadoAtual = computed(() => ESTADOS.find((e) => e.valor === meuEstado.val
 const menuStatus = ref(false)
 const recadoTexto = ref('')
 const recadoEditado = ref(false)
+/* 🆕 17/12, dele: *"no status, tem botão para emoji tbm"*. O emoji entra no fim
+   do texto, respeita o teto e marca o campo como editado (aparece o Salvar). */
+const emojiRecado = ref(false)
+const botaoEmojiRecado = ref(null)
+function porEmojiNoRecado(e) {
+  emojiRecado.value = false
+  if ((recadoTexto.value + e).length > RECADO_MAX) return
+  recadoTexto.value += e
+  recadoEditado.value = true
+}
 const salvandoEu = ref(false)
 const erroEu = ref('')
 
@@ -440,6 +451,12 @@ onUnmounted(() => {
                 @input="recadoEditado = true"
                 @keydown.enter.prevent="salvarRecado"
               />
+              <button ref="botaoEmojiRecado" type="button" class="botao botao--contorno botao--icone"
+                      title="Emoji" aria-label="Emoji no status" :aria-expanded="emojiRecado"
+                      @click.prevent="emojiRecado = !emojiRecado">
+                <i class="bi bi-emoji-smile" aria-hidden="true"></i>
+              </button>
+              <SeletorEmoji v-if="emojiRecado" :ancora="botaoEmojiRecado" @escolher="porEmojiNoRecado" />
               <span class="apagado pequeno inicio__recado-conta">{{ recadoTexto.length }}/{{ RECADO_MAX }}</span>
               <button v-if="recadoEditado" type="button"
                       class="botao botao--pequeno inicio__recado-salvar" @click="salvarRecado">Salvar</button>

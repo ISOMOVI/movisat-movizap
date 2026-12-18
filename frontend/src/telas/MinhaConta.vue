@@ -30,6 +30,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { api, ErroDeApi } from '../api/cliente.js'
 import { sessao } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import TemaDesenho from '../componentes/TemaDesenho.vue'
 import { aplicarEscala, aplicarAparencia, normalizarAparencia, APARENCIA_PADRAO,
          FUNDOS_MENU, LETRAS_MENU, FONTES } from '../util/fonte.js'
 import { TONS, tocar } from '../util/som.js'
@@ -251,6 +252,38 @@ const ESCALAS = [
    letra com contraste: a outra fica bloqueada, e o servidor recusa também. */
 const escolha = ref({ ...normalizarAparencia(sessao.aparencia), escala: 0 })
 const salvoAparencia = ref(false)
+
+/* ---- 🆕 17/12: TEMA DE ÉPOCA (mockups aprovados por ele) --------------------
+   *"temas nascem ligados e com datas programadas, usuario pode desligar e
+   alterar manualmente tbm se quiser"* · *"Se o tema estiver aplicado, cores não
+   podem ser alteradas, somente a fonte com aviso"*. O servidor decide o tema do
+   dia e recusa a troca de cor; aqui a tela mostra e trava. */
+const tema = ref(null)
+const temaManual = ref('natal')
+/* 🆕 17/12 (tarde), dele: o cartão fica RECOLHIDO *"para economizar espaço em tela"*. */
+const temaAberto = ref(false)
+const rotuloDoModo = computed(() => {
+  const m = tema.value?.modo
+  if (m === 'auto') return 'Automático pelas datas'
+  if (m === 'nenhum') return 'Sem tema'
+  return 'Escolhido à mão'
+})
+const temaAplicado = computed(() => !!tema.value?.ativo)
+const nomeDoTema = (id) => (tema.value?.temas || []).find((t) => t.id === id)?.nome || ''
+function receberTema(r) {
+  tema.value = r
+  sessao.tema = r?.ativo || null
+  if (r?.modo && r.modo !== 'auto' && r.modo !== 'nenhum') temaManual.value = r.modo
+}
+async function lerTema() {
+  try { receberTema(await api.get('/api/eu/tema')) } catch { tema.value = null }
+}
+async function escolherTema(modo) {
+  erro.value = ''
+  try { receberTema(await api.put('/api/eu/tema', { modo })) }
+  catch (e) { erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui trocar o tema.' }
+}
+lerTema()
 
 function _contraste(a, b) {
   const lum = (h) => {
@@ -620,8 +653,65 @@ onMounted(carregar)
         </div>
       </section>
 
+      <!-- ------------------ 🆕 17/12 TEMA DE ÉPOCA (mockups aprovados) -->
+      <section v-if="tema" class="cartao tela__bloco">
+        <div class="cartao__corpo pilha">
+          <button type="button" class="conta__tema-cabeca" :aria-expanded="temaAberto"
+                  @click="temaAberto = !temaAberto">
+            <h2 class="cartao__titulo">Tema</h2>
+            <span class="conta__tema-no-ar">
+              <TemaDesenho v-if="tema.ativo" :tema="tema.ativo" :tam="18" />
+              {{ tema.ativo ? `No ar: ${nomeDoTema(tema.ativo)}` : 'Nenhum tema no ar' }} · {{ rotuloDoModo }}
+            </span>
+            <i class="bi" :class="temaAberto ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+          </button>
+          <template v-if="temaAberto">
+          <p class="apagado pequeno conta__tema-texto">
+            Na sua tela mudam o menu, o quadro do Chat interno e o botão Enviar. Os colegas veem um
+            enfeite em volta da sua foto e os winks que você enviar.
+          </p>
+          <div class="conta__tema-modos" role="radiogroup" aria-label="Tema">
+            <label class="conta__tema-modo" :class="{ 'conta__tema-modo--ligado': tema.modo === 'auto' }">
+              <input type="radio" name="tema-modo" :checked="tema.modo === 'auto'" @change="escolherTema('auto')" />
+              <span><strong>Automático pelas datas</strong>
+                <span class="apagado pequeno">Entra 20 dias antes de cada data e sai 1 dia depois.</span></span>
+            </label>
+            <label class="conta__tema-modo"
+                   :class="{ 'conta__tema-modo--ligado': tema.modo !== 'auto' && tema.modo !== 'nenhum' }">
+              <input type="radio" name="tema-modo" :checked="tema.modo !== 'auto' && tema.modo !== 'nenhum'"
+                     @change="escolherTema(temaManual)" />
+              <span><strong>Escolher um tema</strong>
+                <span class="apagado pequeno">Fica nesse tema até você trocar.</span>
+                <select v-model="temaManual" class="campo__entrada conta__tema-seletor" aria-label="Tema escolhido"
+                        @change="escolherTema(temaManual)">
+                  <option v-for="t in tema.temas" :key="t.id" :value="t.id">{{ t.nome }}</option>
+                </select></span>
+            </label>
+            <label class="conta__tema-modo" :class="{ 'conta__tema-modo--ligado': tema.modo === 'nenhum' }">
+              <input type="radio" name="tema-modo" :checked="tema.modo === 'nenhum'" @change="escolherTema('nenhum')" />
+              <span><strong>Sem tema</strong>
+                <span class="apagado pequeno">A tela fica como sempre foi e a foto sem enfeite.</span></span>
+            </label>
+          </div>
+          <div class="conta__tema-rolagem">
+            <table class="tabela conta__tema-tabela">
+              <thead><tr><th>Tema</th><th>Data</th><th>Fica no ar</th></tr></thead>
+              <tbody>
+                <tr v-for="t in tema.temas" :key="t.id" :class="{ 'conta__tema-linha--agora': t.no_ar }">
+                  <td><TemaDesenho :tema="t.id" :tam="18" /> {{ t.nome }}
+                    <span v-if="t.no_ar" class="conta__tema-agora">no ar agora</span></td>
+                  <td>{{ t.data || '—' }}</td>
+                  <td>{{ t.janela }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          </template>
+        </div>
+      </section>
+
       <!-- ------------------ 🆕 09/12 (noite) APARÊNCIA (mockup aprovado) -->
-      <section class="cartao tela__bloco conta__aparencia">
+      <section class="cartao tela__bloco conta__aparencia" :class="{ 'conta__aparencia--travada': temaAplicado }">
         <div class="cartao__corpo pilha">
           <div class="linha conta__aparencia-topo">
             <h2 class="cartao__titulo">Aparência</h2>
@@ -629,6 +719,11 @@ onMounted(carregar)
               Salvo. Vale em qualquer computador em que você entrar.
             </span>
           </div>
+          <!-- 🆕 17/12, dele: com tema aplicado as cores não mudam; só a fonte, com aviso. -->
+          <p v-if="temaAplicado" class="conta__tema-aviso" role="note">
+            <i class="bi bi-lock" aria-hidden="true"></i>
+            Com um tema aplicado as cores não mudam; só a fonte. Para trocar as cores, escolha "Sem tema".
+          </p>
 
           <div class="conta__grupo">
             <div class="conta__grupo-topo">
@@ -889,4 +984,31 @@ onMounted(carregar)
 }
 .conta__som { gap: var(--e-2); align-items: center; }
 .conta__som .campo__entrada { max-width: 360px; }
+
+/* 🆕 17/12: o cartão Tema e a trava de cores com tema aplicado. */
+.conta__tema-texto { margin: 0; }
+.conta__tema-cabeca {
+  display: flex; align-items: center; gap: var(--e-3); width: 100%; padding: 0;
+  background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.conta__tema-cabeca .conta__tema-no-ar { margin-left: auto; }
+.conta__tema-no-ar { display: inline-flex; align-items: center; gap: var(--e-2); font-size: var(--txt-sm); color: var(--texto-fraco); }
+.conta__tema-modos { display: grid; gap: var(--e-2); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.conta__tema-modo {
+  display: flex; gap: var(--e-2); align-items: flex-start; padding: var(--e-3);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md); cursor: pointer;
+}
+.conta__tema-modo > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.conta__tema-modo--ligado { border-color: var(--acento); background: var(--acento-suave); }
+.conta__tema-seletor { margin-top: var(--e-2); }
+.conta__tema-rolagem { overflow-x: auto; }
+.conta__tema-tabela td, .conta__tema-tabela th { white-space: nowrap; }
+.conta__tema-linha--agora td { font-weight: var(--peso-forte); background: var(--acento-suave); }
+.conta__tema-agora { margin-left: var(--e-2); font-size: var(--txt-xs); color: var(--acento); }
+.conta__tema-aviso {
+  margin: 0; padding: var(--e-2) var(--e-3); border-radius: var(--r-md);
+  background: var(--aviso-suave); color: var(--texto); font-size: var(--txt-sm);
+}
+.conta__aparencia--travada .conta__fundo,
+.conta__aparencia--travada .conta__letra { opacity: .45; pointer-events: none; }
 </style>

@@ -162,8 +162,12 @@ def membros(sala_id: int, eu: int | None = None) -> list[dict]:
     # 🆕 09/12: o recado "Como você está hoje?" de cada membro.
     from . import recado as _recado
     recados = _recado.de_varios([l["atendente_id"] for l in linhas])
+    # 🆕 17/12: o tema de cada membro -- é o enfeite que os colegas veem em volta da foto.
+    from . import tema as _tema
+    temas = _tema.de_varios([l["atendente_id"] for l in linhas])
     for l in linhas:
         l["recado"] = recados.get(l["atendente_id"])
+        l["tema"] = temas.get(l["atendente_id"])
     return linhas
 
 
@@ -377,11 +381,15 @@ def salas(eu: int) -> list[dict]:
     # (dele: *"igual tem no whatsapp e tinha no MSN"*). Uma consulta só.
     from . import recado as _recado
     com_recados = _recado.de_varios(comids)
+    # 🆕 17/12: e o tema dele (o enfeite em volta da foto).
+    from . import tema as _tema
+    com_temas = _tema.de_varios(comids)
     for l in linhas:
         l["com_em_jornada"] = l.get("com_id") in em_turno
         l["com_tem_foto"] = l.get("com_id") in com_fotos
         l["com_estado_minutos"] = com_minutos.get(l.get("com_id"))
         l["com_recado"] = com_recados.get(l.get("com_id"))
+        l["com_tema"] = com_temas.get(l.get("com_id"))
     # 🔵 05/10: a prévia não pode mostrar o texto de uma última mensagem
     # apagada para quem não é owner.
     if not _eh_owner(eu):

@@ -295,3 +295,126 @@ porta 8008: index.html 200, CSS 200, JS 200, e a regra do botão está no CSS en
 
 🔴 **Falta ele validar no navegador** — e são três casos: nome curto, **nome longo** (o que falhava) e
 conversa **sem cadastro** (`Ficha · vincular`, 61% das conversas), mais uma passada no celular.
+
+
+## 17/12/2026 — publicar por troca de pasta (script) e tela que não carrega depois de publicação
+
+**O defeito medido.** Cada tela é um arquivo com o hash do build no nome. Publicado um build novo, quem
+estava com o painel aberto pedia o arquivo antigo, recebia 404 e o clique não fazia nada. Em 16/12 às
+12:09 foram 6 cliques em Conferência de Fechamento e 2 em Gastos sem a tela abrir.
+
+**Duas correções, as duas no ar:**
+
+1. `frontend/src/router/recarga.js` + `router.onError` no `router/index.js`: a falha de carregar o
+   arquivo de uma tela recarrega a página já na tela pedida. Uma vez por tela a cada 30 s, para não
+   entrar em laço se o arquivo faltar de verdade.
+2. `frontend/scripts/publicar_por_troca.sh <sufixo>`: faz o build em `dist_novo`, troca as pastas
+   (`dist` vira `dist_anterior_<sufixo>`), roda o `conferir:css` e copia para `dist/assets` os arquivos
+   do build ANTERIOR (só o anterior; a lista de cada build fica em `dist/.arquivos_do_build`). Quem
+   está com o painel aberto segue achando os arquivos da versão que carregou.
+
+**Publicar o frontend passa a ser:** `sh scripts/publicar_por_troca.sh 1712m` (o sufixo é o nome do
+`dist_anterior`). O `npm run build` direto continua esvaziando o `dist` e não deve ser usado em produção.
+
+**Provado em 17/12:** `financeiro_auditoria_1712.teste.js` (7 testes) e a sonda de navegador no painel
+publicado: com o arquivo da tela Gastos abortado uma vez, o clique no menu terminou em
+`/financeiro/gastos` com a tela montada.
+
+## 17/12/2026 — Serviço dos técnicos (PNL_1.6): o card compara o pedido das OS que ele tem
+
+Desde 16/12 só o pedido aprovado segue para a Movimentação, então o card carrega uma parte das OS do
+técnico. A tela comparava o total pedido por ele com o ERP só das OS do card e acusava "pedido difere do
+ERP" sem haver diferença (Franck: R$ 2.126,40 pedidos, R$ 680,00 aprovados e no card, batendo).
+
+- `pagamento_tecnicos.por_tecnico` devolve também `por_os`: para cada OS, os pedidos que a cobrem, com
+  valor, estado e o ERP que o servidor somou para aquele pedido. Inclui o técnico sem cadastro no Harmonit.
+- O card soma os pedidos das OS que ele tem e acusa diferença pedido a pedido, com a mesma conta da
+  coluna Pagamento técnicos.
+- O card "não cadastrados no Harmonit" acha o pedido pela OS: mostra o valor pedido, a contagem de OS
+  pedidas e, no lugar de "não há a quem pagar", "Técnico do pedido sem cadastro no Harmonit: <nome>".
+  Sem pedido, a frase de antes continua.
+
+## 17/12/2026 (fim da tarde) — Pagamento técnicos: cadastro obrigatório e o valor aprovado segue
+
+Regras dele em 17/12: *"na aba movimentação tem card de técnico sem cadastro, não pode aprovar técnico sem
+cadastro na etapa anterior"* e *"quando o pedido é aprovado, o pedido é aprovado portanto o dele segue"*.
+
+**1. Técnico sem cadastro no Harmonit não se aprova** (`pagamento_tecnicos._exigir_cadastro_do_tecnico`).
+Vale para "Aprovar", "Aprovar com justificativa" e "Aprovar os conferidos"; pedido sem técnico identificado
+também não. Devolver e descartar continuam. Na tela, o grupo aberto diz "Técnico sem cadastro no Harmonit:
+cadastre o técnico para poder aprovar." e os três botões ficam travados.
+
+**2. O valor aprovado segue** (`pagamento_tecnicos._levar_valor_aprovado`). O valor que vai ao arquivo do
+Procfy é o da OS no Harmonit, lido pelo FPSL; o MoviZap não tem onde sobrepor. Por isso, ao aprovar um pedido
+cujo valor difere do ERP, o valor do pedido é gravado na OS pela mesma porta do orçamento
+(`fpsl_ponte.gravar_valores_de_servico`), ANTES de registrar a aprovação:
+
+- a repartição entre pagamento e km sai do orçamento que o pedido cita (`orcamento.valores_por_os`), e só
+  quando o orçamento diz o MESMO valor e as MESMAS OS do pedido;
+- fora disso a aprovação é recusada com o que fazer (corrigir o orçamento, ajustar a OS no Harmonit ou
+  devolver ao técnico);
+- se a OS não aceitar a gravação, o pedido não fica aprovado;
+- pedido que confere com o ERP aprova sem tocar na OS;
+- depois de gravar, o MoviZap pede ao FPSL que releia só aquelas OS, e a tela diz "Valor do pedido gravado
+  na OS N".
+
+**Interruptor:** `config.pagamento_aprovado_escreve_os` (`1` ligado, `0` desligado), separado do
+`orcamento_escreve_os`. Ligado em 17/12. Desligado, a aprovação volta a ser como antes (sem gravar e sem a
+recusa do item 2); a trava do cadastro não depende dele.
+
+**Provado:** `tests/teste_pagamento_valor_aprovado_1712.py` (18) e
+`frontend/src/pagamento_cadastro_e_valor_1712.teste.js` (5), com o FPSL sempre trocado por duplo; e a sonda no
+painel publicado (aviso e botões travados no grupo sem cadastro, e o servidor respondendo 400 com a frase).
+**Não provado em produção:** nenhuma gravação real de valor na OS foi feita a partir de uma aprovação; a
+primeira aprovação com valor diferente será o primeiro uso real desse caminho.
+
+**O pedido #10445 (Bruno de Góis), aprovado antes da regra, não mudou sozinho:** segue aprovado, com a OS
+17239 em R$ 113,81 no ERP e o pedido em R$ 54,70. O plano calculado para ele é pagamento 40,00 + km 14,70.
+
+
+## 17/12/2026 (noite) — Configurações em duas fileiras de abas
+
+Dele, sobre o mockup: *"mockup de configurações fica melhor com as abas mesmo, se não o menu lateral fica muito
+longo"* e, visto o segundo, *"mockup novo das configurações ok"* · *"pode subir"*.
+Mockup: `C:\code\movizap_painel\mockup\configuracoes.html` (na máquina dele).
+
+- `telas/Configuracoes.vue`: a barra única de 17 abas virou duas fileiras. Em cima o GRUPO com a contagem; embaixo
+  só as abas do grupo escolhido, com o código da tela ao lado.
+- Grupos: **Geral** (Geral, Minha conta, Notificações, Atalhos) · **Atendimento** (Canais, Classificações,
+  Mensagens rápidas, Automação, IA) · **Operação e painéis** (Permissão dos painéis, Checklist de Cards, Disparos
+  Operação, Vínculo dos técnicos, Orçamento) · **Sistema** (Sincronização, Eventos, Telas).
+- Busca por nome ou código, atravessando os grupos; abrir pela busca limpa a busca.
+- Trocar de grupo abre a última aba usada nele nesta visita.
+- As duas fileiras rolam de lado em vez de quebrar linha.
+- **Não mudou:** as 17 abas, os componentes, as rotas `/config/...` e a permissão por tela. Grupo sem aba visível
+  não aparece; aba que ninguém pôs em grupo cai em "Sistema".
+- O ponto verde de "tem interruptor" do mockup NÃO entrou: não há no registro a informação de qual aba tem
+  interruptor.
+
+**Provado:** `config_grupos_1712.teste.js` (7) e `config_rotas.teste.js` (2); sonda no painel publicado em
+`/config/checklist-de-cards` (grupos, abas, busca, rota, celular sem rolagem horizontal, sem erro de script).
+
+## 17/12/2026 (noite) — Formulário "Compra de equipamento" (migrações 159 e 160)
+
+Dele: *"propor formulário novo que deve substituir o item no administrativo de 'Compra de equipamento'"*, *"o
+mockup do compras deve usar o mesmo padrão dos formulários atuais"* e *"os itens pode ser em campos de Tipo por
+exemplo: 'Identificador de motorista', 'Rastreadores', 'Cartões de ID motorista', 'Chaveiro iButton motorista'
+... pode subir com esses também"*. Mockup: `C:\code\movizap_painel\mockup\compra_de_equipamento.html`.
+
+- Formulário público `compra-de-equipamento` (código `COMPRA_EQUIPAMENTO`), formato novo, três etapas: Contrato e
+  Seus dados (cópia dos campos do administrativo, com a mesma regra de PF/PJ) e O pedido.
+- O pedido: um campo de QUANTIDADE por tipo (Rastreadores, Identificador de motorista, Cartões de ID motorista,
+  Chaveiro iButton motorista), mais "Outro item" e "Observação". Campo por tipo porque o motor não tem campo
+  composto (item + quantidade); a quantidade é texto.
+- Destino: a primeira coluna do Contratual, a mesma do administrativo. Busca de cliente ligada.
+- **Nasce DESLIGADO**: quem liga é ele, na tela de formulários.
+- Declarado em `scripts/carregar_formularios.py` (`VALIDACOES` e `BUSCA_CLIENTE`), que é a fonte das validações;
+  as contagens dos testes passaram de 16 para 17 formulários, 66 para 70 validações e 251 para 265 campos.
+
+**O que NÃO foi feito:** o item "Compra de Equipamento" continua no administrativo; "Venda lançada" (com o PDF),
+"Gerar Venda" na Operação e o card "Venda de Equipamento" no Financeiro seguem só no mockup, esperando as
+respostas dele. "Outro item" é acréscimo meu; nada obriga a preencher ao menos um tipo.
+
+**Provado:** 196 testes de formulário; a página pública real desenhou o formulário (definição no formato público,
+entregue pela sonda porque ele está desligado) nas três etapas, com a regra de PF/PJ e a trava de campo
+obrigatório funcionando, sem enviar nada.

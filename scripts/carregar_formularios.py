@@ -132,6 +132,9 @@ FORMATO_NOVO = None
 BUSCA_CLIENTE = {
     "SUPORTE", "ADITIVO", "ADMINISTRATIVO", "FINANCEIRO", "RESCISAO",
     "SUBSTITUICAO",
+    # 🆕 17/12: "Compra de equipamento" (migracao 159) -- quem pede equipamento
+    # ja e cliente, como no administrativo de onde o pedido saiu.
+    "COMPRA_EQUIPAMENTO",
 }
 
 # As etapas, por codigo. Os campos sao citados pelo `nosso_nome`.
@@ -405,6 +408,17 @@ VALIDACOES = {
         "veiculo-e-placa": "placa",
     },
     "ADMINISTRATIVO": {
+        "cnpj": "cnpj",
+        "cpf": "cpf",
+        "e-mail": "email",
+        "telefone": "telefone",
+    },
+    # 🆕 17/12: "Compra de equipamento" NAO VEM DO BITRIX (migracao 159): nao
+    # esta em `NOSSOS` e a carga nao o reescreve. Fica declarado aqui porque
+    # este arquivo e a fonte das validacoes e a trava
+    # `test_toda_validacao_DO_BANCO_esta_declarada_no_script` compara os dois
+    # lados -- os quatro campos sao copia dos do administrativo.
+    "COMPRA_EQUIPAMENTO": {
         "cnpj": "cnpj",
         "cpf": "cpf",
         "e-mail": "email",

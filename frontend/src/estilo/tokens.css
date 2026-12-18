@@ -185,6 +185,8 @@
      ⚠️ `#04034D` e 28% mais escuro que o `#0F172A` de antes, e e um azul
      SATURADO em vez de um quase-preto: por isso o `hover` e a `borda` sobem de
      opacidade -- 6% de branco sobre azul saturado quase nao se ve. */
+  /* 🆕 17/12: o fio do tema de época sob o título das telas (vazio sem tema). */
+  --tema-fio:         none;
   --menu-fundo:       #04034D;  /* era #0F172A */
   --menu-texto:       #CBD5E1;  /* era #94A3B8 -- 7,3:1 -> 12,6:1 */
   --menu-texto-forte: #FFFFFF;  /* 18,7:1 */

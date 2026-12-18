@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from movizap import auth, banco, main, preferencia  # noqa: E402
+from movizap import auth, banco, main, preferencia, tema  # noqa: E402
 
 LOGIN = "zz_teste_aparencia_0912"
 
@@ -71,6 +71,11 @@ def test_recusa_o_que_esta_fora_da_lista_e_sem_contraste(eu):
 
 
 def test_rota_e_sessao(eu):
+    # 🚨 17/12: desde os temas de época (todos nascem com o tema LIGADO, e ele entra 20 dias antes da data), a
+    # rota recusa trocar COR com tema aplicado. Este teste mede a rota das cores, então a pessoa de sentinela
+    # escolhe "Sem tema" -- sem isso ele passava ou falhava conforme o calendário (falhou em 17/12, em pleno
+    # Natal: 422). A regra do tema tem o teste dela logo abaixo.
+    assert tema.definir(eu, "nenhum")["ok"]
     cab = {"Authorization": f"Bearer {auth.criar_token(LOGIN)}"}
     with TestClient(main.app) as c:
         r = c.put("/api/eu/aparencia", headers=cab,
@@ -82,3 +87,24 @@ def test_rota_e_sessao(eu):
         s = c.get("/api/sessao/eu", headers=cab)
     assert s.status_code == 200
     assert s.json()["aparencia"] == {"fundo": "verde", "letra": "preto", "fonte": "arial"}
+
+
+def test_com_tema_aplicado_a_cor_nao_muda_e_a_fonte_muda(eu):
+    """🔵 17/12, dele: *"Se o tema estiver aplicado, cores não podem ser alteradas, somente a fonte com aviso"*.
+    A recusa mora na rota, não só na tela -- e não tinha teste (achado quando a suíte inteira acusou o de cima)."""
+    um_tema = next(iter(tema.TEMAS))
+    assert tema.definir(eu, um_tema)["ok"]              # escolhido à mão: vale em qualquer dia do ano
+    antes = preferencia.aparencia(eu)
+    cab = {"Authorization": f"Bearer {auth.criar_token(LOGIN)}"}
+    with TestClient(main.app) as c:
+        cor = c.put("/api/eu/aparencia", headers=cab,
+                    json={"fundo": "verde", "letra": "preto", "fonte": antes["fonte"]})
+        assert cor.status_code == 422, cor.text
+        assert "Com um tema aplicado as cores não mudam" in cor.json()["detail"]
+        assert "Sem tema" in cor.json()["detail"]
+        fonte = c.put("/api/eu/aparencia", headers=cab,
+                      json={"fundo": antes["fundo"], "letra": antes["letra"], "fonte": "arial"})
+        assert fonte.status_code == 200, fonte.text
+        # ⚠️ Dentro do `with`: ao sair, o ciclo de vida do app fecha o banco.
+        depois = preferencia.aparencia(eu)
+    assert (depois["fundo"], depois["letra"], depois["fonte"]) == (antes["fundo"], antes["letra"], "arial")

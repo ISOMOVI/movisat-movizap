@@ -578,6 +578,26 @@ def por_tecnico(hoje: dt.date | None = None) -> dict:
     """Para o Serviço dos técnicos: por técnico do ERP, o que ele pediu."""
     g = grupos(hoje)
     saida: dict[str, dict] = {}
+    # 🆕 17/12 (auditoria do Financeiro): O PEDIDO POR OS. O card da Movimentação
+    # comparava o total pedido pelo técnico (todos os pedidos) com o ERP só das
+    # OS que estavam nele -- desde 16/12 só o pedido APROVADO segue, então o
+    # card tem uma parte das OS e o selo "pedido difere do ERP" saía falso
+    # (Franck: R$ 2.126,40 pedidos x R$ 680,00 no card, e o aprovado batia).
+    # Com este índice a tela soma só os pedidos das OS que o card tem, e usa a
+    # MESMA comparação pedido x ERP que a coluna Pagamento técnicos já faz.
+    # 🚨 Inclui o grupo SEM cadastro no Harmonit: sem isso o card "não
+    # cadastrados no Harmonit" dizia "não há a quem pagar" com pedido aprovado.
+    por_os: dict[str, list] = {}
+    for grupo in g["grupos"]:
+        for p in grupo["pedidos"]:
+            if p["estado"] in FORA_DA_SOMA:
+                continue
+            resumo = {"id": p["id"], "tecnico": grupo.get("tecnico"),
+                      "os": sorted(p["os"]), "estado": p["estado"],
+                      "valor_centavos": p["valor_centavos"], "valor": p["valor"],
+                      "erp_centavos": p.get("erp_centavos")}
+            for numero in p["os"]:
+                por_os.setdefault(str(numero), []).append(resumo)
     for grupo in g["grupos"]:
         if not grupo.get("harmonit_tecnico_id"):
             continue
@@ -588,7 +608,7 @@ def por_tecnico(hoje: dt.date | None = None) -> dict:
             "aprovado": grupo["aprovado"], "aprovado_centavos": grupo["aprovado_centavos"],
             "os_pedidas": os_pedidas, "para_resolver": grupo["para_resolver"],
             "dia_de_pagamento": grupo["dia_de_pagamento"]}
-    return {"tecnicos": saida, "dia_de_pagamento": g["dia_de_pagamento"]}
+    return {"tecnicos": saida, "dia_de_pagamento": g["dia_de_pagamento"], "por_os": por_os}
 
 
 def previa(ids_artefatos: list[int], hoje: dt.date | None = None) -> dict:
@@ -658,6 +678,132 @@ def sem_pedido_aprovado(ids_artefatos: list[int]) -> list[int]:
     return sorted({por_id[int(i)] for i in ids_artefatos if int(i) in por_id and por_id[int(i)] not in aprovadas})
 
 
+# ── 17/12 (dele, na auditoria do Financeiro) ──────────────────────────────
+# 🔵 *"na aba movimentação tem card de técnico sem cadastro, não pode aprovar técnico sem cadastro na etapa
+# anterior"* e *"quando o pedido é aprovado, o pedido é aprovado portanto o dele segue"*.
+#
+# 1. SEM CADASTRO NO HARMONIT NÃO SE APROVA. A trava existia uma etapa depois (o card sem técnico não prepara), e
+#    o pedido aprovado ficava parado na Movimentação dizendo "não há a quem pagar".
+# 2. O VALOR APROVADO SEGUE. O dinheiro que vai ao arquivo do Procfy é o da OS no Harmonit (lido pelo FPSL); o
+#    MoviZap não tem onde sobrepor. Então, ao aprovar um pedido cujo valor difere do ERP, o valor do pedido é
+#    GRAVADO NA OS pela mesma porta do orçamento (`fpsl_ponte.gravar_valores_de_servico`: só linha `cobrar:
+#    false`, tudo ou nada, relê para provar, recusa OS que já entrou em lote).
+#    🚨 A REPARTIÇÃO entre pagamento e km sai do ORÇAMENTO que o pedido cita, e só quando ele diz o MESMO valor
+#    e as MESMAS OS do pedido. Fora disso a aprovação é RECUSADA com o que fazer: aprovar e deixar a OS com outro
+#    valor seria o pedido "aprovado" pagando o que não se aprovou.
+#    🚨 GRAVA ANTES DE REGISTRAR: se a OS não aceitar, o pedido não fica aprovado.
+#    ⚠️ Interruptor próprio (`config.pagamento_aprovado_escreve_os`), separado do `orcamento_escreve_os`.
+CHAVE_VALOR_SEGUE = "pagamento_aprovado_escreve_os"
+
+
+def valor_aprovado_grava_na_os() -> bool:
+    linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_VALOR_SEGUE,))
+    return bool(linha) and str(linha["valor"]).strip() == "1"
+
+
+def _grupo_e_linha(solicitacao_id: int) -> tuple[dict | None, dict | None]:
+    """O grupo (técnico) e a linha do pedido como a coluna os mostra. `(None, linha)` = pedido sem técnico
+    identificado; `(None, None)` = não está na coluna."""
+    g = grupos()
+    for grupo in g.get("grupos") or []:
+        for p in grupo["pedidos"]:
+            if p["id"] == int(solicitacao_id):
+                return grupo, p
+    for p in (g.get("sem_tecnico") or {}).get("pedidos") or []:
+        if p["id"] == int(solicitacao_id):
+            return None, p
+    return None, None
+
+
+def _exigir_cadastro_do_tecnico(grupo: dict | None) -> None:
+    if grupo is None:
+        raise Recusa("Este pedido não tem técnico identificado. Identifique o técnico antes de aprovar.")
+    if not grupo.get("harmonit_tecnico_id"):
+        raise Recusa(f"{grupo.get('tecnico') or 'Este técnico'} não tem cadastro de técnico no Harmonit. "
+                     "Cadastre o técnico antes de aprovar o pedido.")
+
+
+def _orcamento_por_numero(numero: int) -> dict | None:
+    from . import orcamento
+    linha = banco.um("SELECT id FROM orcamento WHERE numero = %s ORDER BY id DESC LIMIT 1", (int(numero),))
+    return orcamento.por_id(linha["id"]) if linha else None
+
+
+def plano_do_valor_aprovado(linha: dict, *, ler_orcamento) -> dict:
+    """O que gravar na OS para o valor do pedido seguir. PURA: `ler_orcamento(numero)` devolve o orçamento com
+    os itens, ou None. Devolve `{"precisa": False}` (pedido e ERP já batem, ou não dá para comparar),
+    `{"precisa": True, "por_os": {os: {"pagamento", "km"}}, "detalhe"}` ou `{"precisa": True, "recusa": frase}`."""
+    from . import orcamento
+    valor, erp = linha.get("valor_centavos"), linha.get("erp_centavos")
+    if valor is None or erp is None or int(valor) == int(erp):
+        return {"precisa": False}
+    cabeca = f"O pedido vale {brl(int(valor))} e a OS está com {brl(int(erp))} no ERP. "
+    saida = (" Para o valor aprovado seguir: corrija o orçamento para o valor do pedido, ou ajuste a OS no "
+             "Harmonit, ou devolva ao técnico para ele gerar outro pedido.")
+
+    def recusa(porque: str) -> dict:
+        return {"precisa": True, "recusa": cabeca + porque + saida}
+
+    numeros = list(linha.get("orcamentos") or [])
+    if not numeros:
+        return recusa("O pedido não cita orçamento, e sem ele não sei repartir o valor entre pagamento e km.")
+    por_os: dict[int, dict] = {}
+    nomes = []
+    for n in numeros:
+        o = ler_orcamento(n)
+        if not o:
+            return recusa(f"O orçamento {n} não está no MoviZap.")
+        if o.get("cancelado_em"):
+            return recusa(f"O orçamento {n} foi cancelado.")
+        plano = orcamento.valores_por_os(o.get("itens") or [], o.get("ordens_os"))
+        if plano.get("indefinido"):
+            return recusa(f"No orçamento {n}, {plano['indefinido']}.")
+        for numero_os, v in plano["por_os"].items():
+            if int(numero_os) in por_os:
+                return recusa(f"A OS {numero_os} aparece em mais de um orçamento do pedido.")
+            por_os[int(numero_os)] = {"pagamento": int(v["pagamento"]), "km": int(v["km"])}
+        nomes.append(f"nº {n}")
+    if sorted(por_os) != sorted(int(x) for x in linha.get("os") or []):
+        return recusa("As OS do orçamento não são as mesmas do pedido.")
+    total = sum(v["pagamento"] + v["km"] for v in por_os.values())
+    if total != int(valor):
+        return recusa(f"O orçamento soma {brl(total)}, não o valor do pedido.")
+    return {"precisa": True, "por_os": por_os,
+            "detalhe": f"pedido #{linha['id']} aprovado (orçamento {', '.join(nomes)})"}
+
+
+def _levar_valor_aprovado(linha: dict | None, atendente_id: int | None) -> dict | None:
+    """Grava na(s) OS o valor do pedido que está sendo aprovado. None = nada a gravar. Levanta `Recusa` se o
+    valor não tem como seguir ou se a OS não aceitou -- e aí o pedido NÃO é aprovado."""
+    if not linha or not valor_aprovado_grava_na_os():
+        return None
+    plano = plano_do_valor_aprovado(linha, ler_orcamento=_orcamento_por_numero)
+    if not plano["precisa"]:
+        return None
+    if plano.get("recusa"):
+        raise Recusa(plano["recusa"])
+    from . import fpsl_ponte
+    quem = banco.um("SELECT nome FROM atendente WHERE id = %s", (atendente_id,)) if atendente_id else None
+    por = (quem or {}).get("nome")
+    feitas = []
+    for numero_os, v in sorted(plano["por_os"].items()):
+        r = fpsl_ponte.gravar_valores_de_servico(numero_os, v["pagamento"] / 100, v["km"] / 100,
+                                                 por=por, detalhe=plano["detalhe"])
+        if not r.get("ok"):
+            ja = (" Já gravadas antes da falha: OS " + ", ".join(str(x["numero_os"]) for x in feitas) + ".") if feitas else ""
+            raise Recusa(f"Não consegui gravar o valor aprovado na OS {numero_os}: "
+                         f"{r.get('motivo') or 'o FPSL recusou'}.{ja} O pedido não foi aprovado.")
+        feitas.append({"numero_os": numero_os, "pagamento_centavos": v["pagamento"], "km_centavos": v["km"],
+                       "mudou": bool(r.get("mudou"))})
+    log.info("pedido %s aprovado: valor gravado na(s) OS %s", linha["id"], [x["numero_os"] for x in feitas])
+    try:
+        # o quadro do FPSL relê só estas OS, para a tela mostrar o valor novo sem esperar a varredura
+        fpsl_ponte.trazer_os_do_pedido([x["numero_os"] for x in feitas], pedido=f"pedido #{linha['id']}", por=por)
+    except Exception as e:  # noqa: BLE001 -- a gravação já foi; reler é cortesia
+        log.warning("pedido %s: gravei o valor e não consegui reler o quadro: %s", linha["id"], e)
+    return {"os": feitas}
+
+
 def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
                  atendente_id: int | None) -> dict:
     """aprovado | aberto (desfaz) | devolvido (com motivo) | descartado (com
@@ -668,8 +814,12 @@ def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
     if estado in ("devolvido", "descartado") and not motivo:
         raise Recusa("Diga o motivo: ele fica no registro do pedido.")
     p = _pedido_da_coluna(solicitacao_id)
+    valor_na_os = None
     if estado in ("aprovado", "aberto"):
-        linha = _linha_do_pedido(p["id"])
+        grupo, linha = _grupo_e_linha(p["id"])
+        # 🆕 17/12: técnico sem cadastro no Harmonit não se aprova (pedido fora da coluna segue a regra de antes).
+        if estado == "aprovado" and linha is not None:
+            _exigir_cadastro_do_tecnico(grupo)
         # 🆕 16/12, dele: *"o objetivo não é aprovar com divergência ... por isso ele pode aprovar justificando
         # ou alterar à mão ou pedir para gerar outro pedido"*. Aprovar o que diverge EXIGE a justificativa.
         if estado == "aprovado" and linha and not linha.get("conferido") and not motivo:
@@ -681,12 +831,15 @@ def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
         if estado == "aberto" and linha and linha.get("estado") == "aprovado" and not linha.get("pode_desfazer", True):
             onde = ", ".join(f"OS {x['numero_os']} em {COLUNA_POR_EXTENSO.get(x['coluna'], x['coluna'])}" for x in linha["ja_seguiu"])
             raise Recusa(f"Este pedido já tem serviço adiante ({onde}). Devolva o serviço à Movimentação antes de desfazer a aprovação.")
+        # 🆕 17/12: o valor aprovado segue -- grava na OS ANTES de registrar a aprovação.
+        if estado == "aprovado":
+            valor_na_os = _levar_valor_aprovado(linha, atendente_id)
     with banco.cursor() as cur:
         _registrar(cur, p["id"], estado, motivo, atendente_id)
     if estado == "descartado" and p.get("card_id") and not p.get("desfecho"):
         from . import pipeline
         pipeline.finalizar(p["card_id"], "nao_atendido", atendente_id)
-    return {"ok": True, "id": p["id"], "estado": estado}
+    return {"ok": True, "id": p["id"], "estado": estado, "valor_na_os": valor_na_os}
 
 
 def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None,
@@ -698,6 +851,7 @@ def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None,
     grupo = next((x for x in g["grupos"] if x["tecnico_contato_id"] == int(tecnico_contato_id)), None)
     if not grupo:
         raise Recusa("Este técnico não tem pedidos na coluna.")
+    _exigir_cadastro_do_tecnico(grupo)          # 🆕 17/12: sem cadastro no Harmonit não se aprova
     alvo = [p for p in grupo["pedidos"] if p["estado"] == "aberto" and p["conferido"]]
     if not alvo:
         raise Recusa("Nenhum pedido conferido e ainda aberto neste grupo.")

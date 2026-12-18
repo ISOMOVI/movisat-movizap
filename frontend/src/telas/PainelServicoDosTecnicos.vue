@@ -236,18 +236,55 @@ const ROTULO_ORDEM_CARDS = {
    pelo formulário, por `tecnico_id` do ERP. Falhar aqui não esconde o quadro:
    só some a linha "Pedido pelo técnico". */
 const pedidosPorTecnico = ref({})
+/* 🆕 17/12: o pedido POR OS (`por_os`). `null` = o servidor não mandou o
+   índice; aí vale a conta antiga, pelo técnico. */
+const pedidosPorOs = ref(null)
 async function carregarPedidos() {
   try {
     const r = await api.get('/api/pagamento-tecnicos/por-tecnico')
     pedidosPorTecnico.value = (r && r.tecnicos) || {}
+    pedidosPorOs.value = (r && r.por_os) || null
   } catch {
     pedidosPorTecnico.value = {}
+    pedidosPorOs.value = null
   }
+}
+/* 🆕 17/12 — OS PEDIDOS DAS OS QUE ESTE CARD TEM, sem repetir. Desde 16/12 só
+   o pedido aprovado segue, então o card carrega uma PARTE das OS do técnico:
+   comparar com o total pedido por ele acusava diferença que não existe. E o
+   card sem técnico do Harmonit acha o pedido pela OS, não pelo `tecnico_id`. */
+function pedidosDoCard(card) {
+  if (!pedidosPorOs.value) return null
+  const vistos = new Map()
+  for (const a of (card && card.artefatos) || []) {
+    for (const p of pedidosPorOs.value[String(a.numero_os)] || []) vistos.set(p.id, p)
+  }
+  return [...vistos.values()]
+}
+function temPedido(card) {
+  const lista = pedidosDoCard(card)
+  return lista === null ? !!pedidoDo(card) : lista.length > 0
+}
+function pedidoTexto(card) {
+  const lista = pedidosDoCard(card)
+  if (lista === null) return pedidoDo(card) ? pedidoDo(card).pedido : '—'
+  if (!lista.length) return '—'
+  return moeda(lista.reduce((s, p) => s + Number(p.valor_centavos || 0), 0) / 100)
+}
+/* Quem pediu, quando o card não tem técnico do Harmonit. */
+function tecnicosDoPedido(card) {
+  const nomes = new Set()
+  for (const p of pedidosDoCard(card) || []) if (p.tecnico) nomes.add(p.tecnico)
+  return [...nomes]
 }
 function pedidoDo(card) {
   return card && card.tecnico_id ? pedidosPorTecnico.value[String(card.tecnico_id)] || null : null
 }
 function osPedidas(card) {
+  if (pedidosPorOs.value) {
+    return (card.artefatos || [])
+      .filter((a) => (pedidosPorOs.value[String(a.numero_os)] || []).length).length
+  }
   const p = pedidoDo(card)
   if (!p) return 0
   return (card.artefatos || []).filter((a) => p.os_pedidas.includes(a.numero_os)).length
@@ -261,6 +298,13 @@ function pctPedidas(card) {
    🚨 PEDIDO × ERP DAS OS PEDIDAS, nunca do card inteiro: o técnico pede parte
    das OS, e comparar com o total acusaria diferença em todo pedido parcial. */
 function pedidoDifere(card) {
+  /* 🆕 17/12: pedido a pedido, com o ERP que o servidor já somou para as OS
+     DAQUELE pedido — a mesma conta da coluna Pagamento técnicos. */
+  const lista = pedidosDoCard(card)
+  if (lista !== null) {
+    return lista.some((x) => x.erp_centavos != null
+      && Number(x.erp_centavos) !== Number(x.valor_centavos))
+  }
   const p = pedidoDo(card)
   if (!p || p.pedido_centavos == null) return false
   const erp = (card.artefatos || [])
@@ -1491,7 +1535,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                           :class="{ 'card__valor--difere': pedidoDifere(card) }">
                       <span class="card__valor-rotulo">pedido </span>
                       <strong class="card__valor-numero">
-                        {{ pedidoDo(card) ? pedidoDo(card).pedido : '—' }}
+                        {{ pedidoTexto(card) }}
                       </strong>
                     </span>
                   </span>
@@ -1506,7 +1550,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                          aria-hidden="true"></i>
                       {{ SEMAFORO[semaforoResumo(card)].texto }}
                     </span>
-                    <span v-if="pedidoDo(card)" class="selo pedido-tec__conta">
+                    <span v-if="temPedido(card)" class="selo pedido-tec__conta">
                       {{ osPedidas(card) }} de {{ (card.artefatos || []).length }} OS pedidas
                     </span>
                     <span v-if="pedidoDifere(card)" class="selo selo--amarelo">
@@ -1523,7 +1567,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                          o motivo de o dinheiro estar parado. -->
                     <span v-if="!card.pode_preparar" class="selo selo--vermelho card__trava">
                       <i class="bi bi-info-circle" aria-hidden="true"></i>
-                      Sem técnico identificado: não há a quem pagar.
+                      <template v-if="tecnicosDoPedido(card).length">
+                        Técnico do pedido sem cadastro no Harmonit: {{ tecnicosDoPedido(card).join(', ') }}.
+                      </template>
+                      <template v-else>Sem técnico identificado: não há a quem pagar.</template>
                     </span>
                   </span>
 

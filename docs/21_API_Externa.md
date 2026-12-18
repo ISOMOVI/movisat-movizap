@@ -234,3 +234,53 @@ Diz se o termo chegou e qual chamado nasceu (mesmo formato), ou `404`.
 **Decisões minhas que ele pode trocar:** código fora do catálogo vira pendência no chamado, não recusa · até 5 anexos, só PDF, 25 MB cada · janela da assinatura de 5 minutos · o card nasce sem vínculo com o cadastro do cliente (a ligação pelo documento ficou para a hora de ligar).
 
 **Para fechar em 17/12:** ler as respostas → ajustar o JSON e os testes → revisar as seções 1 a 7 → só então os 7 passos da seção 8, cada um com a palavra dele.
+
+## 10. Respostas do CRM e do Proposta (17/12/2026) e o que elas mudam (interno)
+
+Arquivo recebido (com ele): `API_Movisat_Dados_que_precisamos_do_CRM_e_Prospect_respondido_CRM_e_Proposta.md`. As 46 perguntas foram respondidas pelos dois. **Nada foi ligado nem alterado no código; é PROPOSTA, espera a validação dele.**
+
+**O que as respostas confirmam (não muda nada aqui)**
+- Os dois chamam de servidor (TypeScript em Deno, Lovable Cloud), guardam a chave em cofre e conseguem cabeçalho próprio, HMAC-SHA256, SHA-256 e `multipart`.
+- Não há IP fixo de saída: a lista de IPs no nginx NÃO entra; o controle é a chave e a assinatura.
+- Volume baixo: uma leitura do catálogo por dia e atualização manual (menos de 10 consultas por dia cada).
+- Plano é UMA linha com UM código (ex.: S-157); acessório e adicional são linhas próprias. Não precisa de regra para abrir kit.
+
+**O que muda no que está pronto**
+1. Não existe ambiente de teste do lado deles (prévia e publicado usam o mesmo backend): começa com chave de TESTE e o cliente de teste; a chave de produção só depois da validação conjunta.
+2. Catálogo: os dois guardam cópia e querem ler só o que mudou. Acrescentar o parâmetro `alterado_desde` e a data de alteração em cada item; item desativado continua saindo, marcado como inativo (hoje já sai o `ativo`).
+3. `id_externo` do termo: o CRM propõe o UUID do negócio (`deals.id`) mais a chave do documento no ClickSign. Fica `id_externo` = negócio + documento; correção com documento novo no mesmo negócio é um envio novo que cita o anterior (campo `substitui`), hoje não previsto.
+4. Tipos de operação do CRM: `contrato_novo`, `aditivo`, `orcamento_venda`, quatro distratos (parcial/total × imediato/cumprindo aviso), `upgrade`, `downgrade`, `troca_tecnologia`, `substituicao`, `teste_gratuito`. Transferência de titularidade NÃO existe lá. Aqui faltam: downgrade, troca de tecnologia, teste gratuito e orçamento de venda; os quatro distratos viram rescisão com `aviso_previo`.
+5. Campos novos do JSON, todos opcionais até o CRM conseguir preencher: `termo_relacionado`, `aviso_previo {modo, dias, data_retirada}`, `servico {endereco, contato, janela, local}`, `vendedor`, cadastro completo do cliente, contatos por função, e por linha `modalidade`, `valor_tabela` e `desconto`.
+6. Retorno: o CRM quer saber que o termo chegou (com o número do chamado) e acompanhar instalação e ativação. Proposta: primeiro uma consulta `GET /v1/termos/{id_externo}`; aviso ativo para um endereço deles fica para depois. O Proposta só quer o catálogo.
+
+**O que NÃO depende de nós e trava o envio do termo**
+- O CRM ainda NÃO envia termo: não há gatilho, pacote (JSON + PDF assinado + anexo), fila nem nova tentativa. Tudo a construir do lado deles.
+- O código oficial se perde no meio do caminho: o Proposta manda `ref_code`, o CRM não guarda (só `item_code`) e o PDF não imprime código.
+- O CRM não tem, por linha: modalidade, preço de tabela e desconto. Não tem veículo estruturado (chassi, marca, modelo, ano, tipo), nem item por veículo, nem par "sai/entra", nem documento do novo titular.
+- Não tem gerador do número do termo (`contract_number` é texto digitado).
+- Dados de cada signatário (data, hora, documento) não ficam guardados; precisam ser buscados no ClickSign.
+- Rescisão: o termo de lá não explicita aviso pago × cumprido, dias e data de retirada.
+
+**Proposta de ordem (cada passo com a palavra dele)**
+1. Fase 1, só o catálogo (os dois já conseguem usar): migração 158, router só no endereço da API, nginx `api.movisat.com.br` sem lista de IPs, script de emitir e revogar chave, `alterado_desde`. Chave de teste para cada um.
+2. Fase 2, no papel: versão 1.1 do JSON do termo com os campos do item 5 e os tipos do item 4, testes sem banco, e o documento reenviado aos dois.
+3. Fase 3, quando o CRM tiver o envio pronto: prova de ponta a ponta com a Pastelaria Velasco, depois a chave de produção.
+
+**Decisões dele**
+1. Número do termo: o CRM não tem de onde ler o próximo. Criamos uma rota nossa de reserva do próximo número (o número precisa estar no PDF antes da assinatura)?
+2. Downgrade, troca de tecnologia, teste gratuito e orçamento de venda entram como tipos de operação?
+3. Nomes e contatos que ficaram como [Preencher]: responsável técnico de cada sistema e quem administra as chaves.
+4. Vendedor do termo: o dono do negócio (`owner`) ou quem fechou (`closer`)?
+5. Prazo de guarda dos dados de pessoa física (os dois pediram a decisão da Movisat).
+
+**2ª rodada de perguntas (para o CRM, salvo indicação)**
+1. Quando o CRM passa a guardar o `ref_code` do Proposta e a imprimir o código no termo?
+2. Previsão para o envio do termo existir (gatilho no documento finalizado, PDF assinado, fila e nova tentativa).
+3. Uma amostra real autorizada: um contrato e um aditivo ou distrato, com o PDF final.
+4. Proposta: incluir no envio ao CRM a modalidade por linha e o preço de tabela com o desconto.
+5. O CRM consegue colher veículo estruturado e dizer qual item vai em qual veículo? E o par "sai/entra" na substituição?
+6. Transferência de titularidade: vai existir como tipo, com o documento do novo titular?
+7. Distrato: registrar a escolha (aviso pago ou cumprido), os dias e a data de retirada como campos.
+8. Cliente novo: endereço completo, inscrição estadual, contato do financeiro e responsável legal passam a ser obrigatórios antes do envio?
+9. Local e janela de instalação: onde o CRM vai colher?
+10. Confirmam `id_externo` = negócio + documento do ClickSign, e o campo `substitui` para correção?

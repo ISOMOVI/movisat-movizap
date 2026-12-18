@@ -304,7 +304,7 @@ def teste_aprovar_os_conferidos_respeita_o_periodo_do_card(monkeypatch):
     visto = {}
     def falso(hoje=None, de=None, ate=None):
         visto["de"], visto["ate"] = de, ate
-        return {"grupos": [{"tecnico_contato_id": 9, "pedidos": [{"id": 3, "estado": "aberto", "conferido": True}]}]}
+        return {"grupos": [{"tecnico_contato_id": 9, "harmonit_tecnico_id": 5, "pedidos": [{"id": 3, "estado": "aberto", "conferido": True}]}]}
     gravados = []
     monkeypatch.setattr(pt, "grupos", falso)
     monkeypatch.setattr(pt, "_registrar", lambda cur, sid, estado, motivo, por, substituido_por=None: gravados.append((sid, estado)))
@@ -359,7 +359,7 @@ def teste_os_encerrados_do_tecnico_ficam_no_card_dele_so_para_consulta():
 
 
 def _grupos_falsos(conferido):
-    return lambda hoje=None, de=None, ate=None: {"grupos": [{"tecnico_contato_id": 9, "pedidos": [
+    return lambda hoje=None, de=None, ate=None: {"grupos": [{"tecnico_contato_id": 9, "harmonit_tecnico_id": 5, "pedidos": [
         {"id": 321, "estado": "aberto", "conferido": conferido, "pode_desfazer": True, "ja_seguiu": [],
          "divergencias": [] if conferido else [{"campo": "valor", "texto": "pedido R$ 100,00 × ERP R$ 80,00"}]}]}],
         "sem_tecnico": {"pedidos": []}}

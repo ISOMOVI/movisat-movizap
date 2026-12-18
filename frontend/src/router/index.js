@@ -18,6 +18,7 @@
    Aconteceu em 06/08 com a ATD_5.1. O `teste_telas.py` agora compara os dois
    lados e reprova a divergência.
    ============================================================================ */
+import { ehFalhaDeCarregarTela, recarregarNaTela } from './recarga.js'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { sessao, autenticado, codigosPermitidos, restaurar } from '../estado/sessao.js'
@@ -669,6 +670,18 @@ router.beforeEach(async (para) => {
   if (desvio) return desvio
 
   return true
+})
+
+/* 🆕 17/12 (auditoria do Financeiro): A TELA QUE NÃO ABRE DEPOIS DE UMA
+   PUBLICAÇÃO. Cada tela é um arquivo com o hash do build no nome; publicado um
+   build novo, quem estava com o painel aberto pedia o arquivo antigo, recebia
+   404 e o clique não fazia NADA (medido em 16/12 12:09: 6 cliques em
+   Conferência e 2 em Gastos). Aqui a falha de carregar a tela recarrega a
+   página JÁ NA TELA PEDIDA, que vem com o build novo.
+   🚨 UMA VEZ POR TELA A CADA 30 s: se o arquivo faltar de verdade, recarregar
+   de novo seria laço. */
+router.onError((erro, para) => {
+  if (ehFalhaDeCarregarTela(erro) && para && para.fullPath) recarregarNaTela(para.fullPath)
 })
 
 /* 🆕 09/12: voltou para a aba (pausa feita noutra janela, ou virou o dia e o

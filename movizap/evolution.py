@@ -468,6 +468,36 @@ def tipo_de_midia(mime: str) -> str:
     return FAMILIA_PARA_EVOLUTION.get(familia, "document")
 
 
+# 🚨 MEDIDO EM 17/12: O EVOLUTION IGNORA O `mimetype` QUE MANDAMOS e deriva o
+# tipo pela EXTENSÃO do `fileName` (`lookup(fileName)` no `prepareMediaMessage`
+# da 2.3.8). Extensão que ele não conhece vira `mimetype: false`, e a imagem
+# sai sem nunca ter recibo de entrega: em 30 dias, `.jfif` (o nome que o Chrome
+# e o Edge dão ao salvar imagem no Windows) foi 3 de 3 sem recibo, contra 119
+# de 119 entregues em `.png`/`.jpg`/`.jpeg`. O arquivo é JPEG de verdade -- só
+# o nome engana. Aqui o nome que VAI PARA O EVOLUTION ganha a extensão do tipo
+# real; o nome guardado no painel (`nome_original`) não muda.
+#
+# ⚠️ Só os tipos de imagem que o WhatsApp mostra como foto. GIF fica de fora
+# de propósito. 🔵 17/12, dele, depois de ver os testes no número dele: *"não
+# precisa converter Gif para figurinha, Gif é Gif, Figurinha é figurinha"* --
+# a conversão de `.gif` em figurinha animada entrou e SAIU no mesmo dia.
+EXTENSOES_DE_IMAGEM = {
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/png": (".png",),
+    "image/webp": (".webp",),
+}
+
+
+def nome_para_evolution(mime: str, nome_arquivo: str) -> str:
+    """O `fileName` que o Evolution recebe: o nosso, com extensão que ele lê."""
+    nome = nome_arquivo or "arquivo"
+    aceitas = EXTENSOES_DE_IMAGEM.get((mime or "").split(";")[0].strip().lower())
+    if not aceitas or nome.lower().endswith(aceitas):
+        return nome
+    base = nome.rsplit(".", 1)[0] if "." in nome else nome
+    return (base or "imagem") + aceitas[0]
+
+
 def enviar_midia(instancia: str, numero_e164: str, base64_dados: str,
                  mime: str, nome_arquivo: str, legenda: str = "") -> dict:
     """Manda um arquivo e devolve a chave que o WhatsApp deu à mensagem.
@@ -494,7 +524,7 @@ def enviar_midia(instancia: str, numero_e164: str, base64_dados: str,
         "mediatype": tipo_de_midia(mime),
         "mimetype": mime,
         "media": base64_dados,
-        "fileName": nome_arquivo or "arquivo",
+        "fileName": nome_para_evolution(mime, nome_arquivo),
     }
     if legenda:
         corpo["caption"] = legenda

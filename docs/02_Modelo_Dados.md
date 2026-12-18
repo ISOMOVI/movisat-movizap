@@ -4721,3 +4721,12 @@ Apaga as abas 161 (`PNL_1.2`) e 162 (`PNL_1.3`) de `painel_aba`; pela cascata sa
 - **156:** a chave do campo passa de `ITEM` para `ITEM_DO_INVENTARIO` (`nosso_nome = item_do_inventario`), para ficar depois de `CONTACT_NAME` na ordem do jsonb e não entrar no resumo do card.
 - `estoque_compra.card_id` já era opcional desde a 151: a "Nova compra" do Estoque grava com `card_id` e `solicitacao_id` nulos, sem migração.
 - **157:** a etapa "Pagamento técnicos" (id em `config.pagamento_tecnicos_etapa_id`) passa da aba `PNL_1.4` para a `PNL_1.6` (`pipeline_etapa.aba_id`, `ordem = 0`), e todo `pipeline_card` de solicitação do formulário `pagamento-tecnicos` vai para essa aba e essa etapa (abertos e finalizados). Sem coluna nova. Retrato de antes em `~/backups/pagamento_cards_antes_da_157.txt`.
+
+
+## 17/12/2026 — migrações 159 e 160 e uma chave nova de `config`
+
+- **159** — formulário `compra-de-equipamento` (código `COMPRA_EQUIPAMENTO`): 1 linha em `formulario` (público, `formato = novo`, `painel = contratual`, `etapa_destino_id` = o do administrativo, `busca_cliente = true`, `ativo = false`), 14 linhas em `formulario_campo` (8 copiadas do administrativo e 6 do pedido, com chaves longas `PEDIDO_...` para não mudar o resumo do card) e 1 linha em `formulario_regra` (a regra de PF/PJ). Sem coluna nova.
+- **160** — só a `descricao` do mesmo formulário (ela aparece para o cliente na página pública).
+- **`config.pagamento_aprovado_escreve_os`** (`1`/`0`): ao aprovar pedido de pagamento com valor diferente do ERP, grava o valor do pedido na OS. Criada e ligada em 17/12 por `INSERT` direto, sem migração. Separada de `orcamento_escreve_os`, que segue desligada.
+- Nenhuma tabela ou coluna nova no dia. A 158 continua sendo só o arquivo de proposta da API externa.
+- Detalhe e provas: `05_Frontend.md` (seções de 17/12).

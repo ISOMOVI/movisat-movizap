@@ -40,6 +40,12 @@ EVENTOS = [
     # resposta dele traz `protocolMessage type REVOKE`) e o webhook não recebe
     # nada. Sem este evento assinado, tratar exclusão é escrever código morto.
     "MESSAGES_DELETE",
+    # 🚨 17/12: os dois abaixo já estavam assinados na instância (EDITED desde
+    # 06/10, SET desde 09/12) e FALTAVAM nesta lista -- rodar este script os
+    # tirava em silêncio. Para trocar só a URL, use
+    # `reapontar_webhook_preservando.py`, que não regrava lista nenhuma.
+    "MESSAGES_EDITED",
+    "MESSAGES_SET",
     "SEND_MESSAGE",
     "CONNECTION_UPDATE",
     "QRCODE_UPDATED",

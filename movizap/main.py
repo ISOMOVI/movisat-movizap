@@ -76,6 +76,7 @@ from . import tecnico_vinculo
 from . import midia
 from . import operacao
 from . import preferencia
+from . import tema as temas_epoca
 from . import distribuicao
 from . import presenca
 from . import jornada
@@ -358,6 +359,8 @@ def eu(usuario: dict = Depends(auth.get_usuario)):
         "escala_fonte": preferencia.escala_fonte(eu_id),
         # 🆕 09/12 (noite): fundo e letra do menu e a fonte, da pessoa.
         "aparencia": preferencia.aparencia(eu_id),
+        # 🆕 17/12: o tema de época que vale para a pessoa hoje (ou None).
+        "tema": temas_epoca.ativo(eu_id),
         "telas": registro_telas.do_usuario(usuario),
         # 🔵 15/10: a hora em que esta sessão do dia termina. Vem daqui, e não
         # só da resposta do login, porque um F5 não refaz o login -- e o login
@@ -4760,6 +4763,26 @@ def definir_minha_fonte(dados: MinhaFonte,
     return r
 
 
+class MeuTema(BaseModel):
+    """🆕 17/12: "auto" (como todos nascem), "nenhum" ou o id de um tema."""
+    modo: str = Field(max_length=20)
+
+
+@app.get("/api/eu/tema")
+def meu_tema(usuario: dict = Depends(auth.get_usuario)):
+    """🆕 17/12 (mockups aprovados por ele): o modo, o tema no ar e a programação."""
+    return temas_epoca.resumo(_meu_atendente(usuario))
+
+
+@app.put("/api/eu/tema")
+def definir_meu_tema(dados: MeuTema, usuario: dict = Depends(auth.get_usuario)):
+    """Sem `requer_tela`: é a pessoa mexendo nela mesma, como a aparência."""
+    r = temas_epoca.definir(_meu_atendente(usuario), dados.modo)
+    if not r["ok"]:
+        raise HTTPException(status_code=422, detail=r["motivo"])
+    return r
+
+
 class MinhaAparencia(BaseModel):
     """🆕 09/12 (noite): fundo e letra do menu e a fonte do painel."""
     fundo: str = Field(max_length=20)
@@ -4775,6 +4798,14 @@ def definir_minha_aparencia(dados: MinhaAparencia,
     fonte (Inter, Arial, Roboto). Sem `requer_tela`: é a pessoa mexendo nela
     mesma, como a escala da fonte."""
     eu = _meu_atendente(usuario)
+    # 🆕 17/12, dele: *"Se o tema estiver aplicado, cores não podem ser alteradas,
+    # somente a fonte com aviso"*. A recusa mora aqui, não só na tela.
+    if temas_epoca.ativo(eu):
+        atual = preferencia.aparencia(eu)
+        if (dados.fundo, dados.letra) != (atual["fundo"], atual["letra"]):
+            raise HTTPException(status_code=422, detail=(
+                "Com um tema aplicado as cores não mudam; só a fonte. "
+                'Para trocar as cores, escolha "Sem tema".'))
     r = preferencia.definir_aparencia(eu, dados.fundo, dados.letra, dados.fonte)
     if not r["ok"]:
         raise HTTPException(status_code=422, detail=r["motivo"])
@@ -6206,6 +6237,9 @@ def chat_mencoes(usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
 def chat_escrever(sala_id: int, dados: ChatTexto,
                   usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
     eu = _minha_sala(sala_id, usuario)
+    # 🆕 17/12: wink só sai pelo botão (é lá que mora o "um por minuto").
+    if dados.texto.lstrip().startswith(temas_epoca.PREFIXO_WINK):
+        raise HTTPException(status_code=422, detail="Wink se envia pelo botão de winks.")
     resultado = chat.escrever(sala_id, eu, dados.texto, dados.mencionados,
                               dados.citando_id)
     if not resultado["ok"]:
@@ -6314,6 +6348,36 @@ def chat_anotacoes(usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
     r = chat.anotacoes(_eu_no_chat(usuario))
     if not r["ok"]:
         raise HTTPException(status_code=409, detail=r["motivo"])
+    return r
+
+
+@app.post("/api/chat/salas/{sala_id}/mensagens/{mensagem_id}/salvar-figurinha")
+def chat_salvar_figurinha(sala_id: int, mensagem_id: int,
+                          usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
+    """🆕 17/12 (dele): guardo na MINHA coleção a figurinha que chegou nesta
+    sala. A sala tem de ser minha (`_minha_sala`); a regra do que é figurinha
+    mora em `conversas.salvar_figurinha_do_chat`."""
+    eu = _minha_sala(sala_id, usuario)
+    r = conversas.salvar_figurinha_do_chat(sala_id, mensagem_id, eu)
+    if not r["ok"]:
+        raise HTTPException(status_code=r["status"], detail=r["motivo"])
+    return r
+
+
+class ChatWink(BaseModel):
+    indice: int = Field(ge=0, le=3)
+
+
+@app.post("/api/chat/salas/{sala_id}/wink")
+def chat_wink(sala_id: int, dados: ChatWink,
+              usuario: dict = Depends(auth.requer_tela("ATD_6.1"))):
+    """🆕 17/12 (dele: *"pack com 4 winks ... moderadamente - igual era no MSN"*): um wink
+    do tema que EU tenho aplicado, no máximo um por minuto em cada conversa."""
+    eu = _minha_sala(sala_id, usuario)
+    r = temas_epoca.enviar_wink(sala_id, eu, dados.indice)
+    if not r["ok"]:
+        raise HTTPException(status_code=r["status"], detail=r["motivo"])
+    presenca.registrar_acao(eu)
     return r
 
 

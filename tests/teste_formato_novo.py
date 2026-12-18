@@ -214,7 +214,8 @@ def test_os_quinze_de_producao_estao_TODOS_em_novo():
     # o 7o cartao do SAC -- o unico dos 8 que nunca tinha sido reconstruido.
     # ⚠️ O numero continua aqui de proposito: formulario que aparece ou
     # desaparece sem ninguem pedir e o que esta linha pega.
-    assert len(linhas) == 16, sorted(l["codigo"] for l in linhas)
+    # 🆕 17/12: 16 -> 17. "Compra de equipamento" (migracao 159) nasceu NOSSO, publico e ja em `novo`.
+    assert len(linhas) == 17, sorted(l["codigo"] for l in linhas)
 
 
 # ---------------------------------------------------------------------------

@@ -248,3 +248,47 @@ Isso **não é defeito** — é como a operação realmente é, e muda o desenho
   escolhido, porque chutar produz ficha errada, que é pior que ficha nenhuma);
 - ⚠️ **quando a IA entrar, ela vai precisar PERGUNTAR quem é** na maioria das
   conversas, em vez de assumir que já sabe.
+
+
+## 17/12/2026 — o que a Evolution manda × o que recebemos, `.jfif`, GIF e o alerta falso do vigia
+
+**1. Verificação do webhook (pedido dele: *"verifique se existem coisas que api whatsapp nos envia que estamos
+sem receber ao invés de receber e descartar"*).** Resultado: em ordem.
+
+- A instância `atendimento` assina 8 eventos (`MESSAGES_UPSERT`, `MESSAGES_UPDATE`, `MESSAGES_DELETE`,
+  `MESSAGES_EDITED`, `MESSAGES_SET`, `SEND_MESSAGE`, `CONNECTION_UPDATE`, `QRCODE_UPDATED`) e os 8 chegaram em
+  30 dias, com zero pendente e zero ignorado (edited 181, delete 42, set 14 no pareamento de 09/12).
+- A Evolution 2.3.8 sabe emitir 30. Os 22 não assinados não têm código que os espere. Os que tocam a operação,
+  caso ele queira: `CALL`, `GROUP_PARTICIPANTS_UPDATE`, `GROUPS_UPSERT`, `GROUPS_UPDATE`, `CONTACTS_UPSERT`,
+  `CONTACTS_UPDATE`, `PRESENCE_UPDATE`. Assinar é decisão dele.
+- Entrega: a Evolution retenta até 10 vezes. Em 30 dias, 2 falhas (502 em 10/12 15:36 e 11/12 16:20, reinício do
+  painel); os dois eventos entraram 5 e 6 s depois.
+- **Corrigido:** `scripts/configurar_webhook_evolution.py` listava 6 eventos (de 17/09) e tiraria `EDITED` e
+  `SET` se fosse rodado; agora lista os 8. `scripts/rotacionar_webhook.py` passou a mandar rodar o
+  `reapontar_webhook_preservando.py --executar` (no cabeçalho e na instrução impressa).
+- A instância `informativos` assina 6 e está `close` por decisão dele.
+
+**2. Imagem `.jfif` não chegava.** A Evolution 2.3.8 ignora o `mimetype` do `sendMedia` e deriva o tipo pela
+extensão do `fileName` (`lookup(fileName)` no `prepareMediaMessage`, lido no bundle). Extensão que ela não
+conhece vira `mimetype: false` e a mensagem fica "enviada" para sempre. Medido em 30 dias, imagem para pessoa:
+`.png` 117 de 117 com recibo, `.jpg`/`.jpeg` 2 de 2, `.jfif` 0 de 3, `.gif` 0 de 2.
+**Corrigido:** `evolution.nome_para_evolution` (JPEG, PNG e WebP saem com a extensão do tipo real; o nome
+guardado no painel não muda; documento, áudio, vídeo e GIF não são tocados). `tests/teste_nome_para_evolution.py`
+(14). **Falta ele usar:** enviar um `.jfif` pelo painel para o número de teste; depois do conserto nenhum foi
+enviado ainda.
+
+**3. GIF.** Medido no aparelho dele: a Evolution 2.3.8 devolve `gifPlayback: False` mesmo pedindo `True` e não tem
+rota de encaminhar. O MP4 de um GIF que o WhatsApp gerou (veio do cliente), reenviado como vídeo, chega como
+GIF; MP4 convertido por nós com ffmpeg chega como vídeo comum, mesmo com o bloco `loop` copiado do arquivo do
+WhatsApp. O que diferencia os dois arquivos não foi achado. A conversão de `.gif` em figurinha animada entrou
+e saiu no mesmo dia, por decisão dele: *"não precisa converter Gif para figurinha, Gif é Gif, Figurinha é
+figurinha"*. **Estado:** `.gif` anexado pelo atendente segue saindo como imagem sem recibo, sem aviso na tela.
+GIF que o cliente manda chega como `videoMessage` com `gifPlayback: true` e o painel o guarda como vídeo.
+
+**4. Alerta falso do vigia (`scripts/canal_surdo.py`, régua 6).** Em 17/12 16:14 ele avisou "1 mensagem que o
+Evolution recebeu e o painel não mostra, de Danielle". As 11 mensagens dela em 3 horas tinham entrado em 1 a 2 s.
+Causa: a mensagem das 15:09:01 caiu no limite exato da janela de 65 min; o lado da Evolution compara em segundos
+inteiros e o do painel com frações. **Não corrigido** (não foi pedido).
+
+**5. Backups na VPS (verificação pedida por ele).** Disco em 43% (56 GB livres de 96). O que se poderia apagar soma
+menos de 1 GB. Dele: *"pode deixar, mas anote que fizemos a verificação"*. Nada apagado.

@@ -7,7 +7,9 @@ tempo, as duas URLs respondem enquanto se reaponta, e nada se perde.
 
     1. `--abrir`     gera o novo, move o atual para _ANTERIOR, grava o .env
        (reiniciar)   -> as DUAS URLs passam a valer
-    2. reapontar     scripts/configurar_webhook_evolution.py
+    2. reapontar     scripts/reapontar_webhook_preservando.py --executar
+       (troca só a URL; o `configurar_webhook_evolution.py` regrava a lista
+       de eventos e não é o passo da rotação)
     3. `--conferir`  prova pelo ESTADO que evento novo está chegando
     4. `--fechar`    tira o _ANTERIOR do .env
        (reiniciar)   -> só a nova vale
@@ -90,7 +92,7 @@ def abrir() -> None:
     print(f"{ANTERIOR}: o de antes, ainda VÁLIDO")
     print()
     print("AGORA:  systemctl --user restart movizap")
-    print("DEPOIS: ./venv/bin/python scripts/configurar_webhook_evolution.py")
+    print("DEPOIS: ./venv/bin/python scripts/reapontar_webhook_preservando.py --executar")
     print("ENTÃO:  ./venv/bin/python scripts/rotacionar_webhook.py --conferir")
 
 
