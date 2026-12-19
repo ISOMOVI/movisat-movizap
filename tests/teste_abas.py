@@ -196,7 +196,7 @@ def teste_cada_aba_tem_a_propria_entrada_porque_a_permissao_e_dela():
 def teste_as_colunas_sao_as_dele_e_na_ordem_dele():
     aba = pipeline.aba_por_codigo(ABA)
     assert aba is not None
-    assert aba["painel"] == "compras"
+    assert aba["painel"] == "financeiro"   # 🆕 18/12 (migração 163): Compras é aba do Financeiro
     etapas = [e["titulo"] for e in pipeline.etapas(aba["id"])]
     # ⚠️ Ordem NÃO é alfabética: um `sorted()` bem-intencionado destruiria o
     # fluxo sem quebrar nada visível.

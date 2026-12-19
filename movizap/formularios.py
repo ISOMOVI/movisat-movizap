@@ -1629,11 +1629,17 @@ def internos() -> list[dict]:
     ⚠️ So `slug`, `titulo`, `setor` e `botao`: o menu mostra o titulo e o modal
     precisa do rotulo do botao de enviar. Campo a mais aqui e campo a mais
     exposto a quem so tem o chat interno.
+
+    🆕 18/12: o `VISITA_IMPRODUTIVA` (migracao 162) fica DE FORA. Ele e interno,
+    mas quem o envia e o botao do Painel operacional (`visita_improdutiva.py`,
+    permissao `PNL_1.1`), com a lista de OS montada pela tela -- no "Solicitar"
+    do chat ele abriria um modal generico pedindo "OS" em texto livre.
     """
     return banco.varios(
         """SELECT slug, titulo, setor, botao
              FROM formulario
             WHERE ativo AND interno
+              AND codigo <> 'VISITA_IMPRODUTIVA'
             ORDER BY ordem, lower(titulo)""")
 
 

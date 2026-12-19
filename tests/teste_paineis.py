@@ -127,7 +127,11 @@ def teste_o_mapa_dos_quatro_paineis_esta_no_banco():
     assert por_painel.get("pos_venda") is None
     # 🆕 17/12: 5 -> 6. O formulario "Compra de equipamento" (migracao 159) nasce no Contratual, pedido dele.
     assert por_painel.get("contratual") == 6
-    assert por_painel.get("financeiro") == 3
+    # 🆕 18/12: 3 -> 4. O "Visita Improdutiva" (migração 162), interno, que o
+    # Painel operacional envia para a "Nova solicitação" do Financeiro.
+    assert por_painel.get("financeiro") == 4
+    assert banco.um("SELECT painel FROM formulario WHERE codigo = "
+                    "'VISITA_IMPRODUTIVA'")["painel"] == "financeiro"
 
     # 🚨 A GUARDA SIMÉTRICA, que substitui a de "nomear os dois sem painel":
     # agora NENHUM formulário pode ficar sem painel. 🔵 12/11: *"a ideia é que

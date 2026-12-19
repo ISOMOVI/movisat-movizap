@@ -12,6 +12,7 @@
    apresentação, não permissão.
    ============================================================================ */
 import { iniciais, corDaInicial } from '../util/avatar.js'
+import { fotoDe } from '../util/fotos.js'
 import TemaDesenho from './TemaDesenho.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -400,18 +401,9 @@ onUnmounted(() => document.removeEventListener('keydown', teclaDoSair))
    existe, senão as iniciais. 🚨 A foto vem com o token (`pedirBlob`): `<img
    src>` não manda o cabeçalho e voltaria 401. Import dinâmico dentro do `try`
    de propósito: os testes do menu duplicam o cliente da API sem `pedirBlob`. */
-const minhaFoto = ref('')
-watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, tem]) => {
-  if (minhaFoto.value) URL.revokeObjectURL(minhaFoto.value)
-  minhaFoto.value = ''
-  if (!id || !tem) return
-  try {
-    const { pedirBlob } = await import('../api/cliente.js')
-    minhaFoto.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
-  } catch {
-    minhaFoto.value = ''
-  }
-}, { immediate: true })
+/* 🆕 18/12, dele: *"alterou, muda tudo"*. A foto vem de `util/fotos.js` (um lugar só): troca
+   feita na Minha conta, ou em outra máquina, aparece aqui sem F5. ⚠️ O blob é DE LÁ -- não revogar aqui. */
+const minhaFoto = computed(() => fotoDe(sessao.usuario?.atendenteId, sessao.usuario?.temFoto))
 </script>
 
 <template>

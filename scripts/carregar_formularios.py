@@ -218,12 +218,20 @@ AJUSTES = {
                 {"value": "1360", "label": "Reclamação de serviço prestado"},
                 {"value": "1362", "label": "Reclamação de atendimento"},
                 {"value": "1364", "label": "Reclamação de qualidade"},
-                {"value": "5462", "label": "Compra de Equipamento"},
+                # 🆕 18/12 (migração 166): "Compra de Equipamento" (5462) SAIU --
+                # o formulário "Compra de equipamento" substitui (item 30 d dele).
+                # 🚨 Rodar esta carga SÓ DEPOIS de ligar o `COMPRA_EQUIPAMENTO`:
+                # antes disso o cliente ficaria sem caminho para pedir compra.
                 {"value": "5464", "label": "Ressarcimento de Equipamento"},
                 {"value": "6072", "label": "Ativação de Backup"},
                 {"value": "6076", "label": "Desativação de Backup"},
             ]},
         },
+        # 🆕 18/12 (migração 167), dele: *"remova o item de compra de equipamento do
+        # formulario administrativo"*. "Solicitação de Produto/Serviço" (a lista de
+        # equipamentos) só abria com o 5462, que a 166 tirou: sai o campo, e a regra que o
+        # mostrava sai em REGRAS_FORA (abaixo). A etapa se deriva dos campos que ficam.
+        "fora": ["solicitacao-de-produto-servico"],
     },
     # 🔵 23/11: *"formulario de pagamento de parceiros esta errado, ele nao
     # precisa de cpf e cnpj, obviamente pois nao puxa de base alguma, devem ser
@@ -514,6 +522,33 @@ VALIDACOES = {
 }
 
 
+# 🆕 18/12 (migração 167): REGRA DO BITRIX QUE SAI JUNTO COM O CAMPO. O `fora` dos AJUSTES
+# tira o campo, mas as regras vêm do Bitrix como estão e a carga as regrava -- sem isto,
+# a regra "mostrar Produto/Serviço quando Tipo = 5462" voltaria apontando para um campo
+# que não existe (sem efeito na tela, mas é lixo e engana quem lê). Pelo nome do BITRIX
+# (o `target` da regra), não pelo nosso.
+REGRAS_FORA = {
+    "ADMINISTRATIVO": {"DEAL_UF_CRM_1771949617"},
+}
+
+
+def _sem_regras_fora(codigo: str, bruto: dict) -> dict:
+    """Cópia do bruto sem os itens de regra cujo alvo saiu (o `mapa` não é tocado)."""
+    alvos = REGRAS_FORA.get(codigo)
+    if not alvos:
+        return bruto
+    import copy
+    novo = copy.deepcopy(bruto)
+    regras = []
+    for regra in novo["data"].get("dependencies") or []:
+        lista = [i for i in regra.get("list") or []
+                 if ((i.get("action") or {}).get("target")) not in alvos]
+        if lista:
+            regras.append(dict(regra, list=lista))
+    novo["data"]["dependencies"] = regras
+    return novo
+
+
 def _derivar_etapas(codigo: str) -> list[dict] | None:
     """As etapas de um formulario, pela MESMA regra do script de etapas.
 
@@ -565,6 +600,7 @@ def main(pedidos: list[str]) -> None:
         bruto = mapa.get(bitrix_id)
         if not bruto:
             sys.exit(f"{codigo}: o mapa nao tem o formulario {bitrix_id}")
+        bruto = _sem_regras_fora(codigo, bruto)
         formato = ("novo" if FORMATO_NOVO is None
                    or codigo in FORMATO_NOVO else "classico")
         r = formularios.gravar_definicao(bruto, codigo=codigo, slug=slug,

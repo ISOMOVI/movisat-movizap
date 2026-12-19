@@ -38,21 +38,28 @@ def base():
 
 
 class TestAAba:
-    def test_a_aba_existe_ligada_e_no_painel_compras(self):
+    def test_a_aba_existe_ligada_e_no_painel_financeiro(self):
         linha = banco.um(
             """SELECT painel, titulo, ordem, ativo FROM painel_aba
                 WHERE codigo_tela = 'PNL_1.7'""")
         assert linha, "a aba da PNL_1.7 não está no banco (migração 122)"
-        assert linha["painel"] == "compras"
+        # 🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*):
+        # a aba mora no painel Financeiro; título, id, colunas e rota são os mesmos.
+        assert linha["painel"] == "financeiro"
         assert linha["titulo"] == "Compras"
         assert linha["ativo"] is True
 
-    def test_e_ela_e_a_UNICA_aba_do_painel_compras(self):
-        """⚠️ Ele pediu uma. Aba a mais desenharia uma tira de abas num painel
-        que não tem para onde ir."""
+    def test_nao_sobrou_painel_compras_e_ela_e_a_ultima_do_financeiro(self):
+        """🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*).
+        ⚠️ Nenhuma aba fica no painel 'compras' (sobra viraria item de menu
+        sem casa), e Compras é a ÚLTIMA aba da tira do Financeiro."""
         quantas = banco.um(
             "SELECT count(*) n FROM painel_aba WHERE painel = 'compras'")["n"]
-        assert quantas == 1
+        assert quantas == 0
+        ordem = [r["codigo_tela"] for r in banco.varios(
+            "SELECT codigo_tela FROM painel_aba WHERE painel = 'financeiro' "
+            "AND ativo ORDER BY ordem, id")]
+        assert ordem == ["PNL_1.4", "PNL_1.6", "PNL_1.7"]
 
 
 class TestAColunaUnica:
@@ -104,7 +111,8 @@ class TestAColunaUnica:
         que a decisão de não tocá-lo está certa.
         """
         q = paineis.quadro_da_aba("PNL_1.7")
-        assert q["painel"] == "compras"
+        # 🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*).
+        assert q["painel"] == "financeiro"
         assert q["titulo"] == "Compras"
         # 🔵 27/11 + 02/12: as seis, pela função que a rota usa.
         assert [c["titulo"] for c in q["colunas"]] == [
@@ -116,7 +124,10 @@ class TestAColunaUnica:
         # *"arraste o card"*, mentia em Compras até hoje.
         # 🔵 02/12: QUATRO -> SEIS (migracao 125, as duas finais genericas).
         assert len(q["etapas"]) == 6
-        assert q["abas"] == [{"codigo_tela": "PNL_1.7", "titulo": "Compras"}]
+        # 🆕 18/12: a tira passa a ser a do Financeiro, com Compras no fim.
+        assert q["abas"] == [{"codigo_tela": "PNL_1.4", "titulo": "Financeiro"},
+                             {"codigo_tela": "PNL_1.6", "titulo": "Serviço dos técnicos"},
+                             {"codigo_tela": "PNL_1.7", "titulo": "Compras"}]
 
 
 class TestOFormulario:

@@ -16,6 +16,7 @@ import { reactive, computed, ref, watch } from 'vue'
 import { aplicarTema } from '../util/tema.js'
 import { api, definirToken, temToken, quandoPerderSessao } from '../api/cliente.js'
 import { aplicarEscala, aplicarAparencia, APARENCIA_PADRAO } from '../util/fonte.js'
+import { repetirVisivel } from '../util/visivel.js'
 
 const CHAVE_INICIO = 'movizap.sessao_iniciada_em'
 
@@ -52,6 +53,7 @@ export const codigosPermitidos = computed(
 )
 
 function limpar() {
+  desligarAtualizacaoDasTelas()
   sessao.usuario = null
   aplicarEscala(0)   // a tela de login volta ao tamanho normal
   sessao.telas = []
@@ -128,7 +130,49 @@ export async function carregarEu() {
   /* Vem daqui também, e não só da resposta do login: um F5 não refaz o
      login, e quem entra pelo Google nem passa pela rota de senha. */
   sessao.expiraEm = eu.sessao_expira_em || ''
+  ligarAtualizacaoDasTelas()
   return eu
+}
+
+/* 🆕 18/12 — O MENU DEIXA DE SER RETRATO DO LOGIN.
+   📏 Caso medido: a Karla entrou às 12:24:55; a Solicitações (FRM_1.1) foi
+   concedida a ela na CFG_15.1 às 12:45:42. O backend já a aceitava (as
+   concessões são lidas a cada requisição, `auth._concessoes`), mas `sessao.telas`
+   só era preenchida aqui, no login e no F5 -- o menu e a guarda de rota
+   continuaram com a lista das 12:24, e a tela "não existia" para ela até
+   recarregar a página. Valia igual para revogar: o item ficava no menu e dava
+   403 ao clicar.
+   ⚠️ Lê `/api/telas` (a mesma `do_usuario` que o `/api/sessao/eu` devolve) a cada
+   minuto com a aba À VISTA e uma vez ao VOLTAR para a aba; oculta, não pergunta.
+   Só troca a lista quando ela mudou, para o menu não redesenhar à toa. Falha de
+   leitura mantém a lista que havia: perder o menu por um soluço de rede seria
+   pior do que esperar o próximo minuto. */
+const ATUALIZAR_TELAS_MS = 60000
+let desligarTelas = null
+
+export async function atualizarTelas() {
+  if (!sessao.usuario) return false
+  let telas
+  try {
+    telas = await api.get('/api/telas')
+  } catch {
+    return false
+  }
+  // a sessão pode ter caído enquanto a resposta vinha
+  if (!sessao.usuario || !Array.isArray(telas)) return false
+  if (JSON.stringify(telas) === JSON.stringify(sessao.telas)) return false
+  sessao.telas = telas
+  return true
+}
+
+function ligarAtualizacaoDasTelas() {
+  if (desligarTelas || typeof document === 'undefined') return
+  desligarTelas = repetirVisivel(atualizarTelas, ATUALIZAR_TELAS_MS)
+}
+
+function desligarAtualizacaoDasTelas() {
+  if (desligarTelas) desligarTelas()
+  desligarTelas = null
 }
 
 /**

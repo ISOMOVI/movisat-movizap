@@ -456,8 +456,17 @@ def teste_o_administrativo_nao_serve_mais_as_duas_opcoes_financeiras(cliente):
     assert len(tipo) == 1, "o campo Tipo de Solicitação saiu do payload"
     valores = [o["value"] for o in tipo[0]["opcoes"]]
 
-    assert valores == ["1334", "1352", "1354", "1356", "6298", "1360",
-                       "1362", "1364", "5462", "5464", "6072", "6076"], valores
+    # 🆕 18/12 (migração 166, item 30 d dele): com o formulário "Compra de
+    # equipamento" LIGADO, o `5462` sai do administrativo (o novo substitui).
+    # Desligado, a 166 não mexe em nada e a lista continua com ele.
+    compra_ligada = bool((banco.um(
+        "SELECT ativo FROM formulario WHERE codigo = 'COMPRA_EQUIPAMENTO'")
+        or {}).get("ativo"))
+    esperado = ["1334", "1352", "1354", "1356", "6298", "1360",
+                "1362", "1364", "5462", "5464", "6072", "6076"]
+    if compra_ligada:
+        esperado.remove("5462")
+    assert valores == esperado, valores
     # ⚠️ Nomeado além da lista: ler o 1336 ausente numa lista de 12 exige
     # contar, e contagem é o que não se lê num vermelho às 18h.
     assert "1336" not in valores, "Boletos e/ou Notas Fiscais voltou ao ar"
@@ -467,9 +476,48 @@ def teste_o_administrativo_nao_serve_mais_as_duas_opcoes_financeiras(cliente):
     # além da PF/PJ, e `opcoes` SUBSTITUI a lista inteira -- tirar o 5462 sem
     # perceber deixaria a regra apontando para uma opção que não existe, e o
     # campo Produto/Serviço nunca mais apareceria.
-    assert "5462" in valores
-    assert any(c["nome"] == "DEAL_UF_CRM_1771949617"
-               for c in r.json()["campos"]), "o campo Produto/Serviço sumiu"
+    #
+    # 🆕 18/12 (migração 167), dele: *"remova o item de compra de equipamento do
+    # formulario administrativo"*. Com a Compra ligada, o 5462 saiu (166) e o campo
+    # que só ele abria saiu junto -- campo, regra e etapa. Desligada, nada mudou.
+    corpo = r.json()
+    nomes = [c["nome"] for c in corpo["campos"]]
+    alvos = [i["action"]["target"] for g in corpo["regras"] for i in (g.get("lista") or [])
+             if (i.get("action") or {}).get("target")]
+    citados = [n for e in (corpo.get("etapas") or []) for n in (e.get("campos") or [])]
+    if not compra_ligada:
+        assert "5462" in valores
+        assert "DEAL_UF_CRM_1771949617" in nomes, "o campo Produto/Serviço sumiu"
+    else:
+        assert "DEAL_UF_CRM_1771949617" not in nomes, "Produto/Serviço (resto da Compra) voltou ao administrativo"
+        assert "DEAL_UF_CRM_1771949617" not in alvos, "a regra do 5462 voltou, apontando para campo que saiu"
+        assert "DEAL_UF_CRM_1771949617" not in citados, "a etapa ainda cita o Produto/Serviço"
+        # as três da PF/PJ continuam
+        assert sorted(alvos) == sorted(["COMPANY_TITLE", "COMPANY_UF_CRM_1646332310941",
+                                        "CONTACT_UF_CRM_1646331183902"]), alvos
+
+
+def teste_o_carregador_nao_devolve_a_regra_do_produto_servico():
+    """🆕 18/12 (167): a carga regrava as regras do Bitrix; `REGRAS_FORA` tira a que
+    mostrava o Produto/Serviço, sem tocar no `mapa` e sem levar a regra PF/PJ junto."""
+    import importlib.util, pathlib
+    cam = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "carregar_formularios.py"
+    spec = importlib.util.spec_from_file_location("_carga_167", cam)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    assert "solicitacao-de-produto-servico" in mod.AJUSTES["ADMINISTRATIVO"]["fora"]
+    bruto = {"data": {"dependencies": [
+        {"logic": "or", "list": [
+            {"action": {"type": "show", "target": "COMPANY_TITLE"},
+             "condition": {"target": "X", "value": "1756"}},
+            {"action": {"type": "show", "target": "DEAL_UF_CRM_1771949617"},
+             "condition": {"target": "DEAL_UF_CRM_1646660778389", "value": "5462"}}]},
+        {"logic": "or", "list": [
+            {"action": {"type": "show", "target": "DEAL_UF_CRM_1771949617"},
+             "condition": {"target": "Y", "value": "1"}}]}]}}
+    novo = mod._sem_regras_fora("ADMINISTRATIVO", bruto)
+    assert len(bruto["data"]["dependencies"]) == 2, "o bruto (o mapa) foi alterado"
+    assert [[i["action"]["target"] for i in g["list"]] for g in novo["data"]["dependencies"]] == [["COMPANY_TITLE"]]
+    assert mod._sem_regras_fora("SUPORTE", bruto) is bruto
 
 
 def teste_as_duas_opcoes_que_sairam_continuam_no_financeiro(cliente):

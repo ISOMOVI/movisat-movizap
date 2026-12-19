@@ -418,3 +418,181 @@ respostas dele. "Outro item" é acréscimo meu; nada obriga a preencher ao menos
 **Provado:** 196 testes de formulário; a página pública real desenhou o formulário (definição no formato público,
 entregue pela sonda porque ele está desligado) nas três etapas, com a regra de PF/PJ e a trava de campo
 obrigatório funcionando, sem enviar nada.
+
+## 18/12/2026 — Financeiro (PNL_1.4): colunas novas, "Concluir" e "Finalizar" que confirma (migração 161)
+
+Da lista dele de 17/12 (item 30, letra c), cobrada em 18/12: *"o que pedi ontem era para ser feito e não faz parte
+de inventário"*. A trava do Financeiro e do Contratual (16/12) é da base da verdade e do inventário; não cobre as
+telas e os fluxos que ele pede no painel.
+
+- **Migração 161:** "Aguardando prazo" passou a se chamar **"Aguardando Aviso Prévio"**; "Aguardando Datascope"
+  passou a se chamar **"Aguardando Datascope + Oficina"**; nasceu a coluna **"Dados corretos"**, logo depois dela
+  (posição escolhida por mim). O Financeiro tem 11 colunas. Os ids não mudaram e os 8 cards abertos ficaram onde
+  estavam (1 e 7). O histórico de passagens guarda o nome que a coluna tinha no dia.
+- **`componentes/DialogoDeChamado.vue`, só na aba PNL_1.4:**
+  - na "Nova solicitação" há o botão **"Concluir"**, que move o card para "Aguardando Datascope + Oficina" pela
+    rota de mover de sempre; a coluna de destino é achada pelo título e, se não existir, o botão não aparece;
+  - na "Dados corretos" o **"Finalizar"** pergunta só "Finalizar e levar para Atendimento feito?" (Confirmar /
+    Cancelar) e grava o desfecho `resolvido`, que leva o card para "Atendimento feito";
+  - nas outras colunas a pergunta do Finalizar continua a de antes (Resolvido / Não resolvido / Não atendido).
+- **Nada mudou no servidor além da migração:** nenhuma rota nova, nenhum desfecho novo.
+
+**Provado:** `financeiro_colunas_1812.teste.js` (9) com os outros 8 arquivos que montam o diálogo (84 no total);
+`tests/teste_painel_financeiro.py` e `tests/teste_card_anda_ao_finalizar.py` (26) depois da migração; e a sonda de
+navegador no painel publicado (`~/fpsl_interno/sonda/sonda_fin_1812.cjs` com `usuario_sonda_fin.py`): as 11 colunas
+na ordem, o card real sem "Concluir" e com a pergunta de sempre, e, com a ficha respondendo "Nova solicitação" e
+"Dados corretos", o "Concluir" visível pedindo o mover para a etapa 879 e a confirmação pedindo o finalizar
+`resolvido`. A sonda aborta toda escrita: **nenhum card real foi movido nem finalizado**; o primeiro uso real dos
+dois botões será o dele ou o da equipe.
+
+**O que NÃO entrou nesta entrega (segue na lista):** o prazo do aviso no card fechado, o assunto "OS · TERMO · tipo"
+nos cards (7 dos 8 cards mostram só a OS, embora a descrição da OS traga o termo) e as situações Datascope, Oficina
+e WESO no card.
+
+## 18/12/2026 — Painel operacional: botão "Visita improdutiva" (migração 162)
+
+Da lista dele de 17/12 (item 30, letra f): *botão "Visita improdutiva" ao lado de "Mover em grupo", que pede uma ou
+mais OS e abre card "Visita Improdutiva" na "Nova solicitação" do Financeiro*.
+
+- **Tela:** `telas/PainelOperacao.vue` ganhou o botão ao lado de "Mover em grupo" (aparece para quem pode mover);
+  ele abre `componentes/VisitaImprodutiva.vue`. A pessoa digita uma ou mais OS (vírgula, ponto e vírgula ou espaço) e,
+  se quiser, uma observação. Para cada OS a tela mostra o cliente e as placas que o quadro sabe; OS que não está no
+  quadro é dita como "não está no quadro" e entra do mesmo jeito. O que não é número trava o envio. Teto de 30 OS.
+- **Um card por envio**, com todas as OS dentro (leitura minha de "abre card", no singular).
+- **Servidor:** `movizap/visita_improdutiva.py` e a rota `POST /api/paineis/operacao/visita-improdutiva`
+  (em `rotas_grupo_1012.py`, permissão `PNL_1.1`). Não fala com o Harmonit e não muda a OS.
+- **Como o card nasce:** formulário interno `visita-improdutiva` (código `VISITA_IMPRODUTIVA`, migração 162), ligado,
+  com destino na "Nova solicitação" do Financeiro. Campos: OS, Cliente, Observação e Solicitante (quem está logado,
+  posto pelo servidor). Por ser card de formulário, tem resumo, observações e histórico como os outros.
+- **O "Solicitar" do chat interno não lista esse formulário** (`formularios.internos()` o deixa de fora): quem o
+  envia é só o botão do Painel operacional.
+- **Na coluna do Financeiro** o card fechado mostra o cliente, "Visita Improdutiva" e o resumo
+  "OS 17120, 17133 · observação". Aberto, tem os botões do Financeiro, inclusive o "Concluir" de 18/12.
+
+**Provado:** `tests/teste_visita_improdutiva_1812.py` (17), `frontend/src/visita_improdutiva_1812.teste.js` (7) e os
+vizinhos (138 no servidor ao todo; `teste_formulario_interno.py` foi ajustado à regra da lista do chat); sonda de
+navegador no painel publicado (`~/fpsl_interno/sonda/sonda_vis_1812.cjs`): o botão ao lado do "Mover em grupo", o
+modal com duas OS reais do quadro e uma de fora, a trava com texto que não é número, o pedido certo saindo (respondido
+pela própria sonda, sem gravar), e um card de teste "Zz" criado pelo módulo, visto na coluna e aberto, e apagado em
+seguida. **Nenhum card real foi aberto por mim.**
+
+**Não decidido por ele, feito pela leitura mais simples:** um card para várias OS; o card não tem checklist; o
+botão "Enviar para ficha" aparece no card aberto porque ele aparece em todo card de formulário.
+
+## 18/12/2026 — Compras vira aba do Financeiro (migração 163)
+
+Da lista dele de 17/12 (item 30, letra a): *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*.
+A decisão de 27/11 (Compras como item próprio no menu, sem `aba_de`) foi trocada por ele.
+
+- **Migração 163:** a aba `PNL_1.7` passou de `painel_aba.painel = 'compras'` para `'financeiro'`, como a terceira
+  aba (ordem 3). Id, colunas (as 6), cards, rota `/paineis/compras` e permissão não mudaram. O valor `compras`
+  continua aceito no CHECK: desfazer é um `UPDATE` de volta.
+- **`movizap/telas.py`:** a entrada da `PNL_1.7` ganhou `aba_de: "PNL_1.4"`.
+- **Na tela:** quem tem o Financeiro deixa de ver o item "Compras" no menu e entra por uma terceira aba na tira
+  (Financeiro · Serviço dos técnicos · Compras), com o Financeiro aceso no menu. **Quem tem Compras e não tem o
+  Financeiro** (4 pessoas em 18/12) continua com o item "Compras" no menu e abre a mesma tela, sem tira.
+- **Amarrações mantidas:** o formulário `COMPRAS` segue com o rótulo `painel = 'compras'` (o chat interno diz "nasceu
+  no painel Compras"), o destino continua sendo a "Nova solicitação" da aba Compras, e o "Registrar compra" segue só
+  no card da coluna "Comprado" da `PNL_1.7`. Por isso `paineis.PAINEIS` mantém `compras`: a trava do vocabulário
+  passou a exigir que todo painel ativo no banco tenha nome nele, e que a única sobra seja `compras`.
+- **Texto que envelheceu e não foi trocado:** o botão "Abrir o painel Compras" da tela Estoque › Compras
+  (`telas/estoque/Compras.vue`). O link leva à tela certa; só o nome ficou antigo.
+
+**Provado:** 8 arquivos de teste reescritos para a regra nova (`teste_painel_compras`, `teste_abas_por_painel`,
+`teste_painel_contratual`, `teste_menu_grupos`, `teste_paineis`, `teste_compras_no_chat_interno`, `teste_abas`,
+`teste_card_anda_ao_finalizar`; cópias anteriores em `/tmp/t163_antes/`) e os 20 arquivos de Compras, abas e das
+entregas de hoje: 381 passaram, 1 pulado por falta de dado (`teste_anexo_do_formulario_no_card.py:204`); 7 arquivos
+de tela, 60 passaram. Sonda de navegador no painel publicado (`~/fpsl_interno/sonda/sonda_cmp_1812.cjs` com
+`usuario_sonda_cmp.py`, dois usuários efêmeros apagados na mesma chamada, nenhuma escrita): o usuário com as três
+telas viu o menu só com "Financeiro", a tira com as três abas e a aba Compras com as 6 colunas; o usuário só com
+Compras viu o item "Compras" no menu e a tela com as 6 colunas. Sem erro de script. **Não testado com o dono**: a
+sonda usa usuário comum (não se cria dono efêmero); o dono vê todas as abas pela mesma regra.
+
+## 18/12/2026 (tarde) — o resto da lista de 17/12 e o perfil de cores (migração 164)
+
+Dele, 18/12: *"faça esses também"* (os itens 30 b, c, d, e, o perfil de cores e a regra nova dos temas) e *"valide, audite e suba"*.
+Feito em quatro frentes paralelas, por arquivos que não se cruzam; migração, reinício e publicação pela sessão principal
+(`main.py` com três rotas novas, migração 164, restart às 12:30, publicação `1812c`).
+
+**30 (b) Serviço dos técnicos, Movimentação** (`PainelServicoDosTecnicos.vue`, `PagamentoTecnicos.vue`, `pagamento_tecnicos.py`):
+- o filtro do card aberto ganhou o seletor "pela Data do serviço / do pedido / da aprovação", com UM par de datas (o do serviço
+  continua o padrão). O dia do pedido e o da aprovação vêm do índice por OS (`por_os`); a aprovação sai da última aprovação no log
+  de estados do pedido. Com período ativo a caixa diz "N de M no período, pela data X"; OS sem pedido (ou sem aprovação) fica fora e
+  a caixa avisa.
+- "X" e clique fora em todos os diálogos desta tela e no card aberto da coluna Pagamento técnicos. Se algo se perderia (marcação,
+  OS tiradas do preparo, justificativa, recibo, motivo), pergunta "Manter as alterações?": Manter (fecha e guarda), Descartar
+  (fecha e apaga), Continuar editando. Sem alteração, fecha direto. Não vale em outras telas.
+
+**30 (c), o resto: card do Financeiro** (`CorpoDoCard.vue`, `paineis.quadro_da_aba` só na PNL_1.4):
+- assunto "OS n · TERMO n · tipo"; o termo vem também das OS do mesmo termo (o quadro lia só OS abertas, e a OS financeira já vem
+  "Finalizado" do Harmonit: 6 dos 8 cards chegavam sem termo);
+- "prazo do aviso dd/mm/aaaa" no lugar da previsão, quando há OS do mesmo termo em 15797 (é a `data_previsao` dela, a mesma do card
+  da OP);
+- pílulas "Oficina N de M OS" (só as OS operacionais do termo) e "WESO N de M placas ativas"; DataScope só aparece quando houver
+  estado medido (hoje nenhum dos 8 termos tem).
+
+**30 (e) Checklist por tipo de card do Financeiro** (migração 164; `checklist_financeiro.py`, `rotas_checklist_fin_1812.py`,
+`ChecklistFinanceiroCard.vue` no card aberto, `ChecklistFinanceiroConfig.vue` na aba Checklist de Cards):
+- os 4 tipos e os itens do `Checklist de processos.docx`; o tipo é deduzido por palavras do título/tipo da OS e das OS do termo
+  (palavras editáveis na aba) e pode ser escolhido à mão no card, valendo sobre a dedução; marca por card; card finalizado trava.
+- Visita Improdutiva e Venda de Equipamento ficam sem checklist.
+
+**30 (d) Venda de equipamento** (`venda_equipamento.py`, `rotas_venda_1812.py`, `GerarVenda.vue`, `DialogoDeChamado.vue`):
+- Contratual: "Venda lançada" no card de compra pede o PDF da venda (PDF de verdade, até 20 MB), anexa à solicitação, finaliza o
+  card e abre o chamado "Compra de equipamento" em Chamados da Operação;
+- Operação: nesse chamado, "Gerar Venda" no lugar do "Gerar OS", modal próprio de 4 passos, pelo perfil "Venda" do FPSL atual
+  (ponte, lista fechada); a OS nasce em 16487 e abre o card "Venda de Equipamento" na Nova solicitação do Financeiro, ligado ao card
+  do Contratual;
+- nesse card o "Concluir" vai direto para "Atendimento feito".
+- **Depende de gesto dele:** o formulário `compra-de-equipamento` segue DESLIGADO; a migração 166 (tira a opção 5462 do
+  administrativo) só se aplica depois de ligar (o script recusou hoje, como esperado: ela só se registra com o formulário ligado).
+  O FPSL gera venda de UM item; código sem produto no Harmonit manda para a tela Operações do FPSL.
+
+**Perfil de cores e temas** (`cores.py`, `rotas_cores_1812.py` `GET/PUT /api/eu/cores`, `util/cores.js`, `MinhaConta.vue`,
+`fonte.js`, fim do `tokens.css`, `tema.py`, `preferencia.py`):
+- o cartão Aparência troca "Fundo do menu / Cor da letra" por 13 perfis prontos (os 8 de 09/12 + Grafite, Areia e três neons),
+  a bolinha, a régua Matiz/Intensidade/Claridade, o código da cor, o acabamento Fosco/Brilhante/Neon e o quadro de Legibilidade
+  (aparece quando a cor sai do padrão). Letra e tons são calculados para passar 4,5 e o servidor recusa o que não passa (mesma conta
+  na tela e no servidor, 40 casos iguais). "Movisat" apaga a escolha: quem não escolheu vê o painel igual a antes.
+- tema: a cor pode ser trocada com tema no ar; "Sem tema" e tema escolhido à mão valem até começar a janela do próximo tema, e aí
+  volta o automático (vale na leitura, sem reescrever o banco).
+
+**Também:** o botão da tela Estoque › Compras passou a "Abrir Compras no Financeiro"; o checklist do card ficou tolerante a resposta
+fora do formato (derrubava o card aberto nos testes).
+
+**Provado:** servidor 604 testes em 34 arquivos (inclui os das quatro frentes, com a 164 aplicada); tela 317 em 35 arquivos;
+build com as 13 conferências de CSS; sonda no painel publicado (`sonda_tudo_1812.cjs` e `sonda_cores_1812.cjs`, usuário efêmero,
+toda escrita abortada): os 8 cards do Financeiro com assunto e termo, a 17227 com "prazo do aviso 09/03/2027", Oficina e WESO;
+o checklist no card aberto (0 de 4, Rescisão); o seletor das três datas e o "Manter as alterações?" no clique fora; os 13 perfis,
+a régua, o acabamento e a legibilidade (todas as linhas passam) com o menu mudando na hora; o Contratual abrindo sem erro; os dois
+botões da Operação; o texto novo do Estoque. Sem erro de script e sem chamada com erro.
+**Não provado em uso real:** nenhuma gravação real de checklist, filtro por pedido/aprovação com pedido de verdade, perfil de cor
+salvo, nem venda (o formulário está desligado e não há card de compra).
+
+**18/12, 12:47 (por ordem dele):** formulário `compra-de-equipamento` ligado e migração 166 aplicada (o registro foi reescrito em `VALUES`, a forma que o `aplicar_migracao.py` reconhece; o administrativo ficou com 11 opções, sem a 5462). Link enviado às Anotações dele no chat interno.
+
+
+## 18/12 (fim da tarde): foto e telas ao vivo, sem F5 (publicação `1812d`)
+
+Pedido dele: *"alterou, muda tudo"*; *"seja no menu lateral, seja Minha conta, seja na foto do chat interno, e também habilite visualizar a foto do perfil quando clicar no ícone"*; *"igual do WhatsApp mesmo, um quadrado com a foto"*; *"no chat com outra pessoa, foto ao lado do nome no topo também"*.
+
+- **Foto num lugar só:** `frontend/src/util/fotos.js` (`fotoDe`, `urlFoto(id)` com `?v=<versão>`). Relê `GET /api/fotos/atendentes` (rota nova no `main.py`, `{versoes: {id: ms}}`, a hora em que o arquivo foi gravado) a cada 60 s com a aba à vista e ao voltar para a aba; quem troca a própria foto relê na hora. A rota da foto responde `Cache-Control: no-cache`. Trava no teste: nenhuma tela monta `/api/atendentes/${id}/foto` por conta própria.
+- **Onde:** menu lateral, Início, Minha conta, chat (lista, "Começar conversa", que antes só tinha iniciais, e avatar novo no topo da conversa direta), Cadastro > Atendentes (o `<img src="/api/...">` direto dava 401 e nunca mostrava foto) e Cadastro > Interno.
+- **Visualizador:** `componentes/VerFoto.vue`, montado uma vez no `App.vue`. Quadrado 1:1, `object-fit: cover`, nome em cima, fecha no X, no Esc e no clique fora; sem foto não abre. Abre no clique da foto no Início, na Minha conta, no topo da conversa, no Cadastro > Atendentes e no Interno. **Não** abre no menu lateral (o clique continua levando à Minha conta) nem na lista do chat (o clique continua abrindo a conversa): decisão dele pendente.
+- **Telas liberadas ao vivo (Karla, FRM_1.1):** `estado/sessao.js` relê `/api/telas` a cada 60 s com a aba à vista e ao voltar para a aba. Antes a lista só vinha no login e no F5: a Karla ganhou a tela às 12:45, já logada desde 12:24, e não via. Revogar também passa a valer em até 1 minuto.
+- **Testes:** `fotos_ao_vivo_1812.teste.js` (10) e `telas_ao_vivo_1812.teste.js` (7); na cópia, 41 arquivos / 483 testes; no vivo, os dois novos + `telas_novas` 30/30 e pytest `teste_sem_foto_na_lista_1512`, `teste_auth`, `teste_abas`, `teste_paineis` 97/97.
+- **Prova no ar (8008, 1812d), dois usuários efêmeros sem foto:** A sobe a foto, o menu de A muda na hora; B, sem recarregar, vê a foto nova no chat (lista e topo) em 53 s e no Cadastro > Atendentes em 58 s; visualizador 560×560, raio 6 px, cover; A tira a foto e B volta às iniciais. Únicas escritas: POST e DELETE `/api/eu/foto` do próprio A; usuários apagados (restam 0) e a pasta de A removida.
+- Backups `*.bak_2026-12-18_foto2`; build anterior em `dist_anterior_1812d`.
+- **Decidido por ele em 18/12:** *"não, do menu lateral abre o menu mesmo, tranquilo - está ok já"*. O clique na própria foto no menu lateral continua abrindo a Minha conta, e na lista do chat continua abrindo a conversa. O visualizador fica só onde já está. Não reabrir.
+
+- **18/12, 16:54 — migração 167, dele:** *"remova o item de compra de equipamento do formulario administrativo"* (proposta aprovada: *"pode aplicar a 167 e o ajuste no carregador"*). Saiu do administrativo o que sobrou da Compra depois da 166: o campo "Solicitação de Produto/Serviço" (a lista de equipamentos, `DEAL_UF_CRM_1771949617`), a regra "mostrar quando Tipo = 5462" e a citação na etapa "A solicitação". O campo estava escondido para sempre e era obrigatório, mas sem efeito: o envio ignora campo escondido. `scripts/carregar_formularios.py` tem o mesmo corte (`AJUSTES["ADMINISTRATIVO"]["fora"]` e `REGRAS_FORA`, que tira a regra do bruto do Bitrix sem tocar no `mapa`). Rota pública: 11 campos, 3 regras (só PF/PJ), "A solicitação" com 3 campos. Testes: `teste_rotas_formularios` (trava invertida e teste novo do carregador) e `teste_etapas_dos_formularios` (265 → 264 campos), 239 verdes nos 8 arquivos que leem o carregador. A solicitação 8062 (03/12, a única com 5462) continua legível: tipo "5462" cru e "DEAL_UF_CRM_1771949617 => 5 Cartões RFID", fora da definição. Backups `*.bak_2026-12-18_167`. Sem restart (só dado) e sem publicar tela.
+
+- **18/12, 17:38–17:41 — jornada nova e mensagem de fora do expediente (migrações 168 e 169, publicação `1812e`), dele:** *"ajustar os novos horários de todos: entrada 08h15, saída 18h00; às sextas: 08h15 e 17h30"*; *"está individual a jornada, ajustar lá e na mensagem de fora do expediente e ligar ela para novas conversas"*; *"caso a mensagem sem dono entre fora do expediente, mensagem de fora do expediente; se já tiver dono, chega normalmente para o dono"*.
+  - **Jornada (168):** as 10 pessoas ativas, todas antes com segunda a sexta 08:00–18:00, passaram a segunda a quinta 08:15–18:00 e sexta 08:15–17:30 (`dia_semana` 1 a 5, 0 = domingo). Cópia de antes em `atendente_jornada_bak_168` (50 linhas). A régua da jornada só age na borda: mudar às 17:38 de sexta não desconectou ninguém.
+  - **Texto (168):** a linha "🕒 08:00 as 18:00;" virou "🕒 Segunda a Quinta: 08h15 às 18h00;" e "🕒 Sexta: 08h15 às 17h30;"; o resto do texto dele ficou igual.
+  - **Regra (código, `automacao.fora_do_expediente`):** era o contrário (só conversa COM dono, pela jornada do dono). Agora: conversa SEM dono (nova, na fila) recebe quando NINGUÉM ativo com jornada está no turno (`automacao.equipe_em_expediente`, que usa `operacao.em_jornada_agora`); conversa com dono não recebe (motivo "com dono"), e a mensagem do cliente chega ao dono como sempre. Ficam: uma vez a cada 12 h por conversa, nunca em grupo, só canal de atendimento, sem transferir. A ajuda da tela Geral (CFG_7.1) foi reescrita para a regra nova.
+  - **Ligada (169)** depois do código no ar, para não ligar com a regra antiga.
+  - **Testes:** `teste_presenca` reescrito na classe `TestFimDeExpediente` (a equipe é simulada, para não depender da hora da suíte), 62 verdes; `teste_horas_uteis` 20; vitest `presenca_2409` + `telas_novas` 29. Às 17:39 o sistema já dava "equipe fora do expediente". Nenhuma conversa nova chegou até o registro: a mensagem ainda não foi vista saindo de verdade.
+  - **Não mexido:** a janela fixa do prazo de chamado (`horas_uteis.py`, 08:30–17:00, decisão dele de 11/11) é outra régua.
+  - Backups `*.bak_2026-12-18_expediente`; build anterior em `dist_anterior_1812e`.
+  - **Borda perdida de 18/12, aplicada às 17:55:** a jornada nova foi gravada às 17:38, depois da saída nova de sexta (17:30), e a régua só age na borda. Às 17:30 a jornada ainda dizia 18:00, e a borda das 18:00 deixou de existir: ninguém sairia sozinho hoje. Por pergunta dele, rodei a mesma `presenca.aplicar_jornada` com a janela (17:29, agora]. Ficaram "Fora do expediente" Aline, Claudia, Erika, Ludmila, Karla e Iago; Rodrigo, Relison e Thiago já estavam. O Iago tinha desmarcado o "sempre online" minutos antes (dele: *"desmarquei o meu e tudo certo"*); com ele ligado, a régua pula o dono, de propósito.

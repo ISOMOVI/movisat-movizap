@@ -1157,6 +1157,25 @@ def quadro_da_aba(codigo_tela: str,
         except Exception as e:  # noqa: BLE001
             log.warning('aba %s: a ponte nao respondeu ao semear: %s',
                         codigo_tela, e)
+    # 🆕 18/12 (item 30 c, dele: *"cards com o assunto (OS · TERMO · tipo)"*):
+    # NO FINANCEIRO A LEITURA E A COMPLETA. A OS financeira nasce "Finalizado"
+    # no Harmonit, e a leitura do semear (`so_abertas=True`) nao a traz: 📏 6
+    # dos 8 cards abertos de 18/12 chegavam sem termo, tipo e previsao. A
+    # completa custa 0,1 s (retrato do FPSL) e traz tambem as OS do mesmo termo,
+    # de onde saem o prazo do aviso e a Oficina (`checklist_financeiro`).
+    # ⚠️ O semear continua com a lista das abertas: card nao nasce de OS
+    # finalizada.
+    from . import checklist_financeiro
+    todas_do_erp: list = []
+    if codigo_tela == checklist_financeiro.ABA:
+        try:
+            todas_do_erp = fpsl_ponte.os_por_situacao(
+                data_matriz(), so_abertas=False).get('os') or []
+            por_os = {**{o.get('numero_os'): o for o in todas_do_erp
+                         if o.get('numero_os')}, **por_os}
+        except Exception as e:  # noqa: BLE001
+            log.warning('aba %s: a ponte nao respondeu a leitura completa: %s',
+                        codigo_tela, e)
     # 🆕 10/12 (migração 146): a coluna "Pagamento técnicos" do Financeiro diz
     # `agrupa`, e a tela desenha nela os GRUPOS por técnico, não card a card.
     from . import pagamento_tecnicos
@@ -1187,6 +1206,16 @@ def quadro_da_aba(codigo_tela: str,
         if destino is not None:
             destino['cards'].append(
                 _card_do_chamado(c, nomes, por_os.get(c.get('numero_os'))))
+    # 🆕 18/12 (item 30 c e e): o assunto, o prazo do aviso, Oficina, DataScope,
+    # WESO e o checklist por tipo. ⚠️ Cada fonte cai sozinha la dentro; aqui o
+    # `try` so garante que nada disso derruba o quadro.
+    if codigo_tela == checklist_financeiro.ABA:
+        try:
+            checklist_financeiro.enriquecer(
+                [card for col in colunas for card in col['cards']],
+                todas_do_erp)
+        except Exception:  # noqa: BLE001
+            log.exception('aba %s: o enriquecimento do card falhou', codigo_tela)
     for col in colunas:
         # 🚨 O concluido no FIM tambem aqui, pela mesma regua de 11/11.
         col['cards'] = _ordenar(col['cards'], 'prazo')

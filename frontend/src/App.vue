@@ -19,6 +19,7 @@ import BarraCelular from './componentes/BarraCelular.vue'
 import Notificador from './componentes/Notificador.vue'
 import AvisoVersao from './componentes/AvisoVersao.vue'
 import AvisosDeEvento from './componentes/AvisosDeEvento.vue'
+import VerFoto from './componentes/VerFoto.vue'
 import { autenticado } from './estado/sessao.js'
 
 const rota = useRoute()
@@ -66,6 +67,8 @@ watch(autenticado, (agora) => {
     <!-- 🆕 11/12: aviso de evento (agenda 30 e 5 min antes), canto superior direito,
          em toda tela. O "Recarregar" fica no canto de baixo: os dois não se cobrem. -->
     <AvisosDeEvento />
+    <!-- 🆕 18/12, dele: clicar na foto de alguém abre a foto grande, "igual do WhatsApp". -->
+    <VerFoto />
   </div>
 
   <RouterView v-else />

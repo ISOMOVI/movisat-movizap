@@ -32,6 +32,8 @@ vi.mock('./api/cliente.js', () => ({
       estado.enviados.push({ rota, corpo })
       if (rota === '/api/eu/fonte') return Promise.resolve({ ok: true, escala: corpo.escala })
       if (rota === '/api/eu/aparencia') return Promise.resolve({ ok: true, aparencia: corpo })
+      if (rota === '/api/eu/cores') return Promise.resolve({ ok: true,
+        aparencia: { fundo: 'navy', letra: 'branco', fonte: corpo.fonte, cores: corpo.cores } })
       return Promise.resolve({ ok: true })
     },
     post: () => Promise.resolve({}), del: () => Promise.resolve({}),
@@ -58,10 +60,11 @@ beforeEach(() => { estado.enviados = []; estado.saiu = 0; estado.rotas = [] })
 
 describe('util: a letra é a que o fundo pede', () => {
   it('normaliza e marca a raiz', () => {
+    // 🆕 18/12: a aparência traz o perfil de cores (`cores`; nulo = o painel de sempre).
     expect(normalizarAparencia({ fundo: 'amarelo', letra: 'branco', fonte: 'roboto' }))
-      .toEqual({ fundo: 'amarelo', letra: 'preto', fonte: 'roboto' })
+      .toEqual({ fundo: 'amarelo', letra: 'preto', fonte: 'roboto', cores: null })
     expect(normalizarAparencia({ fundo: 'rosa', fonte: 'comic' }))
-      .toEqual({ fundo: 'navy', letra: 'branco', fonte: 'inter' })
+      .toEqual({ fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null })
     aplicarAparencia({ fundo: 'verde', fonte: 'arial' })
     expect(raiz().menuFundo).toBe('verde')
     expect(raiz().menuLetra).toBe('preto')
@@ -120,48 +123,75 @@ describe('o menu: nome abre a Minha conta, Sair pede confirmação', () => {
   })
 })
 
-describe('a Minha conta: o cartão Aparência', () => {
-  it('Amarelo pede letra preta (branca bloqueada), prévia na hora e Salvar grava', async () => {
+/* 🆕 18/12: o cartão Aparência virou o PERFIL DE CORES (mockup de 18/12). "Fundo do menu" e "Cor da
+   letra" saíram; perfis prontos, bolinha, régua, código da cor, acabamento e legibilidade entraram. */
+const css = () => document.documentElement.style
+describe('a Minha conta: o cartão Aparência (perfil de cores)', () => {
+  it('perfil Amarelo: prévia na hora, legibilidade passa, Salvar grava pelas cores', async () => {
+    estado.sessao.aparencia = { fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null }
     const t = mount(MinhaConta, { global: { stubs: { AjudaDaTela: true } } })
     await flushPromises()
     expect(t.text()).toContain('Aparência')
-    const fundo = t.findAll('.conta__fundo').find((b) => b.text().includes('Amarelo'))
-    await fundo.trigger('click')
-    expect(raiz().menuFundo).toBe('amarelo')
-    expect(raiz().menuLetra).toBe('preto')
-    const branco = t.findAll('.conta__letra').find((b) => b.text().includes('Branco'))
-    expect(branco.attributes('aria-disabled')).toBe('true')
-    expect(branco.text()).toContain('pouco contraste')
-    await branco.trigger('click')
-    expect(raiz().menuLetra).toBe('preto')
+    expect(t.text()).not.toContain('Fundo do menu')
+    expect(t.find('[data-perfil="movisat"]').attributes('aria-pressed')).toBe('true')
+    await t.find('[data-perfil="amarelo"]').trigger('click')
+    expect(css().getPropertyValue('--menu-fundo')).toBe('#F2C318')
+    expect(css().getPropertyValue('--menu-texto')).toBe('#111111')
+    const linhas = t.findAll('.conta__legivel tbody tr')
+    expect(linhas.length).toBeGreaterThanOrEqual(5)
+    expect(linhas.every((l) => l.text().includes('Passa'))).toBe(true)
     await t.findAll('.conta__fonte').find((b) => b.text().includes('Roboto')).trigger('click')
-    expect(raiz().fonteFamilia).toBe('roboto')
     expect(estado.enviados).toHaveLength(0)
     await t.findAll('button').find((b) => b.text().trim() === 'Salvar').trigger('click')
     await flushPromises()
-    expect(estado.enviados).toContainEqual({ rota: '/api/eu/aparencia',
-      corpo: { fundo: 'amarelo', letra: 'preto', fonte: 'roboto' } })
+    expect(estado.enviados).toContainEqual({ rota: '/api/eu/cores',
+      corpo: { cores: { menu: '#F2C318', destaque: '#2563EB', acabamento: 'fosco' }, fonte: 'roboto' } })
     expect(t.text()).toContain('Salvo')
     t.unmount()
   })
-  it('sair da tela sem salvar devolve a aparência gravada', async () => {
-    estado.sessao.aparencia = { fundo: 'navy', letra: 'branco', fonte: 'inter' }
+  it('régua e código da cor deixam o perfil personalizado; o acabamento troca', async () => {
+    estado.sessao.aparencia = { fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null }
     const t = mount(MinhaConta, { global: { stubs: { AjudaDaTela: true } } })
     await flushPromises()
-    await t.findAll('.conta__fundo').find((b) => b.text().includes('Verde')).trigger('click')
-    expect(raiz().menuFundo).toBe('verde')
+    await t.find('input[name="cor-claridade"]').setValue('40')
+    expect(t.text()).toContain('Personalizado')
+    expect(t.find('[data-perfil="movisat"]').attributes('aria-pressed')).toBe('false')
+    await t.find('[data-alvo="destaque"]').trigger('click')
+    await t.find('input[name="cor-codigo"]').setValue('#ffff00')
+    expect(css().getPropertyValue('--acento')).not.toBe('#FFFF00')
+    expect(t.text()).toContain('tom mais escuro')
+    await t.find('[data-acabamento="neon"]').trigger('click')
+    expect(document.documentElement.dataset.acabamento).toBe('neon')
+    expect(t.find('input[name="cor-intensidade"]').attributes('disabled')).toBeDefined()
     t.unmount()
-    expect(raiz().menuFundo).toBe('navy')
-    expect(raiz().menuLetra).toBe('branco')
   })
-  it('Voltar ao padrão: azul, branco, Inter, Normal', async () => {
+  it('sair da tela sem salvar devolve a aparência gravada', async () => {
+    estado.sessao.aparencia = { fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null }
     const t = mount(MinhaConta, { global: { stubs: { AjudaDaTela: true } } })
     await flushPromises()
-    await t.findAll('.conta__fundo').find((b) => b.text().includes('Laranja')).trigger('click')
-    await t.findAll('button').find((b) => b.text().trim() === 'Voltar ao padrão').trigger('click')
+    await t.find('[data-perfil="verde"]').trigger('click')
+    expect(css().getPropertyValue('--menu-fundo')).toBe('#8CC63F')
+    t.unmount()
+    expect(css().getPropertyValue('--menu-fundo')).toBe('')
     expect(raiz().menuFundo).toBe('navy')
-    expect(raiz().menuLetra).toBe('branco')
+  })
+  it('Voltar ao padrão: Movisat, Inter, Normal', async () => {
+    estado.sessao.aparencia = { fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null }
+    const t = mount(MinhaConta, { global: { stubs: { AjudaDaTela: true } } })
+    await flushPromises()
+    await t.find('[data-perfil="laranja"]').trigger('click')
+    await t.findAll('button').find((b) => b.text().trim() === 'Voltar ao padrão').trigger('click')
+    expect(css().getPropertyValue('--menu-fundo')).toBe('')
+    expect(raiz().menuFundo).toBe('navy')
     expect(raiz().fonteFamilia).toBe('inter')
+    expect(t.find('[data-perfil="movisat"]').attributes('aria-pressed')).toBe('true')
+    t.unmount()
+  })
+  it('quem gravou um fundo em 09/12 abre com o perfil equivalente marcado', async () => {
+    estado.sessao.aparencia = { fundo: 'vinho', letra: 'branco', fonte: 'inter', cores: null }
+    const t = mount(MinhaConta, { global: { stubs: { AjudaDaTela: true } } })
+    await flushPromises()
+    expect(t.find('[data-perfil="vinho"]').attributes('aria-pressed')).toBe('true')
     t.unmount()
   })
 })

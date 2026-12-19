@@ -7,7 +7,7 @@
    gasto no financeiro e entra no estoque de compras como registro e por fim
    como saldo"*.
 
-   A compra NASCE no card do painel Compras (coluna Comprado, "Registrar
+   A compra NASCE no card da aba Compras do Financeiro (desde 18/12, migração 163; antes, painel próprio) (coluna Comprado, "Registrar
    compra"). Aqui ela é o registro: a lista, a ficha e o "Receber", que dá a
    entrada no saldo do item. Abas: Compras · A compra (o padrão do Inventário).
    🚨 Gasto que não saiu aparece como "não lançado", com a frase do Financeiro
@@ -110,13 +110,13 @@ async function baixar() {
       <div>
         <h1>Compras</h1>
         <AjudaDaTela>
-          As compras registradas pelo card do painel <strong>Compras</strong>, na coluna Comprado, e as lançadas aqui em
+          As compras registradas pelo card da aba <strong>Compras</strong> do Financeiro, na coluna Comprado, e as lançadas aqui em
           <strong>Nova compra</strong>. Aqui se abre a compra,
           se dá o <strong>Receber</strong> (entrada no saldo do item) e se vê o gasto lançado no Financeiro.
         </AjudaDaTela>
       </div>
       <div class="linha">
-        <a class="botao botao--contorno" href="/paineis/compras">Abrir o painel Compras</a>
+        <a class="botao botao--contorno" href="/paineis/compras">Abrir Compras no Financeiro</a>
         <button type="button" class="botao botao--primario" data-e="nova-compra" @click="nova = true">Nova compra</button>
       </div>
     </header>

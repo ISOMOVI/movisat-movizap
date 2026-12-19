@@ -341,3 +341,17 @@ html[data-menu-letra="preto"] {
 
 html[data-fonte-familia="arial"]  { --fonte: Arial, Helvetica, sans-serif; }
 html[data-fonte-familia="roboto"] { --fonte: "Roboto", "Segoe UI", system-ui, sans-serif; }
+
+/* ==========================================================================
+   🆕 18/12 — O PERFIL DE CORES DA PESSOA (Minha conta; `util/cores.js`)
+   --------------------------------------------------------------------------
+   As cores do perfil entram como ESTILO EM LINHA na raiz (`--menu-*`,
+   `--acento*`, `--foco`), calculadas para todo texto passar 4,5:1; sem perfil
+   nada é posto e vale o que está acima. Aqui mora só o que variável não faz:
+   no acabamento NEON a cor escolhida acende no item ativo, na barra e no selo.
+   ⚠️ O texto corrido do menu não recebe brilho: o halo borra a letra.
+   ========================================================================== */
+html[data-acabamento="neon"] .menu__link--ativo { text-shadow: 0 0 10px var(--menu-ativo-barra); }
+html[data-acabamento="neon"] .menu__link--ativo::before { box-shadow: 0 0 10px var(--menu-ativo-barra); }
+html[data-acabamento="neon"] .menu__selo { box-shadow: 0 0 8px var(--menu-selo-fundo); }
+html[data-acabamento="neon"] .menu__nome { text-shadow: 0 0 12px var(--menu-texto-forte); }

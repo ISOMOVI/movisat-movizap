@@ -166,6 +166,19 @@ const resumoSemCliente = computed(() => {
 const origemRepetida = computed(
   () => !temOS.value && !props.card.titulo && !!props.card.formulario)
 
+/* ⚠️ 18/12: quando o assunto já diz o tipo da OS, a direita não repete. */
+const tipoNaDireita = computed(
+  () => !!props.card.tipo_nome && props.card.tipo_nome !== props.card.assunto_tipo)
+
+/* 🆕 18/12 (Financeiro, item 30 c): as situações das OS do mesmo termo. */
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`
+const tituloOficina = computed(() => (props.card.oficina?.os || [])
+  .map((o) => `OS ${o.numero_os}: ${plural(o.oficinas, 'oficina', 'oficinas')}`).join(' · '))
+const tituloDatascope = computed(() => (props.card.datascope?.os || [])
+  .map((o) => `OS ${o.numero_os}: ${o.estado}`).join(' · '))
+const tituloWeso = computed(() => (props.card.weso?.placas || [])
+  .map((p) => `${p.placa}: ${p.ativa ? 'ativa' : 'não está na WESO'}`).join(' · '))
+
 const placas = computed(() => {
   const p = props.card.placas
   return Array.isArray(p) && p.length
@@ -283,11 +296,16 @@ defineExpose({ ehExcecao, temOS })
         <!-- ⚠️ OS SEM TERMO É 1 DE CADA 7, e a tela não diz nada: venda,
              cartão RFID e manutenção não nascem de termo. -->
         <span v-if="card.termo" class="card__termo">TERMO {{ card.termo }}</span>
+        <!-- 🆕 18/12 (Financeiro, item 30 c): o ASSUNTO é "OS · TERMO · tipo".
+             `assunto_tipo` só vem nos cards do Financeiro: o tipo do card
+             (checklist) ou, sem ele, o tipo da OS. -->
+        <span v-if="card.assunto_tipo" class="card__termo card__assunto"
+              data-e="assunto-tipo">· {{ card.assunto_tipo }}</span>
       </span>
-      <span v-if="card.tipo_nome || placas"
+      <span v-if="tipoNaDireita || placas"
             class="card__direita card__direita--dado">
-        <template v-if="card.tipo_nome">{{ card.tipo_nome }}</template>
-        <template v-if="card.tipo_nome && placas"> &middot; </template>
+        <template v-if="tipoNaDireita">{{ card.tipo_nome }}</template>
+        <template v-if="tipoNaDireita && placas"> &middot; </template>
         <template v-if="placas">{{ placas }}</template>
       </span>
     </span>
@@ -356,6 +374,19 @@ defineExpose({ ehExcecao, temOS })
           {{ card.observacoes }} obs
         </span>
 
+        <!-- 🆕 18/12 (Financeiro, item 30 c): Oficina, DataScope e WESO das OS
+             do mesmo termo. Só o que foi medido aparece; o detalhe por OS e
+             por placa fica no `title`. Texto, nunca só cor. -->
+        <span v-if="card.oficina" class="pilula" data-e="pilula-oficina" :title="tituloOficina">
+          Oficina {{ card.oficina.com }} de {{ plural(card.oficina.total, 'OS', 'OS') }}
+        </span>
+        <span v-if="card.datascope" class="pilula" data-e="pilula-datascope" :title="tituloDatascope">
+          DataScope {{ card.datascope.estados.join(' · ') }}
+        </span>
+        <span v-if="card.weso" class="pilula" data-e="pilula-weso" :title="tituloWeso">
+          WESO {{ card.weso.ativas }} de {{ plural(card.weso.total, 'placa ativa', 'placas ativas') }}
+        </span>
+
         <!-- 🚨 FINALIZADA É AVISO, não decoração: sem esta marca ficaria
              indistinguível de uma OS viva na mesma coluna. -->
         <span v-if="card.finalizada" class="card__alerta">finalizada</span>
@@ -378,7 +409,14 @@ defineExpose({ ehExcecao, temOS })
 
       <!-- 🚨 *"PREVISÃO"*, e não *"prazo"*: medido, a OS do Harmonit tem UM
            campo de data (`dataPrevisao`) e não existe campo de prazo. -->
-      <span v-if="card.criada_em" class="card__direita">
+      <!-- 🆕 18/12 (item 30 c, dele: *"com o prazo do aviso no card fechado como
+           no card da OP"*): no Financeiro, quando a OS do mesmo termo está em
+           "Rescisão Aguardando Aviso Prévio", vale a previsão DELA -- a mesma
+           data que o card da OP mostra, e a que o FPSL empurra no aviso. -->
+      <span v-if="card.aviso_ate" class="card__direita card__aviso" data-e="prazo-do-aviso">
+        prazo do aviso {{ dataCurta(card.aviso_ate) }}
+      </span>
+      <span v-else-if="card.criada_em" class="card__direita">
         previsão {{ dataCurta(card.criada_em) }}
       </span>
     </span>
@@ -457,6 +495,9 @@ defineExpose({ ehExcecao, temOS })
   color: var(--acento); font-weight: var(--peso-forte); font-size: var(--txt-sm);
 }
 .card__termo { font-size: var(--txt-xs); color: var(--texto-fraco); white-space: nowrap; }
+/* 🆕 18/12: o tipo no assunto pode ser comprido; quebra em vez de vazar. */
+.card__assunto { white-space: normal; }
+.card__aviso { font-weight: var(--peso-forte); color: var(--texto); }
 /* 🔵 25/11 — o TERMO como IDENTIFICADOR da linha 1 do Contratual. Peso de
    identidade, não de apoio: aqui ele é o que a pessoa procura, ao contrário do
    `.card__termo` da linha 2, que é referência ao lado da OS. */

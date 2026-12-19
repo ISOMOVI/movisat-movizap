@@ -217,23 +217,41 @@ def boas_vindas(conversa_id: int) -> dict:
 HORAS_ENTRE_AVISOS = 12
 
 
+def equipe_em_expediente() -> bool:
+    """Alguém da equipe (ativo, com jornada cadastrada) está dentro da jornada AGORA?
+
+    🆕 18/12: o "expediente" da conversa sem dono é o da equipe -- a loja está
+    aberta enquanto houver alguém no turno. Ninguém com jornada cadastrada conta
+    como ABERTA (sem isto, a mensagem sairia para sempre).
+    """
+    from . import operacao
+    ids = [r["id"] for r in banco.varios(
+        """SELECT a.id FROM atendente a
+            WHERE a.ativo AND EXISTS (SELECT 1 FROM atendente_jornada j
+                                       WHERE j.atendente_id = a.id)""")]
+    if not ids:
+        return True
+    return bool(operacao.em_jornada_agora(ids))
+
+
 def fora_do_expediente(conversa_id: int) -> dict:
-    """Avisa o cliente que o atendente dele encerrou o expediente.
+    """Avisa o cliente que escreve numa conversa NOVA (sem dono) fora do expediente da equipe.
 
     🔵 Decisão dele em 24/09: *"fim do expediente não transfere, só informará
     mensagem pronta que pode criar o campo, mas deixar em branco e com flag de
     'mensagem automatica' 'ativar' ou 'não'"*. Nasce desligada e em branco.
 
-    🟡 QUANDO VALE (desenho meu): a conversa tem DONO, a jornada está ligada
-    (CFG_7.1), o dono tem jornada cadastrada, e agora está FORA dela. Conversa
-    na fila não tem "expediente de alguém" -- não recebe. Sem jornada
-    cadastrada também não: seria "fora do horário" para sempre.
+    🔵 QUANDO VALE, dele em 18/12 (substitui o desenho de 24/09, que era o
+    contrário): *"ligar ela para novas conversas, as que já estiverem com dono,
+    a mensagem de fora do expediente não aparece"*. Então: conversa SEM dono
+    (nova, na fila), a jornada está ligada (CFG_7.1) e NINGUÉM da equipe está
+    dentro da jornada agora (`equipe_em_expediente`). Conversa com dono não
+    recebe. Ninguém com jornada cadastrada também não: seria "fora do horário"
+    para sempre.
 
     🚨 MESMAS TRAVAS DA SAUDAÇÃO: nunca em grupo, só canal de atendimento,
     marca ANTES de enviar e a corrida se resolve no UPDATE.
     """
-    from datetime import datetime, timezone
-
     from . import conversas, evolution, operacao, presenca
 
     cfg = presenca.config()
@@ -252,14 +270,11 @@ def fora_do_expediente(conversa_id: int) -> dict:
         return {"enviou": False, "motivo": "grupo"}
     if linha["canal_tipo"] != "atendimento" or not linha["instancia"]:
         return {"enviou": False, "motivo": "canal nao atende"}
-    if not linha["atendente_id"]:
-        return {"enviou": False, "motivo": "sem dono"}
+    if linha["atendente_id"]:
+        return {"enviou": False, "motivo": "com dono"}
     if not operacao.jornada_ativa():
         return {"enviou": False, "motivo": "jornada desligada"}
-    if not banco.um("SELECT 1 AS ok FROM atendente_jornada WHERE atendente_id = %s LIMIT 1",
-                    (linha["atendente_id"],)):
-        return {"enviou": False, "motivo": "dono sem jornada"}
-    if operacao.em_jornada(linha["atendente_id"], datetime.now(timezone.utc)):
+    if equipe_em_expediente():
         return {"enviou": False, "motivo": "no expediente"}
 
     ganhou = banco.executar(

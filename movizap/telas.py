@@ -275,6 +275,16 @@ TELAS = [
         # DELIBERADO de permissão: quem **pede** compra usa o botão do Chat
         # interno (`ATD_6.1`, permissão `atendimento`); quem **vê o painel** é
         # owner. Se os dois fossem owner, nove de dez não poderiam pedir.
+        #
+        # 🆕 18/12 (lista dele de 17/12): *"Compras vira aba do Financeiro,
+        # mantendo funcionamento e amarrações"*. A decisão de 27/11 ("item
+        # próprio no menu, sem `aba_de`") foi trocada por ele. Mudou SÓ a
+        # apresentação: `aba_de` aqui e `painel_aba.painel = 'financeiro'`
+        # (migração 163). Código, rota, permissão, colunas, formulário e o
+        # "Registrar compra" são os mesmos.
+        # ⚠️ Quem tem Compras e NÃO tem o Financeiro (4 pessoas em 18/12)
+        # continua com o item "Compras" no menu: o `MenuLateral` só esconde a
+        # aba cuja tela-mãe a pessoa alcança.
         "codigo": "PNL_1.7",
         "titulo": "Compras",
         "rota": "/paineis/compras",
@@ -282,6 +292,7 @@ TELAS = [
         "descricao": "Compras: a sugestão interna que chega pelo formulário, "
                      "sem OS.",
         "grupo": "Painéis",
+        "aba_de": "PNL_1.4",
         "permissao": "owner",
         "fase": 1,
     },

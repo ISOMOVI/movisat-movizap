@@ -35,6 +35,7 @@ import AvisoDistribuicao from '../componentes/AvisoDistribuicao.vue'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import SeletorEmoji from '../componentes/SeletorEmoji.vue'
 import { repetirVisivel } from '../util/visivel.js'
+import { fotoDe, abrirFoto } from '../util/fotos.js'
 
 const router = useRouter()
 const dados = ref(null)
@@ -119,18 +120,9 @@ const iniciais = computed(() => {
 /* A foto da Minha conta, como no avatar do menu: vem com o token
    (`pedirBlob`), porque `<img src>` não manda o cabeçalho e voltaria 401.
    Import dinâmico dentro do `try`: os testes duplicam o cliente sem ela. */
-const minhaFoto = ref('')
-watch(() => [sessao.usuario?.atendenteId, sessao.usuario?.temFoto], async ([id, tem]) => {
-  if (minhaFoto.value) URL.revokeObjectURL(minhaFoto.value)
-  minhaFoto.value = ''
-  if (!id || !tem) return
-  try {
-    const { pedirBlob } = await import('../api/cliente.js')
-    minhaFoto.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
-  } catch {
-    minhaFoto.value = ''
-  }
-}, { immediate: true })
+/* 🆕 18/12, dele: *"alterou, muda tudo"*. A foto vem de `util/fotos.js` (um lugar só): troca
+   feita na Minha conta, ou em outra máquina, aparece aqui sem F5. ⚠️ O blob é DE LÁ -- não revogar aqui. */
+const minhaFoto = computed(() => fotoDe(sessao.usuario?.atendenteId, sessao.usuario?.temFoto))
 
 /* O recado do servidor só entra no campo enquanto a pessoa não está editando:
    a releitura de 60 s não pode apagar o que ela digita. */
@@ -364,7 +356,6 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('click', fecharMenuStatus)
   if (relogio) relogio()
-  if (minhaFoto.value) URL.revokeObjectURL(minhaFoto.value)
 })
 </script>
 
@@ -416,7 +407,8 @@ onUnmounted(() => {
         <!-- ═══ a barra "Você" ═══════════════════════════════════════════ -->
         <section v-if="eu" class="cartao inicio__eu" aria-label="Você">
           <span class="inicio__avatar" aria-hidden="true">
-            <img v-if="minhaFoto" :src="minhaFoto" alt="" class="inicio__avatar-foto" />
+            <img v-if="minhaFoto" :src="minhaFoto" alt="" class="inicio__avatar-foto" title="Ver foto"
+                 @click="abrirFoto(sessao.usuario?.atendenteId, sessao.usuario?.nome, sessao.usuario?.temFoto)" />
             <template v-else>{{ iniciais }}</template>
             <span class="inicio__avatar-ponto"
                   :class="`inicio__avatar-ponto--${estadoAtual?.cor || 'nenhum'}`"></span>
@@ -614,7 +606,7 @@ onUnmounted(() => {
   background: var(--acento-suave); color: var(--acento);
   font-weight: var(--peso-forte); font-size: var(--txt-md);
 }
-.inicio__avatar-foto { width: 100%; height: 100%; border-radius: var(--r-full); object-fit: cover; }
+.inicio__avatar-foto { width: 100%; height: 100%; border-radius: var(--r-full); object-fit: cover; cursor: zoom-in; }
 .inicio__avatar-ponto {
   position: absolute; right: 0; bottom: 0;
   width: 14px; height: 14px; border-radius: var(--r-full);

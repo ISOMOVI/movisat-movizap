@@ -31,8 +31,10 @@ import { api, ErroDeApi } from '../api/cliente.js'
 import { sessao } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import TemaDesenho from '../componentes/TemaDesenho.vue'
-import { aplicarEscala, aplicarAparencia, normalizarAparencia, APARENCIA_PADRAO,
-         FUNDOS_MENU, LETRAS_MENU, FONTES } from '../util/fonte.js'
+import { fotos, urlFoto, minhaFotoMudou, abrirFoto } from '../util/fotos.js'
+import { aplicarEscala, aplicarAparencia, normalizarAparencia, FONTES, FUNDOS_MENU } from '../util/fonte.js'
+import { PERFIS, ACABAMENTOS, calcular, perfilDe, hsl2rgb, rgb2hsl, hex, deHex, corAplicada,
+         letraPara, normalizarCores } from '../util/cores.js'
 import { TONS, tocar } from '../util/som.js'
 import { notificacoes } from '../estado/notificacoes.js'
 import { useRouter } from 'vue-router'
@@ -52,13 +54,14 @@ const versaoFoto = ref(Date.now())
    09/12, 0 dos 9 atendentes ativos tinha foto. Mesmo conserto do `pedirBlob`
    da mídia (27/08). */
 const fotoBlob = ref('')
-watch(() => [perfil.value?.id, perfil.value?.tem_foto, versaoFoto.value], async ([id, tem]) => {
+watch(() => [perfil.value?.id, perfil.value?.tem_foto, versaoFoto.value,
+             fotos.versoes?.[perfil.value?.id]], async ([id, tem]) => {
   if (fotoBlob.value) URL.revokeObjectURL(fotoBlob.value)
   fotoBlob.value = ''
   if (!id || !tem) return
   try {
     const { pedirBlob } = await import('../api/cliente.js')
-    fotoBlob.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
+    fotoBlob.value = URL.createObjectURL(await pedirBlob(urlFoto(id)))
   } catch {
     fotoBlob.value = ''
   }
@@ -250,14 +253,65 @@ const ESCALAS = [
    (`PUT /api/eu/aparencia` + `PUT /api/eu/fonte`) e vale em qualquer máquina.
    Sair da tela sem salvar devolve o que estava gravado. Cada fundo tem UMA
    letra com contraste: a outra fica bloqueada, e o servidor recusa também. */
-const escolha = ref({ ...normalizarAparencia(sessao.aparencia), escala: 0 })
+/* 🆕 18/12 — O PERFIL DE CORES (mockup de 18/12) substituiu "Fundo do menu" e "Cor da letra":
+   perfis prontos (os 8 fundos de 09/12 e mais cinco), a bolinha, a régua, o código da cor e o
+   acabamento. A pessoa escolhe a cor do MENU e a do DESTAQUE; letra, item ativo e tom do destaque
+   são CALCULADOS (`util/cores.js`) para todo texto passar 4,5:1, e o servidor refaz a conta.
+   `cores` nulo = o perfil Movisat, o painel de sempre. Fonte e tamanho continuam aqui. */
+function coresIniciais(ap) {
+  const n = normalizarCores(ap?.cores)
+  if (n) return n
+  /* Quem gravou um fundo em 09/12 abre com o perfil equivalente marcado (nada muda até mexer). */
+  const antigo = FUNDOS_MENU.find((f) => f.chave === ap?.fundo && f.chave !== 'navy')
+  const p = antigo && PERFIS.find((x) => x.menu === antigo.hex && !x.padrao)
+  return p ? { menu: p.menu, destaque: p.destaque, acabamento: p.acabamento } : null
+}
+const escolha = ref({ ...normalizarAparencia(sessao.aparencia), cores: coresIniciais(sessao.aparencia), escala: 0 })
 const salvoAparencia = ref(false)
+const alvo = ref('menu')   // qual das duas cores a bolinha e a régua mexem
+const MOVISAT = PERFIS.find((p) => p.padrao)
+const trabalho = computed(() => escolha.value.cores
+  || { menu: MOVISAT.menu, destaque: MOVISAT.destaque, acabamento: MOVISAT.acabamento })
+const perfilAtual = computed(() => perfilDe(escolha.value.cores))
+const resultado = computed(() => (escolha.value.cores ? calcular(escolha.value.cores) : null))
+const hslDoAlvo = computed(() => rgb2hsl(deHex(trabalho.value[alvo.value === 'menu' ? 'menu' : 'destaque'])))
+const efetivaDoAlvo = computed(
+  () => hex(corAplicada(trabalho.value[alvo.value === 'menu' ? 'menu' : 'destaque'], trabalho.value.acabamento)))
+const ehNeon = computed(() => trabalho.value.acabamento === 'neon')
+const codigoDigitado = ref('')
+watch(() => trabalho.value[alvo.value === 'menu' ? 'menu' : 'destaque'], (v) => { codigoDigitado.value = v }, { immediate: true })
+const ROTULO_ACABAMENTO = { fosco: 'Fosco', brilhante: 'Brilhante', neon: 'Neon' }
+const AJUDA_ACABAMENTO = { fosco: 'cor chapada', brilhante: 'cor viva com reflexo', neon: 'fundo escuro, a cor acende' }
+const razaoBR = (r) => r.toFixed(1).replace('.', ',')
+function bolinhaDoPerfil(p) {
+  return p.acabamento === 'neon'
+    ? { background: '#0B0B14', boxShadow: `0 0 7px ${p.menu}, inset 0 0 0 4px #0B0B14, inset 0 0 0 11px ${p.menu}` }
+    : { background: `linear-gradient(90deg, ${p.menu} 0 62%, ${p.destaque} 62% 100%)` }
+}
+const VOLTAS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360]
+const fundoDaRoda = computed(() => {
+  const L = ehNeon.value ? 56 : hslDoAlvo.value.l
+  const voltas = VOLTAS.map((a) => `hsl(${a} 100% ${L}%)`).join(',')
+  return ehNeon.value
+    ? `radial-gradient(closest-side, #0B0B14 0 58%, transparent 60%), conic-gradient(${voltas})`
+    : `radial-gradient(closest-side, hsl(0 0% ${L}%), transparent), conic-gradient(${voltas})`
+})
+const pinoDaRoda = computed(() => {
+  const c = hslDoAlvo.value
+  const rs = (ehNeon.value ? 0.8 : c.s / 100) * 50
+  const ang = c.h * Math.PI / 180
+  return { left: `${50 + Math.sin(ang) * rs}%`, top: `${50 - Math.cos(ang) * rs}%`, background: efetivaDoAlvo.value }
+})
+const trilhoMatiz = `linear-gradient(90deg, ${VOLTAS.map((a) => `hsl(${a} 100% 50%)`).join(',')})`
+const trilhoIntensidade = computed(() => `linear-gradient(90deg, hsl(${hslDoAlvo.value.h} 0% ${hslDoAlvo.value.l}%), hsl(${hslDoAlvo.value.h} 100% ${hslDoAlvo.value.l}%))`)
+const trilhoClaridade = computed(() => `linear-gradient(90deg, hsl(${hslDoAlvo.value.h} ${hslDoAlvo.value.s}% 4%), hsl(${hslDoAlvo.value.h} ${hslDoAlvo.value.s}% 50%), hsl(${hslDoAlvo.value.h} ${hslDoAlvo.value.s}% 92%))`)
+const letraDoBloco = computed(() => hex(letraPara([deHex(efetivaDoAlvo.value)]).cor))
 
 /* ---- 🆕 17/12: TEMA DE ÉPOCA (mockups aprovados por ele) --------------------
    *"temas nascem ligados e com datas programadas, usuario pode desligar e
-   alterar manualmente tbm se quiser"* · *"Se o tema estiver aplicado, cores não
-   podem ser alteradas, somente a fonte com aviso"*. O servidor decide o tema do
-   dia e recusa a troca de cor; aqui a tela mostra e trava. */
+   alterar manualmente tbm se quiser"*. O servidor decide o tema do dia.
+   🆕 18/12, dele: com tema no ar a COR PODE SER TROCADA (caiu a trava de 17/12), e quem desligou
+   ou escolheu à mão volta ao automático quando a época de um tema começa (`movizap/tema.py`). */
 const tema = ref(null)
 const temaManual = ref('natal')
 /* 🆕 17/12 (tarde), dele: o cartão fica RECOLHIDO *"para economizar espaço em tela"*. */
@@ -268,7 +322,6 @@ const rotuloDoModo = computed(() => {
   if (m === 'nenhum') return 'Sem tema'
   return 'Escolhido à mão'
 })
-const temaAplicado = computed(() => !!tema.value?.ativo)
 const nomeDoTema = (id) => (tema.value?.temas || []).find((t) => t.id === id)?.nome || ''
 function receberTema(r) {
   tema.value = r
@@ -285,35 +338,53 @@ async function escolherTema(modo) {
 }
 lerTema()
 
-function _contraste(a, b) {
-  const lum = (h) => {
-    const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
-      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-  }
-  const x = lum(a); const y = lum(b)
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
-}
-const fundoAtual = computed(() => FUNDOS_MENU.find((f) => f.chave === escolha.value.fundo) || FUNDOS_MENU[0])
-const letrasOferecidas = computed(() => LETRAS_MENU.map((l) => {
-  const r = _contraste(fundoAtual.value.hex, l.hex)
-  return { ...l, razao: r.toFixed(1).replace('.', ','), ok: l.chave === fundoAtual.value.letra }
-}))
-
 function preVer() {
-  aplicarAparencia(escolha.value)
+  aplicarAparencia({ fundo: 'navy', letra: 'branco', fonte: escolha.value.fonte, cores: escolha.value.cores })
   aplicarEscala(escolha.value.escala)
   salvoAparencia.value = false
 }
-function escolherFundo(chave) {
-  const f = FUNDOS_MENU.find((x) => x.chave === chave)
-  escolha.value = { ...escolha.value, fundo: chave, letra: f.letra }
+function escolherPerfil(p) {
+  escolha.value = { ...escolha.value, cores: p.padrao ? null : { menu: p.menu, destaque: p.destaque, acabamento: p.acabamento } }
   preVer()
 }
-function escolherLetra(l) {
-  if (!l.ok) return
-  escolha.value = { ...escolha.value, letra: l.chave }
+/* Mexer numa cor (bolinha, régua ou código) deixa o perfil personalizado. */
+function mudarCor(parte) {
+  const atual = hslDoAlvo.value
+  const novo = hex(hsl2rgb(parte.h ?? atual.h, parte.s ?? atual.s, parte.l ?? atual.l))
+  const campo = alvo.value === 'menu' ? 'menu' : 'destaque'
+  escolha.value = { ...escolha.value, cores: { ...trabalho.value, [campo]: novo } }
   preVer()
+}
+function digitarCodigo(valor) {
+  codigoDigitado.value = valor
+  const rgb = deHex(valor)
+  if (!rgb) return
+  const campo = alvo.value === 'menu' ? 'menu' : 'destaque'
+  escolha.value = { ...escolha.value, cores: { ...trabalho.value, [campo]: hex(rgb) } }
+  preVer()
+}
+function escolherAcabamento(a) {
+  escolha.value = { ...escolha.value, cores: { ...trabalho.value, acabamento: a } }
+  preVer()
+}
+const roda = ref(null)
+function daRoda(evento) {
+  const q = roda.value?.getBoundingClientRect()
+  if (!q || !q.width) return
+  const raio = q.width / 2
+  const x = evento.clientX - q.left - raio
+  const y = evento.clientY - q.top - raio
+  let h = Math.atan2(x, -y) * 180 / Math.PI
+  if (h < 0) h += 360
+  const s = Math.min(1, Math.hypot(x, y) / raio)
+  mudarCor(ehNeon.value ? { h: Math.round(h) % 360 } : { h: Math.round(h) % 360, s: Math.round(s * 100) })
+}
+function apertarRoda(evento) {
+  roda.value?.setPointerCapture?.(evento.pointerId)
+  daRoda(evento)
+}
+function arrastarRoda(evento) {
+  if (roda.value?.hasPointerCapture?.(evento.pointerId)) daRoda(evento)
 }
 function escolherFonte(chave) {
   escolha.value = { ...escolha.value, fonte: chave }
@@ -324,7 +395,7 @@ function escolherEscala(n) {
   preVer()
 }
 function voltarAoPadrao() {
-  escolha.value = { ...APARENCIA_PADRAO, escala: 0 }
+  escolha.value = { fundo: 'navy', letra: 'branco', fonte: 'inter', cores: null, escala: 0 }
   preVer()
 }
 
@@ -334,10 +405,10 @@ async function salvarAparencia() {
   erro.value = ''
   recado.value = ''
   try {
-    const ap = normalizarAparencia(escolha.value)
-    const r = await api.put('/api/eu/aparencia', ap)
+    const r = await api.put('/api/eu/cores', { cores: escolha.value.cores, fonte: escolha.value.fonte })
     const f = await api.put('/api/eu/fonte', { escala: escolha.value.escala })
-    sessao.aparencia = aplicarAparencia(r?.aparencia || ap)
+    sessao.aparencia = aplicarAparencia(r?.aparencia
+      || { fundo: 'navy', letra: 'branco', fonte: escolha.value.fonte, cores: escolha.value.cores })
     perfil.value = { ...perfil.value, escala_fonte: f.escala }
     aplicarEscala(f.escala)
     salvoAparencia.value = true
@@ -424,6 +495,13 @@ async function alternarEnter (evento) {
   }
 }
 
+/* 🆕 18/12, dele: *"alterou, muda tudo"*. Subir ou tirar a foto aqui muda na hora o menu, o
+   Início e o chat desta página (`util/fotos.js` relê as versões); nos colegas, em até 60 s. */
+async function avisarFotoNaSessao () {
+  if (sessao.usuario) sessao.usuario.temFoto = !!perfil.value?.tem_foto
+  await minhaFotoMudou(perfil.value?.id, !!perfil.value?.tem_foto)
+}
+
 async function subirFoto (evento) {
   const arquivo = evento.target.files && evento.target.files[0]
   evento.target.value = ''            // deixa reenviar o mesmo arquivo
@@ -448,6 +526,7 @@ async function subirFoto (evento) {
     }
     await carregar()
     versaoFoto.value = Date.now()
+    await avisarFotoNaSessao()
     recado.value = 'Foto salva.'
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui subir a foto.'
@@ -461,6 +540,7 @@ async function tirarFoto () {
     await api.del('/api/eu/foto')
     await carregar()
     versaoFoto.value = Date.now()
+    await avisarFotoNaSessao()
     recado.value = 'Foto removida. Voltou para as suas iniciais.'
   } catch (e) {
     erro.value = e instanceof ErroDeApi ? e.message : 'Não consegui remover a foto.'
@@ -597,6 +677,9 @@ onMounted(carregar)
               class="conta__foto"
               :src="fotoBlob"
               :alt="`Foto de ${perfil.nome}`"
+              title="Ver foto"
+              style="cursor: zoom-in"
+              @click="abrirFoto(perfil.id, perfil.nome, true)"
             />
             <span v-else class="conta__foto conta__foto--iniciais" aria-hidden="true">
               {{ iniciais }}
@@ -681,7 +764,7 @@ onMounted(carregar)
               <input type="radio" name="tema-modo" :checked="tema.modo !== 'auto' && tema.modo !== 'nenhum'"
                      @change="escolherTema(temaManual)" />
               <span><strong>Escolher um tema</strong>
-                <span class="apagado pequeno">Fica nesse tema até você trocar.</span>
+                <span class="apagado pequeno">Fica nesse tema até começar a época do próximo; aí volta ao automático.</span>
                 <select v-model="temaManual" class="campo__entrada conta__tema-seletor" aria-label="Tema escolhido"
                         @change="escolherTema(temaManual)">
                   <option v-for="t in tema.temas" :key="t.id" :value="t.id">{{ t.nome }}</option>
@@ -690,7 +773,7 @@ onMounted(carregar)
             <label class="conta__tema-modo" :class="{ 'conta__tema-modo--ligado': tema.modo === 'nenhum' }">
               <input type="radio" name="tema-modo" :checked="tema.modo === 'nenhum'" @change="escolherTema('nenhum')" />
               <span><strong>Sem tema</strong>
-                <span class="apagado pequeno">A tela fica como sempre foi e a foto sem enfeite.</span></span>
+                <span class="apagado pequeno">A tela fica como sempre foi e a foto sem enfeite, até começar a época do próximo tema; aí volta ao automático.</span></span>
             </label>
           </div>
           <div class="conta__tema-rolagem">
@@ -711,7 +794,7 @@ onMounted(carregar)
       </section>
 
       <!-- ------------------ 🆕 09/12 (noite) APARÊNCIA (mockup aprovado) -->
-      <section class="cartao tela__bloco conta__aparencia" :class="{ 'conta__aparencia--travada': temaAplicado }">
+      <section class="cartao tela__bloco conta__aparencia">
         <div class="cartao__corpo pilha">
           <div class="linha conta__aparencia-topo">
             <h2 class="cartao__titulo">Aparência</h2>
@@ -719,47 +802,92 @@ onMounted(carregar)
               Salvo. Vale em qualquer computador em que você entrar.
             </span>
           </div>
-          <!-- 🆕 17/12, dele: com tema aplicado as cores não mudam; só a fonte, com aviso. -->
-          <p v-if="temaAplicado" class="conta__tema-aviso" role="note">
-            <i class="bi bi-lock" aria-hidden="true"></i>
-            Com um tema aplicado as cores não mudam; só a fonte. Para trocar as cores, escolha "Sem tema".
-          </p>
 
+          <!-- 🆕 18/12: o PERFIL DE CORES (mockup de 18/12) -->
           <div class="conta__grupo">
-            <div class="conta__grupo-topo">
-              <h3 class="conta__subtitulo">Fundo do menu</h3>
-              <span class="apagado pequeno">Cores da logo Movisat. O topo do menu acompanha.</span>
-            </div>
-            <div class="conta__fundos" role="group" aria-label="Fundo do menu">
-              <button v-for="f in FUNDOS_MENU" :key="f.chave" type="button" class="conta__fundo"
-                      :aria-pressed="escolha.fundo === f.chave" @click="escolherFundo(f.chave)">
-                <span class="conta__amostra" :class="{ 'conta__amostra--ativa': escolha.fundo === f.chave }"
-                      :style="{ background: f.hex, color: f.letra === 'branco' ? '#FFFFFF' : '#111111' }"
-                      aria-hidden="true">
-                  <i v-if="escolha.fundo === f.chave" class="bi bi-check-lg"></i>
-                </span>
-                {{ f.nome }}
+            <h3 class="conta__subtitulo">Perfis prontos</h3>
+            <div class="conta__perfis" role="group" aria-label="Perfis prontos">
+              <button v-for="p in PERFIS" :key="p.id" type="button" class="conta__perfil"
+                      :data-perfil="p.id" :aria-pressed="perfilAtual?.id === p.id" @click="escolherPerfil(p)">
+                <span class="conta__perfil-bola" :style="bolinhaDoPerfil(p)" aria-hidden="true"></span>
+                {{ p.nome }}
               </button>
             </div>
           </div>
 
           <div class="conta__grupo">
-            <h3 class="conta__subtitulo">Cor da letra do menu</h3>
-            <div class="conta__letras" role="group" aria-label="Cor da letra do menu">
-              <button v-for="l in letrasOferecidas" :key="l.chave" type="button" class="conta__letra"
-                      :class="{ 'conta__letra--ativa': escolha.letra === l.chave, 'conta__letra--bloqueada': !l.ok }"
-                      :aria-pressed="escolha.letra === l.chave" :aria-disabled="!l.ok"
-                      @click="escolherLetra(l)">
-                <span class="conta__letra-amostra" :style="{ background: fundoAtual.hex, color: l.hex }"
-                      aria-hidden="true">Aa</span>
-                <span class="conta__letra-texto">
-                  <strong>{{ l.nome }}</strong>
-                  <small :class="l.ok ? 'apagado' : 'conta__letra-ruim'">
-                    {{ l.ok ? `contraste ${l.razao}:1` : 'pouco contraste neste fundo' }}
-                  </small>
-                </span>
+            <div class="conta__grupo-topo">
+              <h3 class="conta__subtitulo">Cor personalizada</h3>
+              <span v-if="!perfilAtual" class="apagado pequeno">Personalizado</span>
+            </div>
+            <div class="conta__seg conta__seg--2" role="group" aria-label="Qual cor mudar">
+              <button type="button" class="conta__seg-botao" data-alvo="menu" :aria-pressed="alvo === 'menu'" @click="alvo = 'menu'">
+                <span class="conta__seg-linha"><i class="conta__seg-amostra" :style="{ background: trabalho.menu }"></i>Menu</span>
+                <small>fundo do menu lateral</small>
+              </button>
+              <button type="button" class="conta__seg-botao" data-alvo="destaque" :aria-pressed="alvo === 'destaque'" @click="alvo = 'destaque'">
+                <span class="conta__seg-linha"><i class="conta__seg-amostra" :style="{ background: trabalho.destaque }"></i>Destaque</span>
+                <small>botões, links e seleção</small>
               </button>
             </div>
+
+            <div class="conta__roda-area">
+              <div ref="roda" class="conta__roda" :class="{ 'conta__roda--so-matiz': ehNeon }"
+                   :style="{ background: fundoDaRoda }" aria-hidden="true"
+                   @pointerdown="apertarRoda" @pointermove="arrastarRoda">
+                <span class="conta__roda-pino" :style="pinoDaRoda"></span>
+              </div>
+              <div class="conta__cor-atual">
+                <div class="conta__cor-bloco" :style="{ background: efetivaDoAlvo, color: letraDoBloco }">Aa 123</div>
+                <input class="campo__entrada conta__cor-codigo" name="cor-codigo" maxlength="7" spellcheck="false"
+                       aria-label="Código da cor" :value="codigoDigitado"
+                       @input="digitarCodigo($event.target.value)">
+                <p v-if="efetivaDoAlvo !== trabalho[alvo]" class="apagado pequeno conta__cor-nota">
+                  No acabamento {{ ROTULO_ACABAMENTO[trabalho.acabamento].toLowerCase() }} a cor aplicada é {{ efetivaDoAlvo }}.
+                </p>
+              </div>
+            </div>
+
+            <label class="conta__regua"><span>Matiz</span>
+              <input type="range" name="cor-matiz" min="0" max="359" :value="hslDoAlvo.h"
+                     :style="{ background: trilhoMatiz }" @input="mudarCor({ h: +$event.target.value })">
+              <output>{{ hslDoAlvo.h }}°</output></label>
+            <label class="conta__regua"><span>Intensidade</span>
+              <input type="range" name="cor-intensidade" min="0" max="100" :value="hslDoAlvo.s" :disabled="ehNeon"
+                     :style="{ background: trilhoIntensidade }" @input="mudarCor({ s: +$event.target.value })">
+              <output>{{ hslDoAlvo.s }}%</output></label>
+            <label class="conta__regua"><span>Claridade</span>
+              <input type="range" name="cor-claridade" min="4" max="92" :value="hslDoAlvo.l" :disabled="ehNeon"
+                     :style="{ background: trilhoClaridade }" @input="mudarCor({ l: +$event.target.value })">
+              <output>{{ hslDoAlvo.l }}%</output></label>
+
+            <h3 class="conta__subtitulo">Acabamento</h3>
+            <div class="conta__seg conta__seg--3" role="group" aria-label="Acabamento">
+              <button v-for="a in ACABAMENTOS" :key="a" type="button" class="conta__seg-botao" :data-acabamento="a"
+                      :aria-pressed="trabalho.acabamento === a" @click="escolherAcabamento(a)">
+                {{ ROTULO_ACABAMENTO[a] }}<small>{{ AJUDA_ACABAMENTO[a] }}</small>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="resultado" class="conta__grupo">
+            <h3 class="conta__subtitulo">Legibilidade</h3>
+            <div class="conta__tema-rolagem">
+              <table class="tabela conta__legivel">
+                <thead><tr><th>Onde</th><th>Amostra</th><th>Contraste</th><th>Mínimo 4,5</th></tr></thead>
+                <tbody>
+                  <tr v-for="l in resultado.linhas" :key="l.onde">
+                    <td>{{ l.onde }}</td>
+                    <td><span class="conta__legivel-amostra" :style="{ color: l.letra, background: l.fundo }">Caixa de entrada 12</span></td>
+                    <td class="conta__legivel-razao">{{ razaoBR(l.razao) }} para 1</td>
+                    <td :class="l.razao >= 4.5 ? 'conta__legivel-passa' : 'conta__legivel-reprova'">{{ l.razao >= 4.5 ? 'Passa' : 'Reprova' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ul class="conta__ajustes">
+              <li v-for="(a, i) in resultado.ajustes" :key="i">{{ a }}</li>
+            </ul>
           </div>
 
           <div class="conta__grupo">
@@ -939,36 +1067,68 @@ onMounted(carregar)
 .conta__grupo { display: flex; flex-direction: column; gap: var(--e-2); }
 .conta__grupo-topo { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--e-2); }
 .conta__subtitulo { margin: 0; font-size: var(--txt-md); font-weight: var(--peso-forte); }
-.conta__fundos { display: flex; flex-wrap: wrap; gap: var(--e-3); }
-.conta__fundo {
-  display: flex; flex-direction: column; align-items: center; gap: var(--e-1);
-  width: 84px; padding: var(--e-1) 0; border: 0; background: transparent;
-  color: var(--texto-fraco); font-family: var(--fonte); font-size: var(--txt-xs); cursor: pointer;
+/* 🆕 18/12: o perfil de cores. */
+.conta__perfis { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--e-2); }
+.conta__perfil {
+  display: flex; align-items: center; gap: var(--e-2); min-height: var(--altura-toque);
+  padding: var(--e-1) var(--e-2); border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md);
+  background: var(--superficie); color: var(--texto); font-family: var(--fonte); font-size: var(--txt-sm);
+  text-align: left; cursor: pointer;
 }
-.conta__fundo:focus-visible { outline: none; box-shadow: var(--foco); border-radius: var(--r-md); }
-.conta__amostra {
-  width: 44px; height: 44px; border-radius: var(--r-md);
-  display: inline-flex; align-items: center; justify-content: center;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12); font-size: var(--txt-lg);
+.conta__perfil:hover { background: var(--superficie-2); }
+.conta__perfil[aria-pressed="true"] { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); }
+.conta__perfil-bola { width: 22px; height: 22px; border-radius: var(--r-full); flex: none; border: var(--borda-fina) solid var(--borda-forte); }
+.conta__seg { display: grid; border: var(--borda-fina) solid var(--borda-forte); border-radius: var(--r-md); overflow: hidden; }
+.conta__seg--2 { grid-template-columns: 1fr 1fr; }
+.conta__seg--3 { grid-template-columns: 1fr 1fr 1fr; }
+.conta__seg-botao {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-height: var(--altura-toque); padding: var(--e-2); border: 0; border-left: var(--borda-fina) solid var(--borda-forte);
+  background: var(--superficie); color: var(--texto); font-family: var(--fonte); font-size: var(--txt-sm); cursor: pointer;
 }
-.conta__amostra--ativa { box-shadow: 0 0 0 3px var(--superficie), 0 0 0 5px var(--acento); }
-.conta__letras { display: flex; flex-wrap: wrap; gap: var(--e-3); }
-.conta__letra {
-  display: flex; align-items: center; gap: var(--e-2); min-width: 210px;
-  padding: var(--e-2) var(--e-3) var(--e-2) var(--e-2);
-  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-lg);
-  background: var(--superficie); color: var(--texto); text-align: left;
-  font-family: var(--fonte); cursor: pointer;
+.conta__seg-botao:first-child { border-left: 0; }
+.conta__seg-botao[aria-pressed="true"] { background: var(--acento); color: var(--acento-texto); }
+.conta__seg-botao small { font-size: var(--txt-xs); opacity: .8; }
+.conta__seg-linha { display: flex; align-items: center; gap: var(--e-1); }
+.conta__seg-amostra { width: 14px; height: 14px; border-radius: var(--r-full); display: inline-block; border: var(--borda-fina) solid var(--borda-forte); }
+.conta__roda-area { display: flex; flex-wrap: wrap; gap: var(--e-4); align-items: center; }
+.conta__roda {
+  position: relative; width: 180px; height: 180px; flex: none; border-radius: var(--r-full);
+  border: var(--borda-fina) solid var(--borda-forte); cursor: crosshair; touch-action: none;
 }
-.conta__letra--ativa { border: 2px solid var(--acento); }
-.conta__letra--bloqueada { opacity: .5; cursor: not-allowed; }
-.conta__letra-amostra {
-  width: 44px; height: 44px; border-radius: var(--r-md); flex: none;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-weight: var(--peso-forte); font-size: var(--txt-lg);
+.conta__roda--so-matiz { cursor: ew-resize; }
+.conta__roda-pino {
+  position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: var(--r-full);
+  border: 3px solid var(--superficie); box-shadow: var(--sombra-2); pointer-events: none;
 }
-.conta__letra-texto { display: flex; flex-direction: column; gap: 2px; }
-.conta__letra-ruim { color: var(--erro); }
+.conta__cor-atual { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: var(--e-2); }
+.conta__cor-bloco {
+  height: 54px; border-radius: var(--r-md); border: var(--borda-fina) solid var(--borda-forte);
+  display: flex; align-items: center; justify-content: center; font-weight: var(--peso-forte);
+}
+.conta__cor-codigo { font-family: var(--fonte-mono); text-transform: uppercase; max-width: 200px; }
+.conta__cor-nota { margin: 0; }
+.conta__regua { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: var(--e-2); font-size: var(--txt-sm); }
+.conta__regua output { text-align: right; font-variant-numeric: tabular-nums; }
+.conta__regua input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 12px; margin: 0;
+  border-radius: var(--r-full); border: var(--borda-fina) solid var(--borda-forte);
+}
+.conta__regua input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 20px; height: 20px; border-radius: var(--r-full);
+  background: var(--superficie); border: 2px solid var(--texto); box-shadow: var(--sombra-1); cursor: pointer;
+}
+.conta__regua input[type=range]::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: var(--r-full);
+  background: var(--superficie); border: 2px solid var(--texto); cursor: pointer;
+}
+.conta__regua input[type=range]:disabled { opacity: .4; }
+.conta__legivel td { vertical-align: middle; }
+.conta__legivel-amostra { display: inline-block; padding: 2px var(--e-2); border-radius: var(--r-sm); font-weight: var(--peso-forte); font-size: var(--txt-sm); white-space: nowrap; }
+.conta__legivel-razao { font-variant-numeric: tabular-nums; font-weight: var(--peso-forte); }
+.conta__legivel-passa { color: var(--ok-texto); font-weight: var(--peso-forte); }
+.conta__legivel-reprova { color: var(--erro-texto); font-weight: var(--peso-forte); }
+.conta__ajustes { margin: 0; padding-left: var(--e-4); font-size: var(--txt-sm); color: var(--texto-fraco); }
 .conta__fontes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--e-3); }
 .conta__fonte {
   display: flex; flex-direction: column; align-items: flex-start; gap: var(--e-1);
@@ -1005,10 +1165,4 @@ onMounted(carregar)
 .conta__tema-tabela td, .conta__tema-tabela th { white-space: nowrap; }
 .conta__tema-linha--agora td { font-weight: var(--peso-forte); background: var(--acento-suave); }
 .conta__tema-agora { margin-left: var(--e-2); font-size: var(--txt-xs); color: var(--acento); }
-.conta__tema-aviso {
-  margin: 0; padding: var(--e-2) var(--e-3); border-radius: var(--r-md);
-  background: var(--aviso-suave); color: var(--texto); font-size: var(--txt-sm);
-}
-.conta__aparencia--travada .conta__fundo,
-.conta__aparencia--travada .conta__letra { opacity: .45; pointer-events: none; }
 </style>

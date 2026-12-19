@@ -329,9 +329,15 @@ def teste_a_lista_interna_devolve_exatamente_o_que_a_consulta_diz(cliente,
     assert r.status_code == 200
     devolvidos = {f["slug"] for f in r.json()}
 
+    # 🆕 18/12 (migração 162): o `VISITA_IMPRODUTIVA` é interno e ligado, mas
+    # NÃO entra na lista do "Solicitar" do chat -- quem o envia é o botão do
+    # Painel operacional (`visita_improdutiva.py`). A lista continua sendo
+    # "todo interno ligado", menos ele.
     reais = {l["slug"] for l in banco.varios(
-        "SELECT slug FROM formulario WHERE interno AND ativo")}
+        "SELECT slug FROM formulario WHERE interno AND ativo "
+        "AND codigo <> 'VISITA_IMPRODUTIVA'")}
     assert devolvidos == reais
+    assert "visita-improdutiva" not in devolvidos
 
     de_cliente = {l["slug"] for l in banco.varios(
         "SELECT slug FROM formulario WHERE NOT interno")}

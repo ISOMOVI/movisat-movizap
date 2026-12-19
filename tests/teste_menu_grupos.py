@@ -134,11 +134,12 @@ class TestDeclaracaoDosGrupos:
         # `PNL_1.3` (dentro do Pós-venda) e a `PNL_1.6` (dentro do Financeiro).
         # 🔵 15/12: QUATRO itens, e cinco telas -- sem o Pós-venda, a única
         # sem item é a `PNL_1.6` (dentro do Financeiro).
+        # 🆕 18/12 (migração 163): TRÊS itens -- Compras virou aba do
+        # Financeiro (`aba_de: PNL_1.4`) e entra pela tira de dentro dele.
         assert ([t["codigo"] for t in itens]
-                == ["PNL_1.1", "PNL_1.4", "PNL_1.5", "PNL_1.7"])
+                == ["PNL_1.1", "PNL_1.4", "PNL_1.5"])
         assert ([t["titulo"] for t in itens]
-                == ["Operação", "Financeiro", "Contratual",
-                    "Compras"])
+                == ["Operação", "Financeiro", "Contratual"])
 
 
 class TestGrupoNaoMexeEmPermissao:

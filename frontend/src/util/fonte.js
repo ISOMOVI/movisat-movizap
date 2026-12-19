@@ -16,6 +16,8 @@
    `estilo/tokens.css`. Os valores aceitos são os do servidor
    (`movizap/preferencia.py`, `FUNDOS_MENU`) -- valor estranho vira o padrão.
    ============================================================================ */
+import { aplicarCores, normalizarCores } from './cores.js'
+
 export const FUNDOS_MENU = [
   { chave: 'navy', nome: 'Azul Movisat', hex: '#04034D', letra: 'branco' },
   { chave: 'preto', nome: 'Preto', hex: '#141414', letra: 'branco' },
@@ -37,11 +39,15 @@ export const FONTES = [
 ]
 export const APARENCIA_PADRAO = { fundo: 'navy', letra: 'branco', fonte: 'inter' }
 
+/* 🆕 18/12: o PERFIL DE CORES (`util/cores.js`) vem junto da aparência na sessão
+   (`aparencia.cores`, ou nulo = o painel de sempre) e é aplicado aqui, no mesmo
+   gesto do login, da Minha conta e do logout. */
+
 /* Normaliza para o que o servidor aceita: a letra é SEMPRE a que o fundo pede. */
 export function normalizarAparencia(a) {
   const fundo = FUNDOS_MENU.find((f) => f.chave === a?.fundo) || FUNDOS_MENU[0]
   const fonte = FONTES.find((f) => f.chave === a?.fonte) ? a.fonte : 'inter'
-  return { fundo: fundo.chave, letra: fundo.letra, fonte }
+  return { fundo: fundo.chave, letra: fundo.letra, fonte, cores: normalizarCores(a?.cores) }
 }
 
 export function aplicarAparencia(a) {
@@ -50,6 +56,7 @@ export function aplicarAparencia(a) {
   raiz.dataset.menuFundo = ap.fundo
   raiz.dataset.menuLetra = ap.letra
   raiz.dataset.fonteFamilia = ap.fonte
+  aplicarCores(ap.cores)
   return ap
 }
 

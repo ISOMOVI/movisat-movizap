@@ -294,6 +294,10 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
         p["estado"] = e.get("estado") or "aberto"
         p["motivo"] = e.get("motivo")
         p["substituido_por"] = e.get("substituido_por")
+        # 🆕 18/12 (item 30 b dele: filtro pela data da APROVAÇÃO no card da Movimentação): só o pedido
+        # que ESTÁ aprovado tem data de aprovação; desfeito ou devolvido depois não conta.
+        aprov = e.get("aprovado_em") if p["estado"] == "aprovado" else None
+        p["aprovado_data"] = _data_local(aprov) if aprov else None
     vivos = [p for p in todos if p["estado"] not in FORA_DA_SOMA]
     na_coluna = [p for p in todos if etapa_id and p["etapa_id"] == etapa_id and not p["desfecho"]]
     total_na_coluna = len(na_coluna)
@@ -315,6 +319,8 @@ def montar(solicitacoes: list[dict], *, fichas: dict, orcamentos: dict,
             "data": p["data"].strftime("%d/%m") if p["data"] else "",
             # 16/12: a data inteira, para o filtro "de/até" do card aberto do técnico.
             "data_iso": p["data"].isoformat() if p["data"] else None,
+            # 🆕 18/12: o dia da aprovação (no nosso fuso), para o filtro "da aprovação" da Movimentação.
+            "aprovado_iso": p["aprovado_data"].isoformat() if p.get("aprovado_data") else None,
             "nome": p["nome"], "os": p["os"], "orcamentos": p["orcamentos"],
             "valor_centavos": p["valor"], "valor": brl(p["valor"]),
             "detalhe": p["detalhe"], "estado": p["estado"], "motivo": p["motivo"],
@@ -557,8 +563,16 @@ def carregar() -> dict:
                 internos.add(n)
     estados = {}
     if _tem_tabela():
+        # 🆕 18/12: `aprovado_em` = a última vez que o pedido foi APROVADO (log); pedido aprovado antes de
+        # existir o log cai no `atualizado_em`, que é quando o estado atual foi gravado.
         estados = {e["solicitacao_id"]: e for e in banco.varios(
-            "SELECT solicitacao_id, estado, motivo, substituido_por FROM pagamento_pedido")}
+            """SELECT p.solicitacao_id, p.estado, p.motivo, p.substituido_por,
+                      COALESCE((SELECT max(l.em) FROM pagamento_pedido_log l
+                                 WHERE l.solicitacao_id = p.solicitacao_id
+                                   AND l.estado = 'aprovado'),
+                               CASE WHEN p.estado = 'aprovado' THEN p.atualizado_em END)
+                          AS aprovado_em
+                 FROM pagamento_pedido p""")}
     artefatos = _trazer_os_dos_pedidos(solicitacoes, estados, _artefatos_do_erp(), etapa_id())
     return {"solicitacoes": solicitacoes, "fichas": fichas, "orcamentos": orcamentos,
             "artefatos": artefatos, "internos": internos, "estados": estados}
@@ -595,7 +609,9 @@ def por_tecnico(hoje: dt.date | None = None) -> dict:
             resumo = {"id": p["id"], "tecnico": grupo.get("tecnico"),
                       "os": sorted(p["os"]), "estado": p["estado"],
                       "valor_centavos": p["valor_centavos"], "valor": p["valor"],
-                      "erp_centavos": p.get("erp_centavos")}
+                      "erp_centavos": p.get("erp_centavos"),
+                      # 🆕 18/12: os dias do pedido e da aprovação (ISO, nosso fuso), para o filtro do card.
+                      "pedido_iso": p.get("data_iso"), "aprovado_iso": p.get("aprovado_iso")}
             for numero in p["os"]:
                 por_os.setdefault(str(numero), []).append(resumo)
     for grupo in g["grupos"]:

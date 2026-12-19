@@ -9715,6 +9715,8 @@ dois casos: uma OS em *Serviço Agendado* e uma fora dela.
 
 ## `PNL_1.7` — Compras
 
+> 🆕 **18/12/2026 (migração 163), dele:** *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*. Compras deixou de ser item próprio do menu: é a terceira aba da tira do Financeiro (Financeiro · Serviço dos técnicos · Compras), com `aba_de: PNL_1.4` no registro e `painel_aba.painel = financeiro`. Rota, código, permissão, colunas, formulário e o "Registrar compra" não mudaram. Quem tem Compras e não tem o Financeiro continua com o item "Compras" no menu. O texto abaixo é o de 27/11 e descreve o painel próprio.
+
 🔵 Ele, 27/11: *"proponha um novo de compras, sem vinculo de OS somente por
 formularios"*, *"nao precisa propor colunas alem da primeira: nova
 solicitacoes"*, *"sera somente interno"*. E, ao perguntar para que serviria o

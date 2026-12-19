@@ -7,7 +7,7 @@ A regra mora em `movizap/mover_grupo.py`; a permissão é a do mover de um card
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, mover_grupo
+from . import auth, mover_grupo, visita_improdutiva
 from .operacao import DadoInvalido
 
 router = APIRouter()
@@ -47,5 +47,30 @@ def mover_em_grupo(dados: MoverGrupo,
     try:
         return mover_grupo.mover([c.model_dump() for c in dados.cards],
                                  dados.para_situacao, usuario.get("id"), dados.avisar)
+    except DadoInvalido as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# 🆕 18/12 — VISITA IMPRODUTIVA (lista dele de 17/12)
+# ---------------------------------------------------------------------------
+class VisitaImprodutiva(BaseModel):
+    numeros: list[int] = Field(..., min_length=1, max_length=200)
+    observacao: str = Field(default="", max_length=4000)
+    cliente: str = Field(default="", max_length=400)
+
+
+@router.post("/api/paineis/operacao/visita-improdutiva", status_code=201)
+def abrir_visita_improdutiva(dados: VisitaImprodutiva,
+                             usuario: dict = Depends(auth.requer_tela("PNL_1.1"))):
+    """Abre o card "Visita Improdutiva" na "Nova solicitação" do Financeiro.
+
+    ⚠️ `PNL_1.1`, e não a tela do Financeiro: quem aponta a visita improdutiva
+    é quem opera o quadro, e essa pessoa pode não ter o painel Financeiro.
+    🚨 Não escreve no Harmonit: a regra mora em `movizap/visita_improdutiva.py`.
+    """
+    try:
+        return visita_improdutiva.abrir(dados.numeros, dados.observacao,
+                                        dados.cliente, usuario)
     except DadoInvalido as e:
         raise HTTPException(status_code=422, detail=str(e))

@@ -57,9 +57,10 @@ def test_a_tabela_de_fundos_e_a_conta_do_contraste():
 
 
 def test_padrao_e_gravar(eu):
-    assert preferencia.aparencia(eu) == {"fundo": "navy", "letra": "branco", "fonte": "inter"}
+    # 🆕 18/12: a aparência traz também o perfil de cores (`cores`; nulo = o painel de sempre).
+    assert preferencia.aparencia(eu) == {"fundo": "navy", "letra": "branco", "fonte": "inter", "cores": None}
     assert preferencia.definir_aparencia(eu, "amarelo", "preto", "roboto")["ok"]
-    assert preferencia.aparencia(eu) == {"fundo": "amarelo", "letra": "preto", "fonte": "roboto"}
+    assert preferencia.aparencia(eu) == {"fundo": "amarelo", "letra": "preto", "fonte": "roboto", "cores": None}
 
 
 def test_recusa_o_que_esta_fora_da_lista_e_sem_contraste(eu):
@@ -86,7 +87,7 @@ def test_rota_e_sessao(eu):
         assert ruim.status_code == 422
         s = c.get("/api/sessao/eu", headers=cab)
     assert s.status_code == 200
-    assert s.json()["aparencia"] == {"fundo": "verde", "letra": "preto", "fonte": "arial"}
+    assert s.json()["aparencia"] == {"fundo": "verde", "letra": "preto", "fonte": "arial", "cores": None}
 
 
 def test_com_tema_aplicado_a_cor_nao_muda_e_a_fonte_muda(eu):

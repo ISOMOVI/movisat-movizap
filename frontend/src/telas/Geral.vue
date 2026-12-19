@@ -351,8 +351,9 @@ onMounted(carregar)
                       maxlength="4000"
                       placeholder="Ex.: Nosso expediente se encerrou. Retornamos amanhã às 8h."></textarea>
             <span class="campo__ajuda">
-              Vai ao cliente quando ele escreve e o atendente da conversa está
-              fora da jornada dele. No máximo uma vez a cada 12 h por conversa, e
+              Vai ao cliente que escreve numa conversa nova, ainda sem atendente,
+              quando ninguém da equipe está dentro da jornada. Conversa que já tem
+              atendente não recebe. No máximo uma vez a cada 12 h por conversa, e
               nunca em grupo. A conversa não é transferida.
             </span>
           </label>

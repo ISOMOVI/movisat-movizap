@@ -41,12 +41,15 @@ import BarraDeRolagem from '../componentes/BarraDeRolagem.vue'
 import CorpoDoCard from '../componentes/CorpoDoCard.vue'
 import RolagemDaBorda from '../componentes/RolagemDaBorda.vue'
 import MoverEmGrupo from '../componentes/MoverEmGrupo.vue'
+import VisitaImprodutiva from '../componentes/VisitaImprodutiva.vue'
 
 const router = useRouter()
 const route = useRoute()
 const quadro = ref(null)
 /* 🆕 10/12, dele: "Mover em grupo" (filtro por termo ou cliente, UM aviso). */
 const grupoAberto = ref(false)
+/* 🆕 18/12, dele (lista de 17/12): "Visita improdutiva", ao lado do "Mover em grupo". */
+const visitaAberta = ref(false)
 const todosOsCards = computed(() =>
   (quadro.value?.colunas || []).flatMap(c => c.cards || []))
 const carregando = ref(true)
@@ -1801,6 +1804,10 @@ onBeforeUnmount(() => {
                 @click="grupoAberto = true">
           Mover em grupo
         </button>
+        <button v-if="quadro?.pode_mover" class="botao botao--contorno" type="button"
+                data-e="visita-improdutiva" @click="visitaAberta = true">
+          Visita improdutiva
+        </button>
         <!-- 🆕 10/12, dele: "Atualizar" vira só o ícone; o nome fica no
              `aria-label` (leitor de tela) e no `title` (mouse). -->
         <button class="botao botao--contorno botao--icone" type="button"
@@ -2742,6 +2749,8 @@ onBeforeUnmount(() => {
     </template>
     <MoverEmGrupo v-if="grupoAberto" :colunas="quadro?.colunas || []" :cards="todosOsCards"
                   @fechar="grupoAberto = false" @movido="carregar" />
+    <VisitaImprodutiva v-if="visitaAberta" :cards="todosOsCards"
+                       @fechar="visitaAberta = false" />
   </div>
 </template>
 

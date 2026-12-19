@@ -315,9 +315,14 @@ CHAVE_APARENCIA = "aparencia"
 
 
 def aparencia(atendente_id: int | None) -> dict:
-    """A aparência gravada, ou o padrão. Valor estranho no banco vira padrão."""
+    """A aparência gravada, ou o padrão. Valor estranho no banco vira padrão.
+
+    🆕 18/12: traz também o PERFIL DE CORES (`cores`, ou `None` = o painel de
+    sempre). É por aqui que ele chega à sessão (`/api/eu` devolve esta função)
+    e vale no login, em qualquer máquina.
+    """
     if not atendente_id:
-        return dict(APARENCIA_PADRAO)
+        return {**APARENCIA_PADRAO, "cores": None}
     bruto = _ler(atendente_id, CHAVE_APARENCIA) or ""
     partes = dict(p.split("=", 1) for p in bruto.split(";") if "=" in p)
     fundo = partes.get("fundo") if partes.get("fundo") in FUNDOS_MENU else "navy"
@@ -325,7 +330,7 @@ def aparencia(atendente_id: int | None) -> dict:
     if letra != FUNDOS_MENU[fundo][1]:
         letra = FUNDOS_MENU[fundo][1]
     fonte = partes.get("fonte") if partes.get("fonte") in FONTES else "inter"
-    return {"fundo": fundo, "letra": letra, "fonte": fonte}
+    return {"fundo": fundo, "letra": letra, "fonte": fonte, "cores": cores_da_pessoa(atendente_id)}
 
 
 def definir_aparencia(atendente_id: int, fundo: str, letra: str, fonte: str) -> dict:
@@ -338,7 +343,54 @@ def definir_aparencia(atendente_id: int, fundo: str, letra: str, fonte: str) -> 
     if fonte not in FONTES:
         return {"ok": False, "motivo": "A fonte é Inter, Arial ou Roboto."}
     _gravar(atendente_id, CHAVE_APARENCIA, f"fundo={fundo};letra={letra};fonte={fonte}")
-    return {"ok": True, "aparencia": {"fundo": fundo, "letra": letra, "fonte": fonte}}
+    return {"ok": True, "aparencia": {"fundo": fundo, "letra": letra, "fonte": fonte,
+                                      "cores": cores_da_pessoa(atendente_id)}}
+
+
+# ============================================================================
+# 🆕 18/12 — O PERFIL DE CORES (menu, destaque e acabamento)
+# ============================================================================
+# Mockup de 18/12; a conta mora em `movizap/cores.py` (a mesma da tela,
+# `frontend/src/util/cores.js`). Guarda só o que a pessoa ESCOLHEU -- as duas
+# cores e o acabamento --; letra, item ativo e tom do destaque são calculados.
+# ⚠️ AUSÊNCIA DE LINHA = o painel de sempre (o perfil "Movisat"). Escolher o
+# Movisat APAGA a linha, em vez de gravar as cores dele: assim o padrão é
+# exatamente o de hoje, e não uma cópia calculada que poderia divergir.
+CHAVE_CORES = "cores"
+
+
+def cores_da_pessoa(atendente_id: int | None) -> dict | None:
+    from . import cores as conta_de_cores
+    if not atendente_id:
+        return None
+    bruto = _ler(atendente_id, CHAVE_CORES) or ""
+    partes = dict(p.split("=", 1) for p in bruto.split(";") if "=" in p)
+    return conta_de_cores.normalizar(partes) if partes else None
+
+
+def definir_cores(atendente_id: int, escolha: dict | None, fonte: str) -> dict:
+    """Grava o perfil (ou o apaga, com `None`) e a fonte.
+
+    🚨 A conta do contraste é refeita AQUI (`cores.validar`), e o que não
+    passa 4,5:1 é recusado sem gravar nada. ⚠️ A aparência antiga (fundo e
+    letra de 09/12) volta ao azul de sempre: com perfil gravado quem pinta o
+    menu é o perfil, e sem perfil o padrão tem de ser o de hoje.
+    """
+    from . import cores as conta_de_cores
+    if fonte not in FONTES:
+        return {"ok": False, "motivo": "A fonte é Inter, Arial ou Roboto."}
+    if escolha is not None:
+        r = conta_de_cores.validar(escolha)
+        if not r["ok"]:
+            return r
+        c = r["cores"]
+        _gravar(atendente_id, CHAVE_CORES,
+                f"menu={c['menu']};destaque={c['destaque']};acabamento={c['acabamento']}")
+    else:
+        banco.executar("DELETE FROM preferencia_atendente WHERE atendente_id = %s AND chave = %s",
+                       (atendente_id, CHAVE_CORES))
+    _gravar(atendente_id, CHAVE_APARENCIA, f"fundo=navy;letra=branco;fonte={fonte}")
+    return {"ok": True, "aparencia": aparencia(atendente_id)}
 
 
 # ============================================================================

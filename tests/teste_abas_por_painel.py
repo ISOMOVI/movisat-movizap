@@ -100,7 +100,10 @@ def teste_a_tira_so_existe_com_mais_de_uma_aba():
     # uma aba, e agora há duas. É consequência do pedido dele, não
     # defeito -- ele já havia dito em 06/11 que *"o financeiro tera suas
     # proprias abas, mas por agora so 1"*.
-    assert quantas["financeiro"] == 2
+    # 🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*):
+    # a terceira aba do Financeiro, e o painel 'compras' deixa de ter aba.
+    assert quantas["financeiro"] == 3
+    assert "compras" not in quantas
     assert quantas["contratual"] == 1
 
 
@@ -121,7 +124,7 @@ def teste_o_titulo_da_aba_vem_do_BANCO(monkeypatch):
     _sem_ponte(monkeypatch)
     q = paineis.quadro_da_aba("PNL_1.4")
     titulos = [a["titulo"] for a in q["abas"]]
-    assert titulos == ["Financeiro", "Serviço dos técnicos"]
+    assert titulos == ["Financeiro", "Serviço dos técnicos", "Compras"]   # 🆕 18/12: + Compras (163)
     do_banco = [a["titulo"] for a in todas_as_abas()
                 if a["painel"] == "financeiro"]
     assert titulos == do_banco
@@ -132,7 +135,7 @@ def teste_a_ordem_das_abas_e_a_do_banco(monkeypatch):
     primeiro, a de dentro depois."""
     _sem_ponte(monkeypatch)
     q = paineis.quadro_da_aba("PNL_1.4")
-    assert [a["codigo_tela"] for a in q["abas"]] == ["PNL_1.4", "PNL_1.6"]
+    assert [a["codigo_tela"] for a in q["abas"]] == ["PNL_1.4", "PNL_1.6", "PNL_1.7"]   # 🆕 18/12 (163)
 
 
 def teste_as_abas_do_pos_venda_nao_aparecem_em_painel_nenhum(monkeypatch):
@@ -171,9 +174,13 @@ def teste_as_abas_do_quadro_chegam_ao_menu_do_owner():
 def teste_pipeline_abas_filtra_pelo_painel():
     """A função que o `quadro_da_aba` usa, conferida direto -- para o defeito
     não poder voltar por baixo, numa refatoração que troque a chamada."""
-    for painel in ("financeiro", "contratual", "compras"):
+    for painel in ("financeiro", "contratual"):
         assert pipeline.abas(painel), painel
         for a in pipeline.abas(painel):
             assert a["painel"] == painel
+    # 🆕 18/12 (migração 163): Compras virou aba do Financeiro; o painel
+    # 'compras' não tem aba nenhuma, e a de Compras sai na lista do Financeiro.
+    assert pipeline.abas("compras") == []
+    assert "PNL_1.7" in [a["codigo_tela"] for a in pipeline.abas("financeiro")]
     # 🔵 15/12: painel eliminado não tem aba.
     assert pipeline.abas("pos_venda") == []

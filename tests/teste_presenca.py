@@ -701,37 +701,55 @@ class TestJornadaControlaEstado:
 # ------------------------------------------------------------ fim de expediente
 
 class TestFimDeExpediente:
-    def _preparar(self, monkeypatch, dono_com_jornada=True):
+    """🆕 18/12, dele: *"ligar ela para novas conversas, as que já estiverem com
+    dono, a mensagem de fora do expediente não aparece"*. A regra de 24/09 era a
+    inversa (só conversa com dono, pela jornada do dono)."""
+
+    def _preparar(self, monkeypatch, equipe_no_turno=False):
         config_falsa(monkeypatch, mensagem_ligada=True, mensagem_texto="Encerramos por hoje.")
         monkeypatch.setattr(operacao, "jornada_ativa", lambda: True)
-        dono = novo_atendente()
-        if dono_com_jornada:
-            # Um dia que não é hoje: agora, com certeza, fora da jornada.
-            hoje = (datetime.now(timezone(timedelta(hours=-3))).weekday() + 1) % 7
-            operacao.definir_jornada(dono, [{"dia_semana": (hoje + 3) % 7,
-                                             "inicio": "08:00", "fim": "18:00"}])
-        return dono
+        # ⚠️ Simulado: a equipe REAL do banco tem jornada, e o resultado não pode
+        # depender da hora em que a suíte roda.
+        monkeypatch.setattr(automacao, "equipe_em_expediente", lambda: equipe_no_turno)
 
     def test_desligada_nao_manda(self, monkeypatch, sem_enviar):
         config_falsa(monkeypatch)
-        cid = nova_conversa(novo_atendente())
+        cid = nova_conversa(None)
         assert automacao.fora_do_expediente(cid)["enviou"] is False
         assert sem_enviar == []
 
-    def test_fora_da_jornada_manda_uma_vez(self, monkeypatch, sem_enviar):
-        cid = nova_conversa(self._preparar(monkeypatch))
+    def test_conversa_nova_fora_do_expediente_recebe_uma_vez(self, monkeypatch, sem_enviar):
+        self._preparar(monkeypatch)
+        cid = nova_conversa(None)
         assert automacao.fora_do_expediente(cid)["enviou"] is True
         assert automacao.fora_do_expediente(cid) == {"enviou": False, "motivo": "ja avisada"}
         assert [m["texto"] for m in sem_enviar] == ["Encerramos por hoje."]
 
-    def test_conversa_sem_dono_nao_recebe(self, monkeypatch, sem_enviar):
+    def test_conversa_com_dono_nao_recebe(self, monkeypatch, sem_enviar):
         self._preparar(monkeypatch)
-        cid = nova_conversa(None)
-        assert automacao.fora_do_expediente(cid)["motivo"] == "sem dono"
+        cid = nova_conversa(novo_atendente())
+        assert automacao.fora_do_expediente(cid) == {"enviou": False, "motivo": "com dono"}
+        assert sem_enviar == []
 
-    def test_dono_sem_jornada_nao_recebe(self, monkeypatch, sem_enviar):
-        cid = nova_conversa(self._preparar(monkeypatch, dono_com_jornada=False))
-        assert automacao.fora_do_expediente(cid)["motivo"] == "dono sem jornada"
+    def test_conversa_nova_no_expediente_nao_recebe(self, monkeypatch, sem_enviar):
+        self._preparar(monkeypatch, equipe_no_turno=True)
+        cid = nova_conversa(None)
+        assert automacao.fora_do_expediente(cid)["motivo"] == "no expediente"
+        assert sem_enviar == []
+
+    def test_jornada_desligada_nao_manda(self, monkeypatch, sem_enviar):
+        self._preparar(monkeypatch)
+        monkeypatch.setattr(operacao, "jornada_ativa", lambda: False)
+        cid = nova_conversa(None)
+        assert automacao.fora_do_expediente(cid)["motivo"] == "jornada desligada"
+
+    def test_equipe_em_expediente_olha_o_turno_de_quem_tem_jornada(self, monkeypatch):
+        """A régua real: aberta se ALGUÉM ativo com jornada está no turno; sem
+        ninguém com jornada, conta como aberta (senão a mensagem sairia sempre)."""
+        monkeypatch.setattr(operacao, "em_jornada_agora", lambda ids: {ids[0]} if ids else set())
+        assert automacao.equipe_em_expediente() is True
+        monkeypatch.setattr(operacao, "em_jornada_agora", lambda ids: set())
+        assert automacao.equipe_em_expediente() is False
 
 
 # ------------------------------------------------------------ o fuso da jornada

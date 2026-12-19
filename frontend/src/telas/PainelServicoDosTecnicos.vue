@@ -161,6 +161,107 @@ function abrirCardDoTecnico(card, coluna) {
   colunaAberta.value = coluna.chave
 }
 
+/* ==========================================================================
+   🆕 18/12 — O "X" E O CLIQUE FORA EM TODO CARD ABERTO DESTA TELA (item 30 b dele:
+   *"'X' e clique fora em todos os cards abertos, perguntando se mantém as alterações"*).
+   ==========================================================================
+   Um caminho só para fechar: `pedirFechar(qual)`. Sem alteração por salvar, fecha direto. Com
+   alteração, pergunta *"Manter as alterações?"*: **Manter** fecha e GUARDA o que foi feito (a
+   marcação fica no card, como sempre ficou; a justificativa e o recibo digitados voltam quando o
+   diálogo reabrir); **Descartar** fecha e apaga; **Continuar editando** (ou clique fora da pergunta,
+   ou Esc) volta ao diálogo.
+   ⚠️ O que conta como alteração é o que se PERDE ao fechar: a justificativa digitada, os campos do
+   recibo, os artefatos marcados para preparar e as OS tiradas do preparo. Abrir, filtrar e olhar não
+   são alteração -- o filtro fica guardado por card, como sempre ficou. */
+const pedindoFechar = ref('')
+/* O que "Manter" guarda dos diálogos de formulário, por alvo: `dev:<artefato>`, `lote:<lote>`,
+   `rec:<artefato>`. Gravou de verdade (Remover, Excluir, Salvar), o rascunho daquele alvo sai. */
+const rascunhos = ref({})
+function guardarRascunho(chave, valor) { rascunhos.value = { ...rascunhos.value, [chave]: valor } }
+function tirarRascunho(chave) {
+  if (!(chave in rascunhos.value)) return
+  const r = { ...rascunhos.value }
+  delete r[chave]
+  rascunhos.value = r
+}
+
+function comprovanteMudou() {
+  const c = comprovando.value
+  if (!c) return false
+  const a = c.artefato || {}
+  const igual = (x, y) => String(x ?? '').trim() === String(y ?? '').trim()
+  return !(igual(c.arquivo, a.comprovante_arquivo) && igual(c.dispensa, a.comprovante_dispensa)
+           && igual(c.valor, a.valor_do_comprovante))
+}
+
+function temAlteracao(qual) {
+  if (qual === 'devolvendo' || qual === 'devolvendoLote') return !!justificativa.value.trim()
+  if (qual === 'comprovando') return comprovanteMudou()
+  if (qual === 'card') {
+    const c = cardAberto.value
+    if (!c || colunaAberta.value !== 'movimentacao') return false
+    /* O aviso do "Preparar" mora DENTRO do card: as OS tiradas dele contam como alteração do card. */
+    const aviso = avisoPreparar.value
+    const tirou = !!(aviso && aviso.card && aviso.card.tecnico_id === c.tecnico_id
+                     && (aviso.tirar || []).length)
+    return marcadosDo(c).length > 0 || tirou
+  }
+  return false
+}
+
+const FECHAR = {
+  card: () => fecharCardDoTecnico(),
+  conferindo: () => { conferindo.value = null },
+  devolvendo: () => { devolvendo.value = null },
+  devolvendoLote: () => { devolvendoLote.value = null },
+  comprovando: () => { comprovando.value = null },
+  previa: () => { previa.value = null },
+  osAberta: () => { osAberta.value = null },
+  dsArtefato: () => fecharDatascope(),
+}
+const DESCARTAR = {
+  card: () => {
+    if (cardAberto.value) limparMarcados(cardAberto.value)
+    avisoPreparar.value = null
+  },
+  devolvendo: () => { if (devolvendo.value) tirarRascunho('dev:' + devolvendo.value.id); justificativa.value = '' },
+  devolvendoLote: () => { if (devolvendoLote.value) tirarRascunho('lote:' + devolvendoLote.value.lote_id); justificativa.value = '' },
+  comprovando: () => { if (comprovando.value) tirarRascunho('rec:' + comprovando.value.artefato.id) },
+}
+/* ⚠️ A marcação do card não precisa de rascunho: ela mora em `marcados`, por técnico, e já ficava
+   guardada ao fechar desde 19/11. */
+const MANTER = {
+  devolvendo: () => { if (devolvendo.value) guardarRascunho('dev:' + devolvendo.value.id, justificativa.value) },
+  devolvendoLote: () => {
+    if (devolvendoLote.value) guardarRascunho('lote:' + devolvendoLote.value.lote_id, justificativa.value)
+  },
+  comprovando: () => {
+    const c = comprovando.value
+    if (c) guardarRascunho('rec:' + c.artefato.id, { arquivo: c.arquivo, valor: c.valor, dispensa: c.dispensa })
+  },
+}
+
+function pedirFechar(qual) {
+  if (temAlteracao(qual)) { pedindoFechar.value = qual; return }
+  FECHAR[qual]()
+}
+/* "Continuar editando": volta ao diálogo, nada muda. */
+function continuarEditando() {
+  pedindoFechar.value = ''
+}
+function manterAlteracoes() {
+  const qual = pedindoFechar.value
+  pedindoFechar.value = ''
+  if (MANTER[qual]) MANTER[qual]()
+  if (FECHAR[qual]) FECHAR[qual]()
+}
+function descartarAlteracoes() {
+  const qual = pedindoFechar.value
+  pedindoFechar.value = ''
+  if (DESCARTAR[qual]) DESCARTAR[qual]()
+  if (FECHAR[qual]) FECHAR[qual]()
+}
+
 function fecharCardDoTecnico() {
   cardAberto.value = null
   colunaAberta.value = ''
@@ -482,7 +583,21 @@ function dataCurta(bruto) {
    constante; quem cria a entrada é o GESTO (`definirFiltro`, `alternar`).
    ⚠️ `Object.freeze` para que ninguém escreva no vazio por engano e o
    compartilhe entre todos os cards. */
-const FILTRO_VAZIO = Object.freeze({ de: '', ate: '' })
+/* 🆕 18/12 (item 30 b dele: *"mais 2 filtros de data (do pedido e da aprovação), um por vez"*):
+   `por` diz QUAL data o de/até filtra. Um par de datas só, e um seletor: os três juntos seriam três
+   pares de campos na caixa, e ele pediu um por vez. O padrão continua sendo a data do SERVIÇO. */
+const FILTRO_VAZIO = Object.freeze({ de: '', ate: '', por: 'servico' })
+const FILTRO_POR = {
+  servico: 'Data do serviço',
+  pedido: 'Data do pedido',
+  aprovacao: 'Data da aprovação',
+}
+/* O que o selo do card fechado diz, por data escolhida. */
+const FILTRADO_POR = {
+  servico: 'filtrado pela data do serviço',
+  pedido: 'filtrado pela data do pedido',
+  aprovacao: 'filtrado pela data da aprovação',
+}
 const MARCADOS_VAZIO = Object.freeze([])
 
 function filtroDo(card) {
@@ -497,8 +612,28 @@ function definirFiltro(card, campo, valor) {
 }
 
 function limparFiltro(card) {
+  /* ⚠️ Limpar tira o PERÍODO e mantém a data escolhida: quem filtrou pela aprovação quer trocar o
+     período, não voltar ao serviço. */
   filtros.value = { ...filtros.value,
-                    [card.tecnico_id || 0]: { de: '', ate: '' } }
+                    [card.tecnico_id || 0]: { de: '', ate: '', por: filtroDo(card).por || 'servico' } }
+}
+
+function filtroAtivo(card) {
+  const f = filtroDo(card)
+  return !!(f.de || f.ate)
+}
+
+/* 🆕 18/12: as datas que o artefato tem para a data escolhida. A do serviço é a da OS; a do pedido e
+   a da aprovação vêm dos pedidos que cobrem aquela OS (`por_os`, do servidor) -- uma OS pode estar em
+   mais de um pedido, e basta um dentro do período. */
+function datasDoArtefato(artefato, por) {
+  if (por === 'pedido' || por === 'aprovacao') {
+    const campo = por === 'pedido' ? 'pedido_iso' : 'aprovado_iso'
+    const pedidos = (pedidosPorOs.value || {})[String(artefato.numero_os)] || []
+    return pedidos.map((x) => isoDaData(x[campo])).filter(Boolean)
+  }
+  const iso = isoDaData(artefato.data_os)
+  return iso ? [iso] : []
 }
 
 /* 🚨 19/11, DEFEITO ACHADO POR ELE USANDO A TELA: *"ao usa o filtro de data na
@@ -522,14 +657,13 @@ function dentroDoFiltro(card, artefato) {
   const de = limiteValido(f.de) ? f.de : ''
   const ate = limiteValido(f.ate) ? f.ate : ''
   if (!de && !ate) return true
-  const iso = isoDaData(artefato.data_os)
+  const datas = datasDoArtefato(artefato, f.por || 'servico')
   /* ⚠️ ARTEFATO SEM DATA FICA DE FORA de um filtro de período, e isso é
      deliberado: ele não está "dentro", e deixá-lo passar faria o total do
-     período somar um serviço que ninguém sabe de quando é. */
-  if (!iso) return false
-  if (de && iso < de) return false
-  if (ate && iso > ate) return false
-  return true
+     período somar um serviço que ninguém sabe de quando é.
+     🆕 18/12: vale também para o pedido e a aprovação -- OS sem pedido (ou com
+     pedido ainda não aprovado) fica de fora do filtro "da aprovação". */
+  return datas.some((iso) => (!de || iso >= de) && (!ate || iso <= ate))
 }
 
 /* ----------------------------------------------------------- busca e ordem */
@@ -905,7 +1039,7 @@ async function ciente(linha) {
 
 function pedirDevolucao(linha) {
   devolvendo.value = linha
-  justificativa.value = ''
+  justificativa.value = rascunhos.value['dev:' + linha.id] || ''
 }
 
 /* 🔵 Tarefa 2.4: *"Excluir o card inteiro devolvendo tudo à coluna 1, com
@@ -917,7 +1051,7 @@ const devolvendoLote = ref(null)
 
 function pedirExclusaoDoCard(card) {
   devolvendoLote.value = card
-  justificativa.value = ''
+  justificativa.value = rascunhos.value['lote:' + card.lote_id] || ''
 }
 
 /* 🔵 Tarefa 2.5: *"Reabrir na coluna 5 e gerar o arquivo de novo"*.
@@ -942,6 +1076,7 @@ async function devolverLote() {
     lote_id: alvo.lote_id, justificativa: justificativa.value,
   })
   if (r) {
+    tirarRascunho('lote:' + alvo.lote_id)
     devolvendoLote.value = null
     /* ⚠️ Fecha o card aberto: ele acabou de ficar sem item nenhum, e deixá-lo
        aberto mostraria uma lista vazia sem dizer por quê. */
@@ -960,6 +1095,7 @@ async function devolver() {
     artefato_id: alvo.id, justificativa: justificativa.value,
   })
   if (r) {
+    tirarRascunho('dev:' + alvo.id)
     devolvendo.value = null
     conferindo.value = null
     aviso.value = `OS ${alvo.numero_os} voltou para a Movimentação.`
@@ -1030,6 +1166,8 @@ function abrirComprovante(artefato) {
     /* O que o quadro já sabe do arquivo (nome e tamanho), para o link de
        download aparecer sem uma segunda consulta. */
     anexo: artefato.comprovante_anexo || null,
+    /* 🆕 18/12: o que "Manter" guardou ao fechar sem salvar volta aqui. */
+    ...(rascunhos.value['rec:' + artefato.id] || {}),
   }
   erroDoAnexo.value = ''
 }
@@ -1115,6 +1253,7 @@ async function salvarComprovante() {
     dispensa: String(c.dispensa || '').trim() || null,
   })
   if (r) {
+    tirarRascunho('rec:' + c.artefato.id)
     comprovando.value = null
     const s = SEMAFORO[r.semaforo]
     aviso.value = `OS ${c.artefato.numero_os}: recibo registrado`
@@ -1276,14 +1415,18 @@ function alternarColuna(coluna) {
    estava fazendo embaixo. */
 function aoTeclar(evento) {
   if (evento.key !== 'Escape') return
-  if (devolvendo.value) { devolvendo.value = null; return }
-  if (comprovando.value) { comprovando.value = null; return }
-  if (previa.value) { previa.value = null; return }
-  if (osAberta.value) { osAberta.value = null; return }
-  if (conferindo.value) { conferindo.value = null; return }
+  /* 🆕 18/12: com a pergunta aberta, o Esc é "Continuar editando" -- não fecha nem apaga. E o Esc passa
+     pelo mesmo `pedirFechar` do "X" e do clique fora: três portas, uma regra. */
+  if (pedindoFechar.value) { continuarEditando(); return }
+  if (devolvendo.value) { pedirFechar('devolvendo'); return }
+  if (devolvendoLote.value) { pedirFechar('devolvendoLote'); return }
+  if (comprovando.value) { pedirFechar('comprovando'); return }
+  if (previa.value) { pedirFechar('previa'); return }
+  if (osAberta.value) { pedirFechar('osAberta'); return }
+  if (conferindo.value) { pedirFechar('conferindo'); return }
   /* ⚠️ O card aberto é o de BAIXO da pilha: os cinco modais acima nascem de
      dentro dele, e fechá-lo primeiro tiraria o chão deles. */
-  if (cardAberto.value) fecharCardDoTecnico()
+  if (cardAberto.value) pedirFechar('card')
 }
 
 onMounted(() => {
@@ -1558,10 +1701,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                     </span>
                     <!-- ⚠️ O filtro ATIVO é dito no card fechado, senão a
                          contagem "4 de 39" pareceria perda de dado. -->
-                    <span v-if="filtroDo(card).de || filtroDo(card).ate"
+                    <span v-if="filtroAtivo(card)"
                           class="selo card__filtrado">
                       <i class="bi bi-funnel-fill" aria-hidden="true"></i>
-                      filtrado por data
+                      {{ FILTRADO_POR[filtroDo(card).por || 'servico'] }}
                     </span>
                     <!-- 🚨 A trava dos SEM TÉCNICO fica no card FECHADO: ela é
                          o motivo de o dinheiro estar parado. -->
@@ -1642,12 +1785,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          empilhar por cima sem depender de `z-index` -- é a mesma régua de
          empilhamento que a conferência de CSS publicado já guarda. -->
     <div v-if="cardAberto" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('card')"
          :aria-label="'Card de ' + (cardAberto.tecnico_nome || 'técnico')">
       <!-- 🆕 10/12 (mockup aprovado): a caixa LARGA desta aba. 📏 Medido no ar:
            a `.modal__caixa` da casa (`max-width: 420px`) vencia o
            `min(760px, 92vw)` daqui — 420 px e 3.271 px de rolagem. Classe
            própria, para os outros diálogos continuarem como estão. -->
       <div class="modal__caixa modal__caixa--tecnicos">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('card')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h3 class="modal__titulo">
           {{ cardAberto.tecnico_nome || 'técnico ' + cardAberto.tecnico_id }}
           <span v-if="colunaAberta !== 'movimentacao'" class="apagado">
@@ -1702,8 +1848,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                e é a do SERVIÇO, não a do card. -->
           <div class="acoes">
             <div class="acoes__grupo">
-              <p class="acoes__titulo">Filtrar pela data do serviço</p>
+              <!-- 🆕 18/12 (item 30 b dele): QUAL data o período filtra -- do serviço (o padrão), do
+                   pedido ou da aprovação --, um por vez. O mesmo quadro e os mesmos campos de antes. -->
+              <p class="acoes__titulo">Filtrar por data</p>
               <div class="card__filtro">
+                <label class="campo__rotulo campo__rotulo--lado">
+                  pela
+                  <select class="campo" data-e="filtro-por"
+                          :value="filtroDo(cardAberto).por || 'servico'"
+                          @change="definirFiltro(cardAberto, 'por', $event.target.value)">
+                    <option v-for="(rot, chave) in FILTRO_POR" :key="chave" :value="chave">{{ rot }}</option>
+                  </select>
+                </label>
                 <label class="campo__rotulo campo__rotulo--lado">
                   de
                   <input class="campo" type="date"
@@ -1716,13 +1872,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                          :value="filtroDo(cardAberto).ate"
                          @change="definirFiltro(cardAberto, 'ate', $event.target.value)" />
                 </label>
-                <button v-if="filtroDo(cardAberto).de || filtroDo(cardAberto).ate"
+                <button v-if="filtroAtivo(cardAberto)"
                         class="botao botao--contorno" type="button"
                         @click="limparFiltro(cardAberto)">
                   <i class="bi bi-x-lg" aria-hidden="true"></i>
                   Limpar o filtro
                 </button>
               </div>
+              <!-- ⚠️ Com o período ativo, a caixa DIZ quanto ficou de fora e por qual data: contagem
+                   que cai sem explicação é a tela mentindo por omissão (M12). -->
+              <p v-if="filtroAtivo(cardAberto)" class="nota pequeno card__filtro-conta" data-e="filtro-conta">
+                {{ artefatosVisiveis(cardAberto).length }} de {{ (cardAberto.artefatos || []).length }}
+                no período, pela {{ (FILTRO_POR[filtroDo(cardAberto).por || 'servico'] || '').toLowerCase() }}.
+                <template v-if="(filtroDo(cardAberto).por || 'servico') !== 'servico'">
+                  OS sem {{ filtroDo(cardAberto).por === 'pedido' ? 'pedido' : 'pedido aprovado' }} fica de fora.
+                </template>
+              </p>
             </div>
           </div>
 
@@ -1999,7 +2164,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                     </span>
                     <div class="modal__acoes">
                       <button class="botao botao--contorno" type="button"
-                              @click="fecharCardDoTecnico">Fechar</button>
+                              @click="pedirFechar('card')">Fechar</button>
                     </div>
                   </div>
         </template>
@@ -2262,7 +2427,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
                     </span>
                     <div class="modal__acoes">
                       <button class="botao botao--contorno" type="button"
-                              @click="fecharCardDoTecnico">Fechar</button>
+                              @click="pedirFechar('card')">Fechar</button>
                     </div>
                   </div>
         </template>
@@ -2270,8 +2435,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     </div>
     <!-- 🔵 O MODAL DE CONFERIR, da coluna 2: *"exibir para o operador
          confirmar 1 a 1 na tela modal que abrir"*. -->
-    <div v-if="conferindo" class="modal" role="dialog" aria-modal="true">
+    <div v-if="conferindo" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('conferindo')">
       <div class="modal__caixa">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('conferindo')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>Conferir a situação, uma a uma</h2>
         <ul class="conferencia">
           <li v-for="l in conferindo.linhas" :key="l.id">
@@ -2314,8 +2482,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     </div>
 
     <!-- 🔵 *"abrindo um campo de justificativa com campo de texto pequeno"*. -->
-    <div v-if="devolvendo" class="modal" role="dialog" aria-modal="true">
+    <div v-if="devolvendo" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('devolvendo')">
       <div class="modal__caixa modal__caixa--curta">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('devolvendo')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>Por que está removendo?</h2>
         <p class="nota pequeno">
           A OS {{ devolvendo.numero_os }} volta para a Movimentação em laranja,
@@ -2350,8 +2521,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     </div>
 
     <!-- 🔵 Tarefa 2.4: a justificativa ÚNICA do card inteiro. -->
-    <div v-if="devolvendoLote" class="modal" role="dialog" aria-modal="true">
+    <div v-if="devolvendoLote" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('devolvendoLote')">
       <div class="modal__caixa modal__caixa--curta">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('devolvendoLote')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>Excluir o card inteiro?</h2>
         <p class="nota pequeno">
           Todos os itens deste lote voltam para a Movimentação em laranja, com
@@ -2384,8 +2558,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     <!-- 🔵 19/11 — O COMPROVANTE: *"haverá campo para que em cada 1 dos
          artefatos de pagamento seja inserido anexo que comprove o pagamento.
          Após o envio do anexo, abre o campo que pede o valor"*. -->
-    <div v-if="comprovando" class="modal" role="dialog" aria-modal="true">
+    <div v-if="comprovando" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('comprovando')">
       <div class="modal__caixa modal__caixa--curta">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('comprovando')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>Recibo da OS {{ comprovando.artefato.numero_os }}</h2>
         <p class="nota pequeno">
           A pagar {{ moeda(valorDe(comprovando.artefato)) }} —
@@ -2488,8 +2665,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     <!-- 🔵 19/11 — A PRÉVIA: *"dentro deles um resumo dos artefatos que vão
          para pagamento"*. 🚨 E é onde as colunas em branco do Procfy são
          ditas ANTES de alguém baixar o arquivo. -->
-    <div v-if="previa" class="modal" role="dialog" aria-modal="true">
+    <div v-if="previa" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('previa')">
       <div class="modal__caixa">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('previa')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>O que vai para o Procfy — {{ previa.tecnico }}</h2>
         <p class="nota pequeno">
           {{ previa.artefatos }} artefato(s) &middot;
@@ -2533,8 +2713,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
     </div>
 
     <!-- 🔵 19/11 — A OS NO HARMONIT, os quatro temas da Operação. -->
-    <div v-if="osAberta" class="modal" role="dialog" aria-modal="true">
+    <div v-if="osAberta" class="modal" role="dialog" aria-modal="true"
+         @click.self="pedirFechar('osAberta')">
       <div class="modal__caixa">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('osAberta')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>OS {{ osAberta.artefato.numero_os }} no Harmonit</h2>
 
         <p v-if="osAberta.lendo" class="nota pequeno">
@@ -2590,8 +2773,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
          dispara os webhooks do DataScope e manda PUSH para o tecnico que
          enviou a resposta. Confirmar sem saber disso seria a tela escondendo a
          consequencia. -->
-    <div v-if="dsArtefato" class="modal" @click.self="fecharDatascope">
+    <div v-if="dsArtefato" class="modal" @click.self="pedirFechar('dsArtefato')">
       <section class="modal__caixa modal__caixa--curta">
+        <button class="fechar-canto" type="button" aria-label="Fechar" title="Fechar"
+                @click="pedirFechar('dsArtefato')"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         <h2>Corrigir a situação no DataScope</h2>
         <p>
           A OS <strong>{{ dsArtefato.numero_os }}</strong> passa para
@@ -2637,10 +2822,47 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
         </div>
       </section>
     </div>
+
+    <!-- 🆕 18/12 (item 30 b dele): *"perguntando se mantém as alterações"*. O ÚLTIMO diálogo da tela,
+         para empilhar sobre qualquer outro pela ordem do DOM, sem `z-index` (a régua da conferência de
+         CSS). Manter fecha guardando; Descartar fecha apagando; Continuar editando volta. -->
+    <div v-if="pedindoFechar" class="modal" role="alertdialog" aria-modal="true"
+         aria-labelledby="fechar-pergunta" data-e="manter-alteracoes"
+         @click.self="continuarEditando">
+      <div class="modal__caixa modal__caixa--curta">
+        <h2 id="fechar-pergunta" class="modal__titulo">Manter as alterações?</h2>
+        <p class="modal__texto">
+          Há alterações que ainda não foram salvas. Manter fecha e guarda o que foi feito; Descartar
+          fecha e apaga.
+        </p>
+        <div class="modal__acoes">
+          <button class="botao botao--fantasma" type="button" @click="continuarEditando">Continuar editando</button>
+          <button class="botao botao--contorno" type="button" @click="descartarAlteracoes">Descartar</button>
+          <button class="botao" type="button" @click="manterAlteracoes">Manter</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
+/* 🆕 18/12 (item 30 b): o "X" no canto de cima de cada diálogo desta tela. ⚠️ Classe PRÓPRIA: a
+   `.modal__fechar` da Operação e do card dos painéis é `scoped` lá, e copiar o nome daria um botão
+   sem estilo (a armadilha da `.pilula`). O título ganha folga à direita para o X não cobrir o
+   histórico. */
+.modal__caixa { position: relative; }
+.fechar-canto {
+  position: absolute; top: var(--e-2); right: var(--e-2);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--altura-toque); min-height: var(--altura-toque);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-sm);
+  background: var(--superficie); color: var(--texto); cursor: pointer;
+}
+.fechar-canto:hover { background: var(--superficie-2); }
+.modal__caixa > h2, .modal__caixa > h3, .modal__caixa > header {
+  padding-right: calc(var(--altura-toque) + var(--e-2));
+}
+.card__filtro-conta { margin: var(--e-1) 0 0; }
 /* 🚨 QUATRO VARIÁVEIS QUE NÃO EXISTEM, E QUE ESTE ARQUIVO USAVA ATÉ 19/11.
    📏 Medido: `--sucesso`, `--perigo`, `--r-2` e `--r-3` não estão definidos em
    `estilo/*.css` nem em lugar nenhum do frontend. Declaração com `var()` que
@@ -2923,6 +3145,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
   align-items: center; flex-wrap: wrap;
 }
 .card__filtro input { font-size: var(--txt-campo); }
+/* 🆕 18/12: o seletor "pela" com a mesma letra dos campos de data (16px: abaixo disso o iOS dá zoom). */
+.card__filtro select { font-size: var(--txt-campo); }
 .card__trava {
   margin: 0; font-size: var(--txt-xs); color: var(--texto-fraco);
   display: flex; gap: var(--e-1);

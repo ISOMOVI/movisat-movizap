@@ -26,6 +26,8 @@ import { computed, onMounted, ref } from 'vue'
 
 import { api, ErroDeApi } from '../api/cliente.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+/* 🆕 18/12 (item 30 e): o checklist do Financeiro por tipo de card mora nesta aba. */
+import ChecklistFinanceiroConfig from '../componentes/ChecklistFinanceiroConfig.vue'
 
 const etapas = ref([])
 const carregando = ref(true)
@@ -242,6 +244,8 @@ onMounted(carregar)
         </div>
       </li>
     </ul>
+
+    <ChecklistFinanceiroConfig v-if="!carregando" />
   </section>
 </template>
 

@@ -111,11 +111,14 @@ def test_as_duas_colunas_existem_nos_TRES_paineis():
     ⚠️ Lista nominal e não varredura: `for aba in todas` acharia Treinamentos e
     Pós-venda e passaria a exigir delas o que ele não pediu.
     """
-    for painel in ("compras", "financeiro", "contratual"):
+    # 🆕 18/12 (migração 163): Compras virou aba do Financeiro, e "por
+    # painel" juntaria as finais das abas. A lista nominal passa a ser POR ABA:
+    # Compras (PNL_1.7), Financeiro (PNL_1.4) e Contratual (PNL_1.5).
+    for painel in ("PNL_1.7", "PNL_1.4", "PNL_1.5"):
         titulos = {r["titulo"] for r in banco.varios(
             """SELECT e.titulo FROM pipeline_etapa e
                  JOIN painel_aba a ON a.id = e.aba_id
-                WHERE a.painel = %s AND e.ativo AND e.final""", (painel,))}
+                WHERE a.codigo_tela = %s AND e.ativo AND e.final""", (painel,))}
         faltam = {"Atendimento feito", "Não atendido"} - titulos
         assert not faltam, "%s nao tem %r (tem %r)" % (painel, faltam, titulos)
 
@@ -255,14 +258,14 @@ def test_reabrir_devolve_o_card_para_onde_ele_estava(card_em):
     Sem desandar, reabrir deixaria o card **aberto dentro da coluna de
     concluído** — e a resposta sai do dado (`pipeline_passagem`), não de palpite.
     """
-    c = card_em("PNL_1.4", "Aguardando Datascope")
+    c = card_em("PNL_1.4", "Aguardando Datascope + Oficina")
     pipeline.finalizar(c["id"], "resolvido", atendente_id=None)
     assert _onde(c["id"])["titulo"] == "Atendimento feito"
 
     r = pipeline.reabrir(c["id"], atendente_id=None)
-    assert r["voltou_para"]["titulo"] == "Aguardando Datascope"
+    assert r["voltou_para"]["titulo"] == "Aguardando Datascope + Oficina"
     d = _onde(c["id"])
-    assert d["titulo"] == "Aguardando Datascope"
+    assert d["titulo"] == "Aguardando Datascope + Oficina"
     assert d["desfecho"] is None
 
 

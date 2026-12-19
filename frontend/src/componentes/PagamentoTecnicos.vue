@@ -105,6 +105,32 @@ function abrir(grupo, soVer = false) {
 function fechar() {
   aberto.value = null
   motivoDe.value = null
+  perguntandoFechar.value = false
+}
+/* 🆕 18/12 (item 30 b dele: *"'X' e clique fora em todos os cards abertos, perguntando se mantém as
+   alterações"*). O que se perde ao fechar este card é o MOTIVO já digitado (devolver, descartar ou
+   aprovar com justificativa). Sem ele, fecha direto; com ele, pergunta: Manter fecha e GUARDA o motivo
+   (ele volta quando a mesma ação for pedida de novo naquele pedido), Descartar fecha e apaga,
+   Continuar editando volta ao card. */
+const perguntandoFechar = ref(false)
+const rascunhos = ref({})            // `${pedido}:${estado}` -> texto
+function pedirFechar() {
+  if (motivoDe.value && String(motivoDe.value.texto || '').trim()) { perguntandoFechar.value = true; return }
+  fechar()
+}
+function manterEFechar() {
+  const m = motivoDe.value
+  if (m) rascunhos.value = { ...rascunhos.value, [`${m.id}:${m.estado}`]: m.texto }
+  fechar()
+}
+function descartarEFechar() {
+  const m = motivoDe.value
+  if (m) {
+    const r = { ...rascunhos.value }
+    delete r[`${m.id}:${m.estado}`]
+    rascunhos.value = r
+  }
+  fechar()
 }
 
 async function agir(caminho, corpo, frase) {
@@ -128,12 +154,16 @@ async function agir(caminho, corpo, frase) {
 
 function aprovar(p) { return agir(`/pedido/${p.id}/estado`, { estado: 'aprovado' }, `#${p.id} aprovado.`) }
 function desfazer(p) { return agir(`/pedido/${p.id}/estado`, { estado: 'aberto' }, `#${p.id} voltou a aberto.`) }
-function pedirMotivo(p, estado) { motivoDe.value = { id: p.id, estado, texto: '' } }
+function pedirMotivo(p, estado) { motivoDe.value = { id: p.id, estado, texto: rascunhos.value[`${p.id}:${estado}`] || '' } }
 function confirmarMotivo() {
   const m = motivoDe.value
   /* 16/12: `aprovado` passa por aqui quando o pedido tem divergência -- a justificativa é obrigatória. */
   const frase = m.estado === 'descartado' ? `#${m.id} descartado.`
     : m.estado === 'aprovado' ? `#${m.id} aprovado com justificativa.` : `#${m.id} devolvido ao técnico.`
+  /* 🆕 18/12: o rascunho guardado por "Manter" sai quando o motivo é de fato enviado. */
+  const r = { ...rascunhos.value }
+  delete r[`${m.id}:${m.estado}`]
+  rascunhos.value = r
   return agir(`/pedido/${m.id}/estado`, { estado: m.estado, motivo: m.texto }, frase)
 }
 function substituir(p, anteriorId) {
@@ -238,7 +268,7 @@ defineExpose({ carregar })
     </template>
 
     <Teleport to="body">
-      <div v-if="aberto" class="pgt__fundo" @click.self="fechar">
+      <div v-if="aberto" class="pgt__fundo" @click.self="pedirFechar">
         <div class="pgt__modal" role="dialog" aria-modal="true"
              :aria-label="somenteVer ? 'Sem técnico identificado' : `Pagamento de ${aberto.tecnico}`">
           <div class="pgt__cabeca">
@@ -252,7 +282,11 @@ defineExpose({ carregar })
             <!-- 🆕 16/12, dele: o histórico de alterações dos pedidos DESTE técnico, ao lado do Fechar. -->
             <div class="pgt__cabeca-acoes">
               <HistoricoDoPainel v-if="!somenteVer" codigo="PNL_1.6" :pedidos="aberto.pedidos.map((p) => p.id)" :nome="aberto.tecnico" />
-              <button class="botao botao--contorno" type="button" @click="fechar">Fechar</button>
+              <button class="botao botao--contorno" type="button" @click="pedirFechar">Fechar</button>
+              <!-- 🆕 18/12: o "X" no canto, pelo mesmo caminho do Fechar e do clique fora. -->
+              <button class="pgt__x" type="button" aria-label="Fechar" title="Fechar" @click="pedirFechar">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+              </button>
             </div>
           </div>
 
@@ -406,6 +440,20 @@ defineExpose({ carregar })
           </div>
         </div>
       </div>
+      <!-- 🆕 18/12: a pergunta, DEPOIS do card no DOM para empilhar sobre ele sem `z-index`. -->
+      <div v-if="aberto && perguntandoFechar" class="pgt__fundo pgt__fundo--pergunta"
+           data-e="manter-alteracoes" @click.self="perguntandoFechar = false">
+        <div class="pgt__modal pgt__modal--curto" role="alertdialog" aria-modal="true"
+             aria-labelledby="pgt-fechar-pergunta">
+          <h2 id="pgt-fechar-pergunta" class="pgt__titulo">Manter as alterações?</h2>
+          <p class="pgt__sub">O motivo digitado ainda não foi confirmado. Manter fecha e guarda o motivo; Descartar fecha e apaga.</p>
+          <div class="pgt__cabeca-acoes">
+            <button class="botao botao--fantasma" type="button" @click="perguntandoFechar = false">Continuar editando</button>
+            <button class="botao botao--contorno" type="button" @click="descartarEFechar">Descartar</button>
+            <button class="botao" type="button" @click="manterEFechar">Manter</button>
+          </div>
+        </div>
+      </div>
     </Teleport>
   </div>
 </template>
@@ -440,6 +488,14 @@ defineExpose({ carregar })
 .campo__rotulo--lado .campo { width: auto; }
 .pgt__nota { margin: var(--e-2) 0 0; font-size: var(--txt-xs); color: var(--texto-fraco); }
 .pgt__cabeca-acoes { display: flex; align-items: center; gap: var(--e-1); flex: none; }
+/* 🆕 18/12: o "X" do card aberto e a caixa curta da pergunta. */
+.pgt__x { display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--altura-toque); min-height: var(--altura-toque);
+  border: var(--borda-fina) solid var(--borda); border-radius: var(--r-sm);
+  background: var(--superficie); color: var(--texto); cursor: pointer; }
+.pgt__x:hover { background: var(--superficie-2); }
+.pgt__fundo--pergunta { align-items: center; }
+.pgt__modal--curto { max-width: 420px; }
 .pgt__encerrados { margin-top: var(--e-3); font-size: var(--txt-sm); color: var(--texto-fraco); }
 .pgt__encerrados summary { cursor: pointer; font-weight: var(--peso-forte); }
 .pgt__encerrados ul { margin: var(--e-2) 0 0; padding-left: var(--e-4); }

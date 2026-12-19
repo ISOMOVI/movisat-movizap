@@ -5478,7 +5478,28 @@ def foto_do_atendente(atendente_id: int,
     caminho = pathlib.Path(linha["foto"])
     if not caminho.exists():
         raise HTTPException(status_code=404, detail="Arquivo não está no disco.")
-    return FileResponse(caminho)
+    # 🆕 18/12: a URL é a mesma quando a pessoa TROCA a foto. Sem `no-cache` o navegador devolvia
+    # a anterior do cache por horas (frescor heurístico do Last-Modified); com ele, confere o ETag.
+    return FileResponse(caminho, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/fotos/atendentes")
+def versoes_das_fotos(usuario: dict = Depends(auth.get_usuario)):
+    """🆕 18/12, dele: *"alterou, muda tudo"*. A VERSÃO da foto de cada atendente (o instante,
+    em ms, em que o arquivo foi gravado); quem não tem foto não aparece. As telas releem isto a
+    cada 60 s (`frontend/src/util/fotos.js`) e buscam de novo só a foto que mudou.
+
+    ⚠️ Fora de `/api/atendentes/...` de propósito: `GET /api/atendentes/{atendente_id}` vem
+    antes no registro e tomaria "fotos" por id (422). Sem `requer_tela`, como a própria foto:
+    ela existe para ser vista pelos colegas.
+    """
+    versoes = {}
+    for l in banco.varios("SELECT id, foto FROM atendente WHERE foto IS NOT NULL"):
+        try:
+            versoes[str(l["id"])] = pathlib.Path(l["foto"]).stat().st_mtime_ns // 1_000_000
+        except OSError:
+            pass
+    return {"versoes": versoes}
 
 
 @app.get("/api/config/jornada")
@@ -9381,6 +9402,10 @@ from .rotas_operacao_1012 import router as _rotas_operacao_1012  # noqa: E402
 from .rotas_resumos_1012 import router as _rotas_resumos_1012  # noqa: E402
 from .rotas_catalogo_1012 import router as _rotas_catalogo_1012  # noqa: E402
 from .rotas_grupo_1012 import router as _rotas_grupo_1012  # noqa: E402
+# 🆕 18/12: venda de equipamento (30 d), checklist do Financeiro (30 e) e perfil de cores.
+from .rotas_venda_1812 import router as _rotas_venda_1812  # noqa: E402
+from .rotas_checklist_fin_1812 import router as _rotas_checklist_fin_1812  # noqa: E402
+from .rotas_cores_1812 import router as _rotas_cores_1812  # noqa: E402
 from .rotas_chamado_os_1012 import router as _rotas_chamado_os_1012  # noqa: E402
 from .rotas_pagamento_tecnicos_1012 import router as _rotas_pagamento_tecnicos_1012  # noqa: E402
 from .rotas_orcamento_1012 import router as _rotas_orcamento_1012  # noqa: E402
@@ -9395,6 +9420,9 @@ app.include_router(_rotas_operacao_1012)
 app.include_router(_rotas_resumos_1012)
 app.include_router(_rotas_catalogo_1012)
 app.include_router(_rotas_grupo_1012)
+app.include_router(_rotas_venda_1812)
+app.include_router(_rotas_checklist_fin_1812)
+app.include_router(_rotas_cores_1812)
 app.include_router(_rotas_chamado_os_1012)
 app.include_router(_rotas_pagamento_tecnicos_1012)
 app.include_router(_rotas_orcamento_1012)

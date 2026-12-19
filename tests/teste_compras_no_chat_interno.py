@@ -93,7 +93,12 @@ def test_o_compras_tem_destino_no_pipeline():
                           FROM pipeline_etapa e
                           JOIN painel_aba a ON a.id = e.aba_id
                          WHERE e.id = %s""", (destino["id"],))
-    assert linha["painel"] == "compras", linha
+    # 🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*):
+    # a coluna é a mesma ("Nova solicitação" da aba Compras), e a aba agora
+    # mora no painel Financeiro.
+    assert linha["titulo"] == "Nova solicitação", linha
+    assert linha["aba"] == "Compras", linha
+    assert linha["painel"] == "financeiro", linha
 
 
 # ============================================================================

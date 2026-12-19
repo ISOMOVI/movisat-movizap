@@ -98,3 +98,55 @@ def test_as_rotas_existem():
     assert ("/api/eu/tema", ("GET",)) in caminhos
     assert ("/api/eu/tema", ("PUT",)) in caminhos
     assert ("/api/chat/salas/{sala_id}/wink", ("POST",)) in caminhos
+
+
+# ============================================================================
+# 🆕 18/12, dele: *"mesmo que a opção esteja desativada, ao chegar na data do tema,
+# muda para automático e reativa ele - permitindo a troca de cor"*.
+# A escolha à mão ("nenhum" ou um tema) vale até começar a janela de um tema
+# DEPOIS do dia em que foi feita; daí vale o automático.
+# ============================================================================
+from datetime import datetime  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+_SP = ZoneInfo("America/Sao_Paulo")
+
+
+def _linha(valor, ano, mes, dia):
+    return {"valor": valor, "atualizado_em": datetime(ano, mes, dia, 15, 0, tzinfo=_SP)}
+
+
+def test_sem_tema_volta_ao_automatico_quando_a_janela_comeca_depois(monkeypatch):
+    # desligou em 01/12; a janela do Natal começa em 05/12 -> em 17/12 vale o automático (Natal)
+    monkeypatch.setattr(banco, "um", lambda sql, params=(): _linha("nenhum", 2026, 12, 1))
+    assert tema.modo(7, date(2026, 12, 3)) == "nenhum"
+    assert tema.modo(7, date(2026, 12, 17)) == "auto"
+    assert tema.ativo(7, date(2026, 12, 17)) == "natal"
+
+
+def test_desligar_dentro_da_janela_vale_ate_a_proxima(monkeypatch):
+    # desligou em 10/12, já dentro do Natal: segue sem tema até começar o Ano novo (27/12)
+    monkeypatch.setattr(banco, "um", lambda sql, params=(): _linha("nenhum", 2026, 12, 10))
+    assert tema.ativo(7, date(2026, 12, 17)) is None
+    assert tema.ativo(7, date(2026, 12, 26)) is None
+    assert tema.modo(7, date(2026, 12, 27)) == "auto"
+    assert tema.ativo(7, date(2026, 12, 27)) == "ano-novo"
+
+
+def test_tema_escolhido_a_mao_tambem_volta(monkeypatch):
+    monkeypatch.setattr(banco, "um", lambda sql, params=(): _linha("carnaval", 2026, 12, 10))
+    assert tema.ativo(7, date(2026, 12, 20)) == "carnaval"
+    assert tema.ativo(7, date(2026, 12, 28)) == "ano-novo"
+
+
+def test_sem_data_da_escolha_vale_como_antes(monkeypatch):
+    monkeypatch.setattr(banco, "um", lambda sql, params=(): {"valor": "nenhum", "atualizado_em": None})
+    assert tema.ativo(7, date(2026, 12, 17)) is None
+
+
+def test_colegas_tambem_voltam_ao_automatico(monkeypatch):
+    monkeypatch.setattr(banco, "varios", lambda sql, params=(): [
+        {"atendente_id": 2, **_linha("nenhum", 2026, 12, 1)},
+        {"atendente_id": 3, **_linha("nenhum", 2026, 12, 10)}])
+    assert tema.de_varios([2, 3], date(2026, 12, 17)) == {2: "natal", 3: None}
+

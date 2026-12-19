@@ -129,7 +129,7 @@ def teste_o_financeiro_nao_tem_mais_a_coluna_nem_card_de_pagamento():
     for so_abertas in (True, False):
         q = paineis.quadro_da_aba("PNL_1.4", so_abertas=so_abertas)
         assert "Pagamento técnicos" not in [c["titulo"] for c in q["colunas"]]
-        assert len(q["colunas"]) == 10
+        assert len(q["colunas"]) == 11   # 18/12 (migração 161): + "Dados corretos"
         assert not [c for col in q["colunas"] for c in col["cards"] if c.get("slug") == pt.SLUG]
 
 

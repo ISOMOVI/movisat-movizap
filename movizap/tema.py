@@ -6,7 +6,11 @@
     dias antes das datas de cada tema e 1 depois"* · *"de todos nascem no
     automatico ativado o tema"*;
   · *"Se o tema estiver aplicado, cores não podem ser alteradas, somente a fonte
-    com aviso"* (a trava mora na rota da aparência);
+    com aviso"* (a trava mora na rota da aparência) -- 🔵 TROCADA por ele em
+    18/12: *"ao chegar na data do tema, muda para automático e reativa ele -
+    permitindo a troca de cor"*. Com tema no ar a cor pode ser trocada (perfil
+    de cores, `/api/eu/cores`), e quem desligou ou escolheu à mão volta ao
+    automático quando a janela de um tema começa (`_efetivo`);
   · winks *"moderadamente - igual era no MSN"*: pacote de 4 por tema.
 
 O que cada um vê: na PRÓPRIA tela, o menu, os cantos, a borda, a barra do chat e
@@ -109,13 +113,42 @@ def _valido(valor: str | None) -> str:
     return valor if valor in TEMAS or valor == "nenhum" else "auto"
 
 
-def modo(atendente_id: int | None) -> str:
+def _dia_da(escolhido_em) -> date | None:
+    if isinstance(escolhido_em, datetime):
+        return escolhido_em.astimezone(ZoneInfo("America/Sao_Paulo")).date()
+    if isinstance(escolhido_em, date):
+        return escolhido_em
+    return None
+
+
+def _efetivo(valor: str | None, escolhido_em, dia: date) -> str:
+    """🆕 18/12, dele: *"mesmo que a opção esteja desativada, ao chegar na data do
+    tema, muda para automático e reativa ele"*.
+
+    "Sem tema" e o tema escolhido à mão valem ATÉ COMEÇAR A JANELA DE UM TEMA
+    depois do dia da escolha; daí em diante vale "auto". ⚠️ Lido na hora, sem
+    reescrever o banco: escolher de novo (mesmo dentro da janela) grava a data
+    nova, e a escolha vale até a próxima janela começar.
+    ⚠️ Sem data da escolha (linha antiga, teste) a escolha vale como antes.
+    """
+    m = _valido(valor)
+    escolhido = _dia_da(escolhido_em)
+    if m == "auto" or escolhido is None:
+        return m
+    if any(escolhido < j["inicio"] <= dia for j in janelas(dia)):
+        return "auto"
+    return m
+
+
+def modo(atendente_id: int | None, dia: date | None = None) -> str:
     """"auto" (como todos nascem), "nenhum" ou o id de um tema escolhido à mão."""
     if not atendente_id:
         return "auto"
-    linha = banco.um("SELECT valor FROM preferencia_atendente WHERE atendente_id = %s AND chave = %s",
+    linha = banco.um("SELECT valor, atualizado_em FROM preferencia_atendente WHERE atendente_id = %s AND chave = %s",
                      (atendente_id, CHAVE))
-    return _valido(linha["valor"] if linha else None)
+    if not linha:
+        return "auto"
+    return _efetivo(linha.get("valor"), linha.get("atualizado_em"), dia or hoje())
 
 
 def _ativo_pelo_modo(m: str, dia: date) -> str | None:
@@ -126,7 +159,8 @@ def _ativo_pelo_modo(m: str, dia: date) -> str | None:
 
 def ativo(atendente_id: int | None, dia: date | None = None) -> str | None:
     """O tema que vale para esta pessoa hoje (ou nenhum)."""
-    return _ativo_pelo_modo(modo(atendente_id), dia or hoje())
+    dia = dia or hoje()
+    return _ativo_pelo_modo(modo(atendente_id, dia), dia)
 
 
 def de_varios(ids: list[int], dia: date | None = None) -> dict[int, str | None]:
@@ -135,10 +169,12 @@ def de_varios(ids: list[int], dia: date | None = None) -> dict[int, str | None]:
     if not ids:
         return {}
     dia = dia or hoje()
-    gravados = {l["atendente_id"]: l["valor"] for l in banco.varios(
-        "SELECT atendente_id, valor FROM preferencia_atendente WHERE chave = %s AND atendente_id = ANY(%s)",
+    gravados = {l["atendente_id"]: l for l in banco.varios(
+        "SELECT atendente_id, valor, atualizado_em FROM preferencia_atendente WHERE chave = %s AND atendente_id = ANY(%s)",
         (CHAVE, ids))}
-    return {i: _ativo_pelo_modo(_valido(gravados.get(i)), dia) for i in ids}
+    return {i: _ativo_pelo_modo(_efetivo((gravados.get(i) or {}).get("valor"),
+                                         (gravados.get(i) or {}).get("atualizado_em"), dia), dia)
+            for i in ids}
 
 
 def definir(atendente_id: int, novo: str) -> dict:
@@ -158,7 +194,7 @@ def _br(d: date) -> str:
 def resumo(atendente_id: int | None, dia: date | None = None) -> dict:
     """O que a Minha conta mostra: o modo, o tema no ar e a programação."""
     dia = dia or hoje()
-    m = modo(atendente_id)
+    m = modo(atendente_id, dia)
     proximas = {}
     for j in janelas(dia):
         if j["fim"] >= dia and j["id"] not in proximas:

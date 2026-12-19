@@ -35,7 +35,9 @@ import { api, ErroDeApi } from '../api/cliente.js'
 import { baixarArquivo } from '../util/baixar.js'
 import BalaoDeRecado from './BalaoDeRecado.vue'
 import GerarOsDoChamado from './GerarOsDoChamado.vue'
+import GerarVenda from './GerarVenda.vue'
 import RegistrarCompra from './RegistrarCompra.vue'
+import ChecklistFinanceiroCard from './ChecklistFinanceiroCard.vue'
 import { sessao } from '../estado/sessao.js'
 
 const props = defineProps({
@@ -302,6 +304,92 @@ const perguntandoTermoEnviado = ref(false)
 const respondendoTermo = ref(false)
 const cardGerado = ref(null)
 const ehDoFinanceiro = computed(() => props.aba === ABA_DO_FINANCEIRO)
+/* 🆕 18/12 (lista dele de 17/12, aba Financeiro; migração 161).
+   · "Concluir" na "Nova solicitação" leva o card para "Aguardando Datascope +
+     Oficina";
+   · na coluna "Dados corretos" o "Finalizar" só confirma e o card vai para
+     "Atendimento feito" (desfecho `resolvido`, o mesmo de sempre).
+   🚨 PELO TÍTULO, nunca pelo id: o id é o que mente quando alguém recadastra a
+   coluna. Sem a coluna de destino o "Concluir" não aparece, em vez de oferecer
+   um gesto que falha. */
+const ETAPA_NOVA_SOLICITACAO = 'Nova solicitação'
+const ETAPA_DATASCOPE_OFICINA = 'Aguardando Datascope + Oficina'
+const ETAPA_DADOS_CORRETOS = 'Dados corretos'
+const tituloDaEtapaAtual = computed(
+  () => ((etapas.value.find((e) => e.id === etapaAtual.value) || {}).titulo || '').trim())
+const etapaDeConcluir = computed(
+  () => etapas.value.find((e) => (e.titulo || '').trim() === ETAPA_DATASCOPE_OFICINA) || null)
+const podeConcluir = computed(() => ehDoFinanceiro.value && !props.card.desfecho
+  && tituloDaEtapaAtual.value === ETAPA_NOVA_SOLICITACAO
+  && (props.card.titulo === 'Venda de Equipamento' || !!etapaDeConcluir.value))
+const finalizaConfirmando = computed(
+  () => ehDoFinanceiro.value && tituloDaEtapaAtual.value === ETAPA_DADOS_CORRETOS)
+
+/* 🆕 18/12 (item 30 d, mockup aprovado): o caminho da COMPRA DE EQUIPAMENTO.
+   · Contratual, card do formulário `compra-de-equipamento`: "Venda lançada"
+     pede o PDF da venda, finaliza o card e abre o chamado na Operação;
+   · Operação, chamado "Compra de equipamento": "Gerar Venda" (modal próprio,
+     a regra é a do perfil Venda do FPSL) no lugar do "Gerar OS";
+   · Financeiro, card "Venda de Equipamento": o "Concluir" vai DIRETO para
+     "Atendimento feito" (os outros vão para "Aguardando Datascope + Oficina").
+   A regra de cada gesto mora em `movizap/venda_equipamento.py`. */
+const SLUG_DA_COMPRA = 'compra-de-equipamento'
+const TITULO_DO_CHAMADO_DE_COMPRA = 'Compra de equipamento'
+const TITULO_DA_VENDA_NO_FINANCEIRO = 'Venda de Equipamento'
+const ehCompraNoContratual = computed(() => props.aba === ABA_DO_CONTRATUAL
+  && !props.card.desfecho && props.card.slug === SLUG_DA_COMPRA)
+const ehChamadoDeCompra = computed(() => !props.aba && !props.card.desfecho
+  && props.card.titulo === TITULO_DO_CHAMADO_DE_COMPRA)
+const ehVendaNoFinanceiro = computed(() => ehDoFinanceiro.value
+  && props.card.titulo === TITULO_DA_VENDA_NO_FINANCEIRO)
+const gerandoVenda = ref(false)
+const lancandoVenda = ref(false)
+const pdfDaVenda = ref(null)
+const enviandoVenda = ref(false)
+const erroDaVenda = ref('')
+const vendaLancada = ref('')
+function escolherPdfDaVenda(evento) {
+  pdfDaVenda.value = (evento.target.files || [])[0] || null
+  erroDaVenda.value = ''
+}
+/* ⚠️ `fetch` cru com `FormData`, como o anexo da observação: definir o
+   `Content-Type` na mão quebraria o upload em silêncio. */
+async function confirmarVendaLancada() {
+  if (!pdfDaVenda.value) { erroDaVenda.value = 'Anexe o PDF da venda.'; return }
+  enviandoVenda.value = true
+  erroDaVenda.value = ''
+  try {
+    const forma = new FormData()
+    forma.append('arquivo', pdfDaVenda.value)
+    const r = await fetch(`/api/paineis/contratual/chamado/${props.card.id}/venda-lancada`,
+      { method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('movizap.token')}` },
+        body: forma })
+    let corpo = null
+    try { corpo = JSON.parse(await r.text()) } catch { corpo = null }
+    if (!r.ok) throw new Error((corpo && corpo.detail) || `Falha ao lançar a venda (${r.status}).`)
+    andouPara.value = corpo?.andou_para || null
+    vendaLancada.value = 'Venda lançada: o pedido foi para Chamados, na Operação.'
+    lancandoVenda.value = false
+    pdfDaVenda.value = null
+    await carregarFicha()
+    emit('mudou')
+  } catch (e) {
+    erroDaVenda.value = e.message || 'Não consegui lançar a venda.'
+  } finally {
+    enviandoVenda.value = false
+  }
+}
+async function aoGerarVenda() {
+  perguntandoDesfecho.value = false
+  await carregarFicha()
+  emit('mudou')
+}
+/* O "Concluir" do Financeiro: a venda finaliza, o resto anda para a coluna. */
+async function concluir() {
+  if (ehVendaNoFinanceiro.value) return finalizar('resolvido')
+  return mover(etapaDeConcluir.value.id)
+}
 /* ⚠️ O par de ponteiros vem da ficha, nao do card: o card da coluna sabe de
    onde VEIO (`origem_card_id`), e so a ficha sabe o que ele GEROU -- isso se
    descobre com uma consulta, e consulta por card fechado seria N por quadro. */
@@ -960,6 +1048,10 @@ async function salvarRecado() {
               </p>
             </div>
           </section>
+          <!-- 🆕 18/12 (item 30 e, migração 164): o checklist por TIPO de card do Financeiro. -->
+          <section v-if="ehDoFinanceiro" class="modal__painel">
+            <ChecklistFinanceiroCard :card-id="card.id" @mudou="emit('mudou')" />
+          </section>
         </div>
 
         <div class="modal__coluna">
@@ -1043,6 +1135,8 @@ async function salvarRecado() {
              fechava o modal e a confirmação sumia junto. O operador escrevia no
              cadastro do técnico e a tela não dizia nada. -->
         <p v-if="gravouNaFicha" class="aviso">{{ gravouNaFicha }}</p>
+        <p v-if="erroDaVenda" class="aviso aviso--erro" role="alert">{{ erroDaVenda }}</p>
+        <p v-if="vendaLancada" class="aviso aviso--ok" role="status">{{ vendaLancada }}</p>
         <div class="modal__agir">
           <!-- 🔵 04/12: *"via botão do card aberto"*.
                🚨 SÓ ONDE HÁ SOLICITAÇÃO: card criado à mão não veio de
@@ -1072,6 +1166,35 @@ async function salvarRecado() {
                ⚠️ O `@click` aqui SÓ ABRE A PERGUNTA -- nenhuma escrita. É a
                inversão que ele pediu: a pergunta é sobre o que a pessoa vai
                fazer na outra aba, então ela espera o retorno. -->
+          <!-- 🆕 18/12: "Concluir" na "Nova solicitação" do Financeiro. Move o
+               card para "Aguardando Datascope + Oficina" pela rota de mover
+               de sempre (grava só no nosso banco). -->
+          <button v-if="podeConcluir && !perguntandoDesfecho && !perguntandoTermoEnviado"
+                  class="botao botao--primario" type="button" data-e="concluir"
+                  :disabled="movendo || finalizando" @click="concluir">
+            Concluir
+          </button>
+
+          <!-- 🆕 18/12: "Venda lançada" no card de Compra de equipamento do
+               Contratual. Sem o PDF da venda o card não segue. -->
+          <template v-if="ehCompraNoContratual && !perguntandoDesfecho">
+            <button v-if="!lancandoVenda" class="botao botao--primario" type="button"
+                    data-e="venda-lancada" @click="lancandoVenda = true">Venda lançada</button>
+            <span v-else class="desfecho__pergunta" data-e="venda-lancada-caixa">
+              <span class="desfecho__rotulo">PDF da venda emitido no Harmonit</span>
+              <input type="file" accept=".pdf,application/pdf" name="pdf-da-venda"
+                     :disabled="enviandoVenda" @change="escolherPdfDaVenda">
+              <button class="botao" type="button" :disabled="enviandoVenda || !pdfDaVenda"
+                      @click="confirmarVendaLancada">Confirmar e concluir</button>
+              <button class="botao botao--fantasma" type="button" :disabled="enviandoVenda"
+                      @click="lancandoVenda = false; pdfDaVenda = null; erroDaVenda = ''">Cancelar</button>
+            </span>
+          </template>
+
+          <!-- 🆕 18/12: "Gerar Venda" no chamado de Compra de equipamento da Operação. -->
+          <button v-if="ehChamadoDeCompra && !perguntandoDesfecho" class="botao botao--primario"
+                  type="button" data-e="gerar-venda" @click="gerandoVenda = true">Gerar Venda</button>
+
           <template v-if="ehDoFinanceiro && !card.desfecho
                           && !perguntandoDesfecho">
             <a v-if="!perguntandoTermoEnviado" class="botao botao--contorno"
@@ -1110,6 +1233,17 @@ async function salvarRecado() {
                  e "Sim" grava `virou_os` (o que "Não resolvido" já gravava).
                  Nenhum payload muda, nenhuma migração, e o `DESFECHOS` do
                  `pipeline.py` não foi tocado. -->
+            <!-- 🆕 18/12: NA COLUNA "Dados corretos" DO FINANCEIRO o Finalizar
+                 só confirma, e o card vai para "Atendimento feito". -->
+            <span v-else-if="finalizaConfirmando" class="desfecho__pergunta"
+                  data-e="confirmar-dados-corretos">
+              <span class="desfecho__rotulo">Finalizar e levar para Atendimento feito?</span>
+              <button class="botao" type="button" :disabled="finalizando"
+                      @click="finalizar('resolvido')">Confirmar</button>
+              <button class="botao botao--fantasma" type="button"
+                      :disabled="finalizando"
+                      @click="perguntandoDesfecho = false">Cancelar</button>
+            </span>
             <span v-else-if="perguntaDoTermo" class="desfecho__pergunta">
               <span class="desfecho__rotulo">Há termo para gerar OS?</span>
               <!-- 🔵 D8: o "Sim" abre o FPSL em ABA NOVA (caminho C).
@@ -1160,7 +1294,7 @@ async function salvarRecado() {
               <span class="desfecho__rotulo">Resolvido?</span>
               <button class="botao" type="button" :disabled="finalizando"
                       @click="finalizar('resolvido')">Resolvido</button>
-              <button v-if="!aba" class="botao botao--contorno" type="button"
+              <button v-if="!aba && !ehChamadoDeCompra" class="botao botao--contorno" type="button"
                       :disabled="finalizando"
                       @click="gerandoOs = true">Gerar OS</button>
               <button v-else class="botao botao--contorno" type="button"
@@ -1195,6 +1329,8 @@ async function salvarRecado() {
                      @fechar="registrandoCompra = false" @registrada="aoRegistrarCompra" />
     <GerarOsDoChamado v-if="gerandoOs" :card="card"
                       @fechar="gerandoOs = false" @gerada="aoGerarOs" />
+    <GerarVenda v-if="gerandoVenda" :card="card"
+                @fechar="gerandoVenda = false" @gerada="aoGerarVenda" />
     <!-- ====== O MODAL DE COMPARAÇÃO DA FICHA DO TÉCNICO (04/12) ======
          🔵 *"um modal em tela pode rodar comparação no ato"*.
          🚨 ELE MOSTRA ANTES DE ESCREVER, e é o único caminho de escrita: o

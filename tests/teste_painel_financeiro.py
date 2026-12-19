@@ -55,8 +55,9 @@ AS_DEZ = [
     "Nova solicitação",
     "Contratos assinados",
     "Contrato vinculado no financeiro",
-    "Aguardando prazo",
-    "Aguardando Datascope",
+    "Aguardando Aviso Prévio",          # 18/12 (migração 161): era "Aguardando prazo"
+    "Aguardando Datascope + Oficina",   # 18/12 (migração 161): era "Aguardando Datascope"
+    "Dados corretos",                   # 18/12 (migração 161): coluna nova, pedido dele de 17/12
     "Em tratativa",
     "Aguardando terceiros",
     "INADIMPLENTES",
@@ -129,7 +130,7 @@ def teste_sao_dez_e_nenhuma_coluna_a_mais():
     """⚠️ Conta fechada: coluna sobrando é tão errado quanto coluna faltando --
     e seria o sintoma de a migração ter rodado duas vezes com nome diferente."""
     aba = pipeline.aba_por_codigo(CODIGO)
-    assert len(pipeline.etapas(aba["id"])) == 10   # as dez de 06/11; "Pagamento técnicos" foi para a PNL_1.6 em 16/12
+    assert len(pipeline.etapas(aba["id"])) == 11   # 18/12: + "Dados corretos" (161) · as dez de 06/11; "Pagamento técnicos" foi para a PNL_1.6 em 16/12
 
 
 def teste_os_dois_fins_sao_os_dois_e_so_eles():

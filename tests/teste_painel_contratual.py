@@ -241,9 +241,15 @@ def teste_os_cinco_paineis_do_vocabulario_existem_agora():
     # que a linha pega. ⚠️ O teste mudou de NOME junto com o número, porque
     # deixá-lo chamando-se "os quatro" seria o nome mentindo.
     # 🔵 15/12: o `pos_venda` SAIU -- painel eliminado por ele (migração 154).
-    assert abas == {"operacao", "contratual", "financeiro",
-                    "compras"}
-    assert set(paineis.PAINEIS) == abas
+    # 🆕 18/12 (migração 163, dele: *"Compras vira aba do Financeiro, mantendo funcionamento e amarrações"*):
+    # o painel 'compras' deixou de ter aba. ⚠️ O nome continua no vocabulário
+    # porque o FORMULÁRIO de Compras ainda carrega o rótulo `painel = 'compras'`
+    # (amarração mantida, a pedido dele) e o chat interno usa o nome para dizer
+    # "nasceu no painel Compras". 🚨 A direção que pega o defeito de 27/11
+    # continua: painel ativo no banco sem nome no vocabulário reprova.
+    assert abas == {"operacao", "contratual", "financeiro"}
+    assert abas <= set(paineis.PAINEIS)
+    assert set(paineis.PAINEIS) - abas == {"compras"}
 
 
 def teste_o_contratual_aparece_na_aba_de_permissao_sem_uma_linha_de_codigo():
@@ -284,6 +290,8 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # 🔵 15/12: CINCO -- as duas do Pós-venda foram eliminadas por ele.
     assert len(pnl) == 5
     sem_aba_de = [t["codigo"] for t in pnl if not t["aba_de"]]
+    # 🆕 18/12 (migração 163): Compras leva `aba_de: PNL_1.4` e sai do menu do
+    # owner -- entra pela tira do Financeiro. Ficam TRÊS itens de menu.
     # 🚨 A `PNL_1.6` NÃO entra aqui, e eu errei isso primeiro: ela é a
     # SEGUNDA aba do Financeiro, então leva `aba_de: PNL_1.4` -- 🔵 *"só
     # aba principal no menu. As demais são dentro dela já"*. Sem o
@@ -292,8 +300,7 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # 🔵 27/11: CINCO itens de menu -- Compras entra como item porque não
     # tem `aba_de`. As duas sem item continuam sendo a `PNL_1.3` (dentro do
     # Pós-venda) e a `PNL_1.6` (dentro do Financeiro).
-    assert sem_aba_de == ["PNL_1.1", "PNL_1.4", "PNL_1.5",
-                          "PNL_1.7"]
+    assert sem_aba_de == ["PNL_1.1", "PNL_1.4", "PNL_1.5"]
     # 🚨 A `PNL_1.3` é a única com `aba_de`, e é a de dentro do Pós-venda.
     # 🔵 18/11: passaram a ser DUAS as telas de painel com `aba_de` -- a
     # `PNL_1.3` (aba 2 do Pós-venda) e a `PNL_1.6` (aba 2 do Financeiro,
@@ -302,4 +309,6 @@ def teste_os_cinco_paineis_tem_item_de_menu_proprio_para_o_owner():
     # são dentro dela já"*. Então painel com duas abas tem UM item de
     # menu, e a segunda aba se alcança pela tira de dentro.
     # 🔵 15/12: sem o Pós-venda, a única com `aba_de` é a `PNL_1.6`.
-    assert [t["codigo"] for t in pnl if t["aba_de"]] == ["PNL_1.6"]
+    # 🆕 18/12: a `PNL_1.7` (Compras) também, as duas dentro do Financeiro.
+    assert [t["codigo"] for t in pnl if t["aba_de"]] == ["PNL_1.6", "PNL_1.7"]
+    assert {t["aba_de"] for t in pnl if t["aba_de"]} == {"PNL_1.4"}

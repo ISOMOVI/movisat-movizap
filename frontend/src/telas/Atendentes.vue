@@ -29,6 +29,7 @@ import { RouterLink } from 'vue-router'
 import { api, ErroDeApi } from '../api/cliente.js'
 import { sessao } from '../estado/sessao.js'
 import { corDaInicial, iniciais } from '../util/avatar.js'
+import { fotoDe, abrirFoto } from '../util/fotos.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import ModalEdicao from '../componentes/ModalEdicao.vue'
 
@@ -516,7 +517,8 @@ async function salvar() {
               <td>
                 <div class="pessoa">
                   <span class="avatar" :style="{ background: corDaInicial(a.nome) }" aria-hidden="true">
-                    <img v-if="a.tem_foto" :src="`/api/atendentes/${a.id}/foto`" alt="" />
+                    <img v-if="fotoDe(a.id, a.tem_foto)" :src="fotoDe(a.id, a.tem_foto)" alt="" title="Ver foto"
+                         style="cursor: zoom-in" @click.stop="abrirFoto(a.id, a.nome, a.tem_foto)" />
                     <template v-else>{{ iniciais(a.nome) }}</template>
                   </span>
                   <div class="pessoa__texto">
@@ -608,7 +610,9 @@ async function salvar() {
     >
       <template #icone>
         <span class="avatar avatar--grande" :style="{ background: corDaInicial(form.nome || '?') }" aria-hidden="true">
-          <img v-if="editando.tem_foto" :src="`/api/atendentes/${editando.id}/foto`" alt="" />
+          <img v-if="editando.id && fotoDe(editando.id, editando.tem_foto)" :src="fotoDe(editando.id, editando.tem_foto)"
+               alt="" title="Ver foto" style="cursor: zoom-in"
+               @click.stop="abrirFoto(editando.id, editando.nome, editando.tem_foto)" />
           <template v-else>{{ iniciais(form.nome || '?') }}</template>
         </span>
       </template>

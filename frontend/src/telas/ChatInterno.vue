@@ -14,6 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
 import { corDaInicial, iniciais } from '../util/avatar.js'
+import { fotoDe, abrirFoto } from '../util/fotos.js'
 import { partesDoTexto } from '../util/mencao.js'
 import { marcar } from '../util/destaque.js'
 import { reagirOtimista, acertosForaDaTela } from '../util/reacao_chat.js'
@@ -37,21 +38,9 @@ import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 
 const salas = ref([])
 
-/* 🆕 09/12: a foto do colega vem COM o token (`pedirBlob` → object URL), uma
-   vez por pessoa. `<img src="/api/atendentes/N/foto">` direto voltava 401: o
-   navegador não manda o Authorization em `src`. */
-const fotos = ref({})
-const fotoPedida = new Set()
-function fotoDe(id) {
-  if (fotos.value[id]) return fotos.value[id]
-  if (!fotoPedida.has(id)) {
-    fotoPedida.add(id)
-    pedirBlob(`/api/atendentes/${id}/foto`)
-      .then((b) => { fotos.value = { ...fotos.value, [id]: URL.createObjectURL(b) } })
-      .catch(() => {})
-  }
-  return ''
-}
+/* 🆕 09/12: a foto do colega vem COM o token (`pedirBlob` → object URL).
+   🆕 18/12, dele: *"alterou, muda tudo"* -- a foto agora vem de `util/fotos.js`: o colega
+   que troca a foto aparece com a nova aqui em até 60 s, sem F5; quem tira volta às iniciais. */
 const contatos = ref([])
 const sala = ref(null)
 /* 🆕 09/12: o recado "Como você está hoje?" do colega da conversa direta --
@@ -1521,8 +1510,8 @@ function quando(iso) {
                 <!-- 🔵 05/10: a foto da Minha conta do colega, quando há;
                      senão, as iniciais de sempre. -->
                 <TemaDesenho v-if="sl.com_tema" :tema="sl.com_tema" tipo="enfeite" />
-                <img v-if="sl.com_tem_foto && sl.com_id && fotoDe(sl.com_id)" class="ci__avatar-foto"
-                     :src="fotoDe(sl.com_id)" :alt="sl.com || ''" />
+                <img v-if="sl.com_id && fotoDe(sl.com_id, sl.com_tem_foto)" class="ci__avatar-foto"
+                     :src="fotoDe(sl.com_id, sl.com_tem_foto)" :alt="sl.com || ''" />
                 <template v-else>{{ iniciais(sl.com) }}</template>
                 <span class="ci__estado"
                       :style="{ background: corDoEstado(sl.com_estado) }"
@@ -1586,7 +1575,8 @@ function quando(iso) {
             >
               <span class="ci__avatar" :style="{ background: corDaInicial(c.nome) }"
                     aria-hidden="true">
-                {{ iniciais(c.nome) }}
+                <img v-if="fotoDe(c.id)" class="ci__avatar-foto" :src="fotoDe(c.id)" :alt="c.nome || ''" />
+                <template v-else>{{ iniciais(c.nome) }}</template>
                 <span class="ci__estado" :style="{ background: corDoEstado(c.estado) }"
                       :title="rotuloDoEstado(c.estado)"></span>
               </span>
@@ -1637,6 +1627,17 @@ function quando(iso) {
                     aria-label="Voltar para a lista de conversas" @click="voltarParaLista">
               <i class="bi bi-arrow-left" aria-hidden="true"></i>
             </button>
+            <!-- 🆕 18/12, dele: *"no chat com outra pessoa, foto ao lado do nome no topo"*; e clicar
+                 nela abre a foto grande (*"igual do WhatsApp"*). Grupo e Anotações: sem avatar. -->
+            <span v-if="!ehGrupo && sala.com_id" class="ci__cab-avatar"
+                  :style="{ background: corDaInicial(sala.com || '') }">
+              <button v-if="fotoDe(sala.com_id, sala.com_tem_foto)" type="button" class="ci__cab-foto"
+                      :title="`Ver a foto de ${sala.com || ''}`" :aria-label="`Ver a foto de ${sala.com || ''}`"
+                      @click="abrirFoto(sala.com_id, sala.com, sala.com_tem_foto)">
+                <img :src="fotoDe(sala.com_id, sala.com_tem_foto)" alt="" />
+              </button>
+              <template v-else>{{ iniciais(sala.com || '') }}</template>
+            </span>
             <!-- 🆕 17/12: no celular o nome e a frase ficam um sobre o outro
                  (`ci__quem`); no computador o grupo não existe para o layout. -->
             <span class="ci__quem">
@@ -3003,6 +3004,18 @@ textarea.campo__entrada { resize: vertical; }
 }
 .ci__canto-tema { position: absolute; top: -13px; right: -13px; z-index: var(--z-conteudo); }
 .ci__avatar :deep(.tema-desenho--enfeite) { z-index: var(--z-conteudo); }
+/* 🆕 18/12: o avatar do colega no TOPO da conversa direta (foto clicável ou iniciais). */
+.ci__cab-avatar {
+  flex: none; width: 36px; height: 36px; border-radius: var(--r-full); overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; font-size: var(--txt-xs); font-weight: var(--peso-forte); user-select: none;
+}
+.ci__cab-foto {
+  display: block; width: 100%; height: 100%; padding: 0; border: 0;
+  background: transparent; cursor: zoom-in;
+}
+.ci__cab-foto img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ci__cab-foto:focus-visible { outline: 2px solid var(--menu-texto-forte); outline-offset: -2px; }
 .ci__enviar--tema {
   display: inline-flex; align-items: center; gap: var(--e-2);
   background: var(--tema-botao, var(--acento));

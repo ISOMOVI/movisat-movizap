@@ -216,7 +216,10 @@ class TestAValidacaoContinuaDePE:
         assert banco.um(
             """SELECT count(*) n FROM formulario_campo c
                 JOIN formulario f ON f.id = c.formulario_id
-               WHERE NOT f.interno""")["n"] == 265   # 🆕 17/12: 251 -> 265, os 14 campos do "Compra de equipamento" (migracao 159)
+               WHERE NOT f.interno""")["n"] == 264   # 🆕 17/12: 251 -> 265, os 14 campos do "Compra de equipamento" (migracao 159)
+        # 🆕 18/12: 265 -> 264. A migracao 167 TIROU, por pedido dele (*"remova o item de compra
+        # de equipamento do formulario administrativo"*), o "Solicitacao de Produto/Servico" do
+        # administrativo -- o campo que so a opcao 5462 (Compra, tirada na 166) abria.
 
 
 def _carregador():

@@ -12,6 +12,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import { fpsl } from '../../api/fpsl.js'
 import { api as apiMz } from '../../api/cliente.js'
+import { fotoDe, abrirFoto } from '../../util/fotos.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import GradeCadastro from './GradeCadastro.vue'
 import GavetaCadastro from './GavetaCadastro.vue'
@@ -171,18 +172,8 @@ async function salvar(onde) {
    podem ficar armazenados na ficha dele na aba de interno"*. A foto é a da
    Minha conta (MoviZap), lida com o token (`pedirBlob`: `<img src>` não manda
    o cabeçalho). Sem foto (404), nada aparece. */
-const fotoUrl = ref('')
-watch(() => pessoa.value?.mz?.id, async (id) => {
-  if (fotoUrl.value) URL.revokeObjectURL(fotoUrl.value)
-  fotoUrl.value = ''
-  if (!id) return
-  try {
-    const { pedirBlob } = await import('../../api/cliente.js')
-    fotoUrl.value = URL.createObjectURL(await pedirBlob(`/api/atendentes/${id}/foto`))
-  } catch {
-    fotoUrl.value = ''
-  }
-})
+/* 🆕 18/12: pelo `util/fotos.js` (um lugar só) -- troca de foto aparece aqui também. */
+const fotoUrl = computed(() => fotoDe(pessoa.value?.mz?.id, true))
 
 const jornada = computed(() => {
   const m = pessoa.value?.mz
@@ -252,7 +243,8 @@ onMounted(carregar)
 
         <template v-else-if="aba === 'dados'">
           <section class="cartao"><div class="cartao__corpo">
-            <img v-if="fotoUrl" :src="fotoUrl" class="cadint__foto" :alt="`Foto de ${pessoa.nome || ''}`" />
+            <img v-if="fotoUrl" :src="fotoUrl" class="cadint__foto" :alt="`Foto de ${pessoa.nome || ''}`"
+                 title="Ver foto" style="cursor: zoom-in" @click="abrirFoto(pessoa.mz.id, pessoa.nome, true)" />
             <dl class="cadint__dados">
               <div><dt>Nome</dt><dd>{{ pessoa.nome || '—' }}</dd></div>
               <div><dt>E-mail</dt><dd>{{ pessoa.email || '—' }}</dd></div>

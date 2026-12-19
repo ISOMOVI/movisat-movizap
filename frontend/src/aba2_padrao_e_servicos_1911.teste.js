@@ -194,6 +194,13 @@ async function fecharODialogo(tela) {
   await tela.find(DIALOGO).findAll('button')
     .find((b) => b.text().trim() === 'Fechar').trigger('click')
   await flushPromises()
+  /* 🆕 18/12 (item 30 b): com artefato marcado, fechar PERGUNTA "Manter as alterações?". "Manter"
+     fecha e guarda a marcação no card -- que é o comportamento que esta trava sempre mediu. */
+  const pergunta = tela.find('[data-e="manter-alteracoes"]')
+  if (pergunta.exists()) {
+    await pergunta.findAll('button').find((b) => b.text().trim() === 'Manter').trigger('click')
+    await flushPromises()
+  }
   expect(tela.find(DIALOGO).exists(), 'o diálogo tem de fechar').toBe(false)
 }
 
