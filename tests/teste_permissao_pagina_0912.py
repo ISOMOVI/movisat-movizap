@@ -67,7 +67,9 @@ def test_os_grupos_concediveis_sao_os_sete():
 
 def test_solicitacoes_e_o_operacional_entram_na_tela_1612():
     codigos = pp.codigos_concediveis()
-    assert {"FRM_1.1", "OPE_1.1", "OPE_2.1", "OPE_3.1"} <= codigos
+    # 28/12: o Hub Técnicos (OPE_2.1) deixou de ser owner (segue a tela Técnicos, `atendimento`):
+    # sai daqui, porque só tela owner é concedida página a página.
+    assert {"FRM_1.1", "OPE_1.1", "OPE_3.1"} <= codigos and "OPE_2.1" not in codigos
     assert pp.codigos_concediveis("Atendimento") == {"FRM_1.1"}, \
         "do Atendimento só a tela owner entra; as de perfil seguem pelo perfil"
     nomes = [p["nome"] for p in pp.grade()["grupos"]]

@@ -19,10 +19,10 @@ import { useRouter } from 'vue-router'
 
 import { api } from '../api/cliente.js'
 import { notificacoes } from '../estado/notificacoes.js'
-import { decidirToque, decidirToqueNota } from '../util/regraToque.js'
+import { decidirToque, decidirToqueChat, decidirToqueNota } from '../util/regraToque.js'
 import { somBloqueado, tocar } from '../util/som.js'
 import {
-  adiarConvite, conviteAdiado, foraDeFoco, mostrarBalao, mostrarBalaoNota,
+  adiarConvite, conviteAdiado, foraDeFoco, mostrarBalao, mostrarBalaoAviso, mostrarBalaoNota,
   pedirPermissao, permissao,
 } from '../util/balao.js'
 import { repetirVisivel } from '../util/visivel.js'
@@ -30,6 +30,7 @@ import { repetirVisivel } from '../util/visivel.js'
 const INTERVALO_MS = 8000
 const router = useRouter()
 let antes = null
+let antesChat = null          // 28/12: a conta de não lidas do chat interno no ciclo anterior
 let relogio = null
 let pisca = null
 let tituloBase = ''
@@ -114,6 +115,14 @@ async function ler() {
   // 🔵 28/10: a decisão da NOTA é tomada sobre o MESMO `antes`, antes de ele ser
   // trocado -- as duas comparam o ciclo anterior com este.
   const decisaoNota = decidirToqueNota(antes, r, aVista)
+  /* 🔵 28/12: o CHAT INTERNO toca como o WhatsApp. A conta vem nesta mesma
+     resposta (`chat_nao_lidas`), então vale também com a aba oculta. */
+  notificacoes.chat_nao_lidas = r.chat_nao_lidas || 0
+  let caminhoAtual = ''
+  try { caminhoAtual = String(router.currentRoute.value.path || '') } catch { caminhoAtual = '' }
+  const chatAVista = !foraDeFoco() && caminhoAtual.startsWith('/chat')
+  const decisaoChat = decidirToqueChat(antesChat, notificacoes.chat_nao_lidas, chatAVista)
+  antesChat = notificacoes.chat_nao_lidas
   antes = { donas: r.donas || [], assumidas: r.assumidas || [], notas: r.notas || [] }
   if (!notificacoes.ativa) {
     pararDePiscar()
@@ -123,6 +132,10 @@ async function ler() {
      *"some tudo"* -- decisão dele de 24/09. O interruptor SÓ da nota mora no
      servidor (`aviso_nota`): desligado, a rota devolve `notas: []` e não há o
      que decidir aqui. */
+  if (decisaoChat.tocar) {
+    if (foraDeFoco()) mostrarBalaoAviso('Chat interno', 'Nova mensagem no chat interno', 'chat-interno')
+    await tocar(notificacoes.tom, notificacoes.volume)
+  }
   if (decisaoNota.tocar) {
     if (foraDeFoco()) {
       for (const nota of decisaoNota.notas.slice(0, 4)) mostrarBalaoNota(nota, abrirConversa)

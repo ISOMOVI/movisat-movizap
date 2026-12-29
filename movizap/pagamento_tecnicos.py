@@ -734,9 +734,11 @@ def _grupo_e_linha(solicitacao_id: int) -> tuple[dict | None, dict | None]:
 def _exigir_cadastro_do_tecnico(grupo: dict | None) -> None:
     if grupo is None:
         raise Recusa("Este pedido não tem técnico identificado. Identifique o técnico antes de aprovar.")
-    if not grupo.get("harmonit_tecnico_id"):
-        raise Recusa(f"{grupo.get('tecnico') or 'Este técnico'} não tem cadastro de técnico no Harmonit. "
-                     "Cadastre o técnico antes de aprovar o pedido.")
+    # 🔵 28/12, dele: *"para não precisar mais é só não precisar mesmo. Não há trava, o cadastro fica
+    # aqui, o credenciamento vai para o cad dele mesmo ... não precisamos mais do harmonit"*. A regra de
+    # 17/12 (*"não pode aprovar técnico sem cadastro"*) continua valendo pelo cadastro DAQUI: o pedido só
+    # tem grupo quando o CPF/CNPJ dele casa com uma ficha de técnico do MoviZap. O vínculo com o Harmonit
+    # (`harmonit_tecnico_id`) deixou de ser condição.
 
 
 def _orcamento_por_numero(numero: int) -> dict | None:
@@ -833,7 +835,7 @@ def mudar_estado(solicitacao_id: int, estado: str, motivo: str | None,
     valor_na_os = None
     if estado in ("aprovado", "aberto"):
         grupo, linha = _grupo_e_linha(p["id"])
-        # 🆕 17/12: técnico sem cadastro no Harmonit não se aprova (pedido fora da coluna segue a regra de antes).
+        # 🆕 17/12: técnico sem cadastro não se aprova. 28/12: o cadastro que vale é a ficha daqui, não o Harmonit.
         if estado == "aprovado" and linha is not None:
             _exigir_cadastro_do_tecnico(grupo)
         # 🆕 16/12, dele: *"o objetivo não é aprovar com divergência ... por isso ele pode aprovar justificando
@@ -867,7 +869,7 @@ def aprovar_conferidos(tecnico_contato_id: int, atendente_id: int | None,
     grupo = next((x for x in g["grupos"] if x["tecnico_contato_id"] == int(tecnico_contato_id)), None)
     if not grupo:
         raise Recusa("Este técnico não tem pedidos na coluna.")
-    _exigir_cadastro_do_tecnico(grupo)          # 🆕 17/12: sem cadastro no Harmonit não se aprova
+    _exigir_cadastro_do_tecnico(grupo)          # 17/12: sem cadastro não se aprova (28/12: o cadastro daqui)
     alvo = [p for p in grupo["pedidos"] if p["estado"] == "aberto" and p["conferido"]]
     if not alvo:
         raise Recusa("Nenhum pedido conferido e ainda aberto neste grupo.")

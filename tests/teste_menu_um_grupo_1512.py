@@ -54,12 +54,12 @@ def test_sem_login_e_401(cliente):
 
 def test_nasce_ligado_e_cada_um_grava_o_seu(cliente, cab, original):
     banco.executar("DELETE FROM preferencia_atendente WHERE chave = %s", (preferencia.CHAVE_MENU_UM_GRUPO,))
-    assert cliente.get("/api/eu/menu", headers=cab).json() == {"um_grupo": True}
+    assert cliente.get("/api/eu/menu", headers=cab).json()["um_grupo"] is True      # 28/12: a resposta ganhou "atalhos"
     r = cliente.put("/api/eu/menu-um-grupo", json={"ligado": False}, headers=cab)
     if r.status_code == 400:
         pytest.skip("a conta de teste não está vinculada a um atendente")
     assert r.status_code == 200 and r.json() == {"ok": True, "um_grupo": False}
-    assert cliente.get("/api/eu/menu", headers=cab).json() == {"um_grupo": False}
+    assert cliente.get("/api/eu/menu", headers=cab).json()["um_grupo"] is False
     quem = banco.um("SELECT atendente_id FROM preferencia_atendente WHERE chave = %s", (preferencia.CHAVE_MENU_UM_GRUPO,))["atendente_id"]
     outro = banco.um("SELECT id FROM atendente WHERE id <> %s ORDER BY id LIMIT 1", (quem,))["id"]
     assert preferencia.menu_um_grupo(outro) is True, "a preferência de um não muda a do outro"

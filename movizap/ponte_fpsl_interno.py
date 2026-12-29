@@ -35,10 +35,20 @@ class CaminhoInvalido(Exception):
     """Caminho com `..` ou vazio: 404."""
 
 
-def conferir(usuario: dict, caminho: str) -> None:
+# 🔵 28/12: o Hub Técnicos (OPE_2.1) passou a ser `atendimento`, como a tela Técnicos (dele:
+# *"só dê a mesma permissão dele para quem tem o 'técnicos'"*). 🚨 Esta ponte repassa QUALQUER
+# caminho do FPSL interno -- criar, finalizar e excluir OS, gerar do termo, checklist. Quem tem SÓ
+# o Hub não ganha isso: lê as OS por técnico, que é o que a aba dele mostra, e mais nada.
+SO_DO_HUB = ("os/por-tecnico", "os")
+
+
+def conferir(usuario: dict, caminho: str, metodo: str = "GET") -> None:
     if not caminho.strip("/") or ".." in caminho:
         raise CaminhoInvalido(caminho)
-    if not any(registro_telas.pode_acessar(usuario, t) for t in TELAS):
+    tem = [t for t in TELAS if registro_telas.pode_acessar(usuario, t)]
+    if not tem:
+        raise SemTela(caminho)
+    if tem == ["OPE_2.1"] and (metodo.upper() != "GET" or caminho.strip("/") not in SO_DO_HUB):
         raise SemTela(caminho)
 
 

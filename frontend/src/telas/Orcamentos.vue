@@ -33,6 +33,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { api, pedirBlob, ErroDeApi } from '../api/cliente.js'
 import { codigosPermitidos } from '../estado/sessao.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import AbasDoHub from './operacional/AbasDoHub.vue'
 import EditarOrcamento from '../componentes/EditarOrcamento.vue'
 import { useRoute } from 'vue-router'
 
@@ -213,6 +214,7 @@ function data(iso) {
 
 <template>
   <div class="tela">
+    <AbasDoHub atual="orcamentos" />
     <header class="tela__cabecalho">
       <div>
         <h1>Orçamentos</h1>

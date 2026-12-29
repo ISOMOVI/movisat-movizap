@@ -27,6 +27,7 @@ import { useRouter } from 'vue-router'
 
 import { api, ErroDeApi } from '../api/cliente.js'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
+import AbasDoHub from './operacional/AbasDoHub.vue'
 import { sessao } from '../estado/sessao.js'
 
 const router = useRouter()
@@ -161,6 +162,7 @@ async function criar() {
 
 <template>
   <div class="tela">
+    <AbasDoHub atual="tecnicos" />
     <header class="tela__cabecalho">
       <div>
         <h1>Técnicos</h1>

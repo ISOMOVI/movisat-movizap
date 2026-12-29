@@ -31,6 +31,9 @@ export const notificacoes = reactive({
      primeira resposta faz o menu desenhar `undefined` no primeiro quadro. */
   solicitacoes_novas: 0,
   assumidasNaoLidas: 0,
+  /* 🔵 28/12: as não lidas do chat interno, para o TOQUE (o selo do menu segue
+     com a conta dele). Declarado aqui pela lição de 22/10. */
+  chat_nao_lidas: 0,
   /* 🔵 28/10: as NOTAS INTERNAS que eu ainda não vi, uma entrada por conversa
      (`{conversa_id, quantas, nome, autor, trecho, mensagem_ids}`). Vem da mesma
      resposta de 8 em 8 s.

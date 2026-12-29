@@ -49,6 +49,7 @@ import { useRouter } from 'vue-router'
 
 import { api } from '../api/cliente.js'
 import { codigosPermitidos } from '../estado/sessao.js'
+import AbasDoHub from './operacional/AbasDoHub.vue'
 import AjudaDaTela from '../componentes/AjudaDaTela.vue'
 import CalendarioMes from '../componentes/CalendarioMes.vue'
 import { agrupar, chaveDoGrupo, dataBr, textosDoGrupo } from '../util/mensagem_agendamento.js'
@@ -672,6 +673,7 @@ onMounted(carregar)
          ajuda e o chip do código. 🆕 09/12: a navegação da semana mora nele, à
          direita, como no mockup aprovado -- uma linha a menos antes do que
          importa. A cobertura continua na ajuda, com o MESMO texto. -->
+    <AbasDoHub atual="agenda" />
     <header class="tela__cabecalho agd__cabecalho">
       <div class="agd__titulo">
         <h1>Agendamentos</h1>

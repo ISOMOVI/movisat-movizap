@@ -138,12 +138,33 @@ def test_o_grupo_tem_os_tres_itens_que_ele_pediu_todos_owner_e_com_menu():
     assert set(do_grupo) == set(esperado)
     for codigo, (titulo, rota) in esperado.items():
         t = do_grupo[codigo]
-        assert (t["titulo"], t["rota"], t["permissao"]) == (titulo, rota, "owner")
+        # 🔵 28/12, dele: o Hub Técnicos tem a MESMA permissão da tela Técnicos (`atendimento`);
+        # a Ordem de serviço e o Checklist interno seguem só owner.
+        assert (t["titulo"], t["rota"], t["permissao"]) == (titulo, rota, "atendimento" if codigo == "OPE_2.1" else "owner")
         assert "aba_de" not in t
     assert set(ponte.TELAS) == set(esperado)
     do_owner = [x["codigo"] for x in telas.do_usuario(OWNER)]
     assert all(c in do_owner for c in esperado)
-    assert not any(c in [x["codigo"] for x in telas.do_usuario(COMUM)] for c in esperado)
+    do_comum = [x["codigo"] for x in telas.do_usuario(COMUM)]
+    assert "OPE_2.1" in do_comum and "OPE_1.1" not in do_comum and "OPE_3.1" not in do_comum
+    assert telas.por_codigo("OPE_2.1")["permissao"] == telas.por_codigo("TEC_1.1")["permissao"], "o Hub segue a tela Técnicos"
+    for filha in ("TEC_1.1", "ATD_7.1", "ORC_1.1"):
+        assert telas.por_codigo(filha).get("aba_de") == "OPE_2.1", filha
+
+
+def test_quem_so_tem_o_hub_so_le_as_os_por_tecnico_2812(pedidos):
+    """🚨 A ponte repassa qualquer caminho do FPSL interno. O Hub abriu para `atendimento` em 28/12;
+    quem tem SÓ ele lê as OS por técnico e mais nada -- não cria, não finaliza, não exclui, não abre ficha."""
+    c = _cliente(COMUM)
+    assert c.get("/api/fpsl-interno/os/por-tecnico").status_code == 200
+    assert c.get("/api/fpsl-interno/os?limite=300&tecnico=Franck").status_code == 200
+    for metodo, caminho in (("get", "os/17231"), ("post", "os"), ("post", "os/17231/finalizar"), ("post", "os/17231/excluir"),
+                            ("get", "checklist/modelos"), ("get", "inventario/cliente/1"), ("post", "os/17231/salvar"),
+                            ("get", "dominio/tipo"), ("post", "os/por-tecnico")):
+        r = getattr(c, metodo)("/api/fpsl-interno/" + caminho)
+        assert r.status_code == 403, (metodo, caminho, r.status_code)
+    # quem tem a Ordem de serviço continua passando por tudo
+    assert _cliente(dict(COMUM, telas_concedidas=["OPE_1.1"])).get("/api/fpsl-interno/os/17231").status_code == 200
 
 
 def test_cada_uma_das_tres_telas_abre_a_ponte(pedidos):

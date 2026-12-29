@@ -237,10 +237,55 @@ function definirUmGrupo(ligado) {
   try { localStorage.setItem(CHAVE_UM_GRUPO, umGrupo.value ? '1' : '0') } catch { /* não lembra; segue */ }
 }
 function aoMudarUmGrupo(evento) { definirUmGrupo(evento.detail) }
+/* 🔵 28/12, dele: *"No item início, só tem o item início, vamos permitir criar mais 3
+   itens de atalho ali, que poderão ser escolhidos com base na árvore do menu lateral,
+   assim cada usuário coloca se quiser ali - itens da configuração não aparecem na
+   árvore - pode ter as 3 como 'atalho 1', 'atalho 2' e 3, e ao clicar abre um modal e
+   vai andando pela árvore - a árvore pode ligar com os dados de telas e permissões
+   para não ter a mais ou a menos, sem gerar contrarregra"*.
+
+   A árvore do modal é o PRÓPRIO `grupos` deste menu (que sai de `sessao.telas`, o que
+   o registro e a permissão entregaram a ESTA pessoa): não há lista paralela. Fora dela
+   só o Início e a Configuração. O servidor confere de novo ao gravar. */
+const atalhos = ref([null, null, null])
+const atalhoAberto = ref(-1)          // qual dos 3 lugares está sendo escolhido; -1 = modal fechado
+const grupoDoAtalho = ref('')         // '' = o passo dos grupos; com nome = as telas daquele grupo
+const erroAtalho = ref('')
+const telaDoAtalho = (cod) => (cod ? sessao.telas.find((t) => t.codigo === cod && !t.rota.includes('{')) || null : null)
+/* ⚠️ A árvore sai de `sessao.telas` (a mesma fonte de `grupos`), e NÃO de `grupos`: tela que virou
+   aba de outra (Agenda, Técnicos e Orçamentos dentro do Hub, as abas dos painéis) some do menu
+   mas continua sendo tela da pessoa -- e é justamente a que mais pede atalho. Fora ficam o
+   Início, a Configuração e rota com parâmetro: a mesma régua de `_telas_de_atalho` no servidor. */
+const arvoreDeAtalho = computed(() => {
+  const porGrupo = new Map()
+  for (const t of sessao.telas) {
+    if (!t.grupo || t.grupo === 'Configuração' || t.grupo === 'Início' || t.aba_de === 'CFG_0.1' || t.rota.includes('{')) continue
+    if (!porGrupo.has(t.grupo)) porGrupo.set(t.grupo, new Map())
+    const subs = porGrupo.get(t.grupo); const s = t.subgrupo || ''
+    if (!subs.has(s)) subs.set(s, [])
+    subs.get(s).push(t)
+  }
+  return [...porGrupo].map(([nome, subs]) => ({ nome,
+    subgrupos: [...subs].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : 0)).map(([sub, telas]) => ({ nome: sub, telas })) }))
+})
+const grupoEscolhido = computed(() => arvoreDeAtalho.value.find((g) => g.nome === grupoDoAtalho.value) || null)
+function abrirAtalho(i) { atalhoAberto.value = i; grupoDoAtalho.value = ''; erroAtalho.value = '' }
+function fecharAtalho() { atalhoAberto.value = -1 }
+async function gravarAtalho(codigo) {
+  const novo = atalhos.value.slice(); novo[atalhoAberto.value] = codigo
+  erroAtalho.value = ''
+  try {
+    const r = await api.put('/api/eu/menu-atalhos', { atalhos: novo })
+    atalhos.value = (r && Array.isArray(r.atalhos) ? r.atalhos : novo).concat([null, null, null]).slice(0, 3)
+    fecharAtalho()
+  } catch (e) { erroAtalho.value = (e && e.message) || 'Não foi possível gravar o atalho.' }
+}
+
 onMounted(async () => {
   window.addEventListener('movizap:menu-um-grupo', aoMudarUmGrupo)
   try {
     const r = await api.get('/api/eu/menu')
+    if (r && Array.isArray(r.atalhos)) atalhos.value = r.atalhos.concat([null, null, null]).slice(0, 3)
     if (r && typeof r.um_grupo === 'boolean') definirUmGrupo(r.um_grupo)
   } catch {
     // sem resposta: fica o que o navegador lembrava
@@ -484,6 +529,28 @@ const minhaFoto = computed(() => fotoDe(sessao.usuario?.atendenteId, sessao.usua
               >{{ curto(seloDaTela(tela.codigo)) }}</span>
             </RouterLink>
           </div>
+          <!-- 🆕 28/12: os 3 atalhos da pessoa, só no grupo Início. Lugar vazio chama
+               "Atalho N" e abre a árvore; lugar cheio é o link da tela, com o lápis para trocar. -->
+          <div v-if="grupo.nome === 'Início'" class="menu__sub menu__atalhos">
+            <template v-for="(cod, i) in atalhos" :key="'atalho-' + i">
+              <div v-if="telaDoAtalho(cod)" class="menu__atalho">
+                <RouterLink :to="telaDoAtalho(cod).rota" class="menu__link" active-class="" exact-active-class=""
+                            :title="`Atalho ${i + 1}: ${telaDoAtalho(cod).titulo}`">
+                  <i class="bi" :class="telaDoAtalho(cod).icone" aria-hidden="true"></i>
+                  <span class="menu__titulo">{{ telaDoAtalho(cod).titulo }}</span>
+                </RouterLink>
+                <button type="button" class="menu__atalho-trocar" :aria-label="`Trocar o atalho ${i + 1}`"
+                        :title="`Trocar o atalho ${i + 1}`" @click="abrirAtalho(i)">
+                  <i class="bi bi-pencil" aria-hidden="true"></i>
+                </button>
+              </div>
+              <button v-else type="button" class="menu__link menu__atalho-vazio"
+                      :title="`Escolher a tela do atalho ${i + 1}`" @click="abrirAtalho(i)">
+                <i class="bi bi-plus-square" aria-hidden="true"></i>
+                <span class="menu__titulo">Atalho {{ i + 1 }}</span>
+              </button>
+            </template>
+          </div>
         </template>
       </div>
 
@@ -518,6 +585,34 @@ const minhaFoto = computed(() => fotoDe(sessao.usuario?.atendenteId, sessao.usua
         <i class="bi bi-box-arrow-left" aria-hidden="true"></i>
         <span class="menu__acao-texto">Sair</span>
       </button>
+    </div>
+
+    <!-- 🆕 28/12: escolher a tela de um atalho andando pela árvore do menu (grupo → tela). -->
+    <div v-if="atalhoAberto >= 0" class="sair__fundo" @click.self="fecharAtalho" @keydown.esc="fecharAtalho">
+      <section class="sair__caixa atalho__caixa" role="dialog" aria-modal="true" aria-labelledby="atalhoTitulo">
+        <h2 id="atalhoTitulo" class="sair__titulo">Atalho {{ atalhoAberto + 1 }}{{ grupoEscolhido ? ' · ' + grupoEscolhido.nome : '' }}</h2>
+        <p v-if="erroAtalho" class="aviso aviso--erro" role="alert">{{ erroAtalho }}</p>
+        <div v-if="!grupoEscolhido" class="atalho__lista">
+          <button v-for="g in arvoreDeAtalho" :key="g.nome" type="button" class="atalho__item" @click="grupoDoAtalho = g.nome">
+            <span>{{ g.nome }}</span><i class="bi bi-chevron-right" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div v-else class="atalho__lista">
+          <template v-for="s in grupoEscolhido.subgrupos" :key="s.nome">
+            <p v-if="s.nome" class="atalho__sub">{{ s.nome }}</p>
+            <button v-for="t in s.telas" :key="t.codigo" type="button" class="atalho__item"
+                    :disabled="atalhos.includes(t.codigo) && atalhos[atalhoAberto] !== t.codigo"
+                    :aria-pressed="atalhos[atalhoAberto] === t.codigo" @click="gravarAtalho(t.codigo)">
+              <span><i class="bi" :class="t.icone" aria-hidden="true"></i> {{ t.titulo }}</span>
+            </button>
+          </template>
+        </div>
+        <div class="sair__botoes">
+          <button v-if="grupoEscolhido" type="button" class="botao botao--contorno" @click="grupoDoAtalho = ''">Voltar</button>
+          <button v-if="atalhos[atalhoAberto]" type="button" class="botao botao--contorno" @click="gravarAtalho(null)">Tirar atalho</button>
+          <button type="button" class="botao botao--primario" @click="fecharAtalho">Cancelar</button>
+        </div>
+      </section>
     </div>
 
     <div v-if="confirmandoSair" class="sair__fundo" @click.self="confirmandoSair = false">
@@ -851,4 +946,22 @@ const minhaFoto = computed(() => fotoDe(sessao.usuario?.atendenteId, sessao.usua
 .menu__pe-tema { padding: 0 var(--e-3) 0; opacity: .45; flex: none; line-height: 0; }
 .menu__eu-moldura { position: relative; flex: none; display: inline-flex; }
 .menu__eu-moldura :deep(.tema-desenho--enfeite) { z-index: var(--z-conteudo); }
+
+/* 🆕 28/12: os 3 atalhos do grupo Início. O lugar vazio é um botão com o desenho do item
+   de menu, mais apagado; o cheio é o item, com o lápis de trocar à direita. */
+.menu__atalhos { margin-top: var(--e-1); }
+.menu__atalho { display: flex; align-items: center; }
+.menu__atalho .menu__link { flex: 1; min-width: 0; }
+.menu__atalho-vazio { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; opacity: .65; }
+.menu__atalho-vazio:hover { opacity: 1; }
+.menu__atalho-trocar { flex: none; background: none; border: 0; color: inherit; cursor: pointer; padding: var(--e-1) var(--e-2); opacity: 0; border-radius: var(--r-md); }
+.menu__atalho:hover .menu__atalho-trocar, .menu__atalho-trocar:focus-visible { opacity: .8; }
+.menu--compacto .menu__atalho-trocar { display: none; }
+.atalho__caixa { width: min(420px, calc(100vw - 2 * var(--e-4))); }
+.atalho__lista { display: flex; flex-direction: column; gap: var(--e-1); max-height: 50vh; overflow-y: auto; margin: var(--e-3) 0; }
+.atalho__item { display: flex; align-items: center; justify-content: space-between; gap: var(--e-2); width: 100%; padding: var(--e-2) var(--e-3); font: inherit; text-align: left; color: var(--texto); background: var(--superficie); border: var(--borda-fina) solid var(--borda); border-radius: var(--r-md); cursor: pointer; }
+.atalho__item:hover:not(:disabled) { background: var(--superficie-2); }
+.atalho__item[aria-pressed="true"] { border-color: var(--acento); }
+.atalho__item:disabled { opacity: .45; cursor: default; }
+.atalho__sub { margin: var(--e-2) 0 0; font-size: var(--txt-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--texto-fraco); }
 </style>

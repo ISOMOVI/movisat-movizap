@@ -591,7 +591,13 @@ TELAS = [
         "icone": "bi-person-gear",
         "descricao": "As OS de cada técnico, e o caminho para Técnicos, Agenda, Orçamentos e pagamento.",
         "grupo": "Operacional",
-        "permissao": "owner",
+        # 🔵 28/12, dele, sobre tirar Técnicos, Agenda e Orçamentos do menu e pôr dentro do Hub:
+        # *"só dê a mesma permissão dele para quem tem o 'técnicos'"*. A `TEC_1.1` é
+        # `atendimento`; o Hub passa a ser também, e por isso as três podem ser `aba_de` dele
+        # sem trancar a porta de ninguém (`teste_telas.py`).
+        # 🚨 O Hub NÃO abre o resto do FPSL interno: quem só tem a `OPE_2.1` passa pela ponte
+        # apenas para LER as OS por técnico (`ponte_fpsl_interno.conferir`).
+        "permissao": "atendimento",
         "fase": 1,
     },
     {
@@ -968,6 +974,12 @@ TELAS = [
         "codigo": "ATD_7.1",
         "titulo": "Agendamentos",
         "rota": "/agendamentos",
+        # 🔵 28/12, dele: *"a aba 'Técnicos' já pode vir para dentro da aba dele em 'Hub
+        # técnicos'; bem como agendas e orçamentos; 'Serviços e pagamentos' ainda não"*.
+        # Só APRESENTAÇÃO: quem alcança o Hub (`OPE_2.1`) deixa de ver este item solto no
+        # menu e chega por dentro do Hub; quem não alcança continua com o item, como antes
+        # (a regra da mãe presente, do `MenuLateral`). Rota e permissão não mudam.
+        "aba_de": "OPE_2.1",
         "icone": "bi-calendar-check",
         "descricao": "Os serviços agendados: semana, grid e as ações de cada compromisso.",
         "permissao": "atendimento",
@@ -999,6 +1011,12 @@ TELAS = [
         "codigo": "ORC_1.1",
         "titulo": "Orçamentos",
         "rota": "/orcamentos",
+        # 🔵 28/12, dele: *"a aba 'Técnicos' já pode vir para dentro da aba dele em 'Hub
+        # técnicos'; bem como agendas e orçamentos; 'Serviços e pagamentos' ainda não"*.
+        # Só APRESENTAÇÃO: quem alcança o Hub (`OPE_2.1`) deixa de ver este item solto no
+        # menu e chega por dentro do Hub; quem não alcança continua com o item, como antes
+        # (a regra da mãe presente, do `MenuLateral`). Rota e permissão não mudam.
+        "aba_de": "OPE_2.1",
         "icone": "bi-receipt-cutoff",
         "descricao": "Os orçamentos emitidos: número, técnico, valor, OS e o PDF.",
         "permissao": "atendimento",
@@ -1032,6 +1050,12 @@ TELAS = [
         "codigo": "TEC_1.1",
         "titulo": "Técnicos",
         "rota": "/tecnicos",
+        # 🔵 28/12, dele: *"a aba 'Técnicos' já pode vir para dentro da aba dele em 'Hub
+        # técnicos'; bem como agendas e orçamentos; 'Serviços e pagamentos' ainda não"*.
+        # Só APRESENTAÇÃO: quem alcança o Hub (`OPE_2.1`) deixa de ver este item solto no
+        # menu e chega por dentro do Hub; quem não alcança continua com o item, como antes
+        # (a regra da mãe presente, do `MenuLateral`). Rota e permissão não mudam.
+        "aba_de": "OPE_2.1",
         # ⚠️ NÃO é `bi-person-vcard`: aquele já é o da `CFG_14.1` (Vínculo dos
         # técnicos), e duas telas de técnico com o mesmo desenho no menu é o
         # tipo de detalhe que faz alguém clicar na errada.

@@ -460,3 +460,32 @@ def menu_um_grupo(atendente_id: int | None) -> bool:
 def definir_menu_um_grupo(atendente_id: int, ligado: bool) -> dict:
     _gravar(atendente_id, CHAVE_MENU_UM_GRUPO, "true" if ligado else "false")
     return {"ok": True, "um_grupo": bool(ligado)}
+
+
+# 🔵 28/12, dele: *"No item início, só tem o item início, vamos permitir criar mais 3 itens de
+# atalho ali, que poderão ser escolhidos com base na árvore do menu lateral, assim cada usuário
+# coloca se quiser"*. Guarda só os CÓDIGOS de tela, na ordem dos 3 lugares; quem diz se a pessoa
+# ainda alcança a tela é o registro de telas, na rota (`/api/eu/menu`), não este arquivo.
+CHAVE_MENU_ATALHOS = "menu_atalhos"
+MAX_ATALHOS = 3
+
+
+def menu_atalhos(atendente_id: int | None) -> list:
+    vazio = [None] * MAX_ATALHOS
+    if not atendente_id:
+        return vazio
+    try:
+        lido = json.loads(_ler(atendente_id, CHAVE_MENU_ATALHOS) or "[]")
+    except ValueError:
+        return vazio
+    if not isinstance(lido, list):
+        return vazio
+    lido = [c if isinstance(c, str) and c else None for c in lido][:MAX_ATALHOS]
+    return lido + [None] * (MAX_ATALHOS - len(lido))
+
+
+def definir_menu_atalhos(atendente_id: int, codigos: list) -> dict:
+    limpo = [c if isinstance(c, str) and c else None for c in codigos][:MAX_ATALHOS]
+    limpo += [None] * (MAX_ATALHOS - len(limpo))
+    _gravar(atendente_id, CHAVE_MENU_ATALHOS, json.dumps(limpo))
+    return {"ok": True, "atalhos": limpo}

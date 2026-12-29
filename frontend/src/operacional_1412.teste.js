@@ -111,6 +111,8 @@ vi.mock('./api/cliente.js', () => ({ api: { post: (rota, corpo) => {
   if (rota.includes('/checklist/para-o-tecnico')) { estado.link = { token: 'tok', criado_em: '2026-12-14T18:30:00+00:00', criado_por: 'movizap:Erika', expira_em: '2026-12-17T18:30:00+00:00', aberto_em: null }; return Promise.resolve({ link: 'https://forms.movisat.com.br/f/checklist?c=tok', expira_em: estado.link.expira_em, tecnico: 'Franck', telefone: estado.telefone, texto: 'Olá, Franck! Segue o checklist da OS 17251.' }) }
   return Promise.resolve({ ok: true, destino: corpo.por === 'whatsapp' ? '+5518999990000' : 'contato@exemplo.test' })
 } } }))
+/* 28/12: o Hub desenha as abas por `AbasDoHub`, que pergunta à sessão se a pessoa alcança o Hub. */
+vi.mock('./estado/sessao.js', () => ({ sessao: { telas: [{ codigo: 'OPE_2.1' }] } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { os: '17251' } }), useRouter: () => ({ push: (x) => estado.rotas.push(x) }) }))
 
 import OrdemDeServico from './telas/operacional/OrdemDeServico.vue'
@@ -123,10 +125,16 @@ async function montar(c) {
   await flushPromises()
   return w
 }
+/* 28/12: a Lista nasce em branco; quem precisa da grade aperta o Buscar. */
+async function montarComBusca(c) {
+  const w = await montar(c)
+  await w.find('form').trigger('submit'); await flushPromises()
+  return w
+}
 const botao = (w, texto) => w.findAll('button').find((b) => b.text().trim() === texto)
 const comeca = (w, texto) => w.findAll('button').find((b) => b.text().trim().startsWith(texto))
 async function abrirFicha() {
-  const w = await montar(OrdemDeServico)
+  const w = await montarComBusca(OrdemDeServico)
   await botao(w, 'Abrir').trigger('click'); await flushPromises()
   return w
 }
@@ -138,7 +146,7 @@ beforeEach(() => {
 
 describe('OPE_1.1 — Lista (com a Consulta dentro)', () => {
   it('as 5 abas, os filtros básicos e nenhuma tela de resumo; a OS impressa não é aba', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     expect(w.findAll('[role="tab"]').map((b) => b.text())).toEqual(['Lista', 'A OS', 'Gerar do termo', 'Relatório', 'Cadastros'])
     const t = w.text()
     for (const r of ['Ordem de serviço', 'Nova OS', 'Abertura — de', 'Abertura — até', 'Fechamento — de', 'Fechamento — até', 'Cód. cliente', 'Nome / Razão social', 'Contato',
@@ -149,16 +157,40 @@ describe('OPE_1.1 — Lista (com a Consulta dentro)', () => {
     expect(estado.gets.some((g) => g === 'resumo')).toBe(false)
   })
 
-  it('a grade tem as colunas do mockup e a OS com número, cliente, status e prazo', async () => {
+  it('nasce em BRANCO: nada vai ao servidor antes do filtro, sem grade nem contagem; o Buscar traz, o Limpar volta ao branco', async () => {
     const w = await montar(OrdemDeServico)
+    expect(estado.gets.some((g) => g.startsWith('os?') || g.startsWith('os/visao'))).toBe(false)
+    expect(w.find('table.tabela').exists()).toBe(false)
+    expect(w.text()).not.toContain('Nenhuma OS com estes filtros')
+    expect(w.text()).not.toMatch(/Todas ·|de \d+ OS/)
+    for (const r of ['Todas', 'No prazo', 'Em atraso', 'Finalizadas', 'Buscar', 'Abertura — de']) expect(w.text()).toContain(r)
+    await w.find('form').trigger('submit'); await flushPromises()
+    expect(estado.gets.filter((g) => g.startsWith('os?')).length).toBe(1)
+    expect(w.text()).toContain('Todas · 47'); expect(w.find('table.tabela').exists()).toBe(true)
+    await botao(w, 'Limpar').trigger('click'); await flushPromises()
+    expect(estado.gets.filter((g) => g.startsWith('os?')).length).toBe(1)
+    expect(w.find('table.tabela').exists()).toBe(false); expect(w.text()).not.toContain('Todas · 47')
+  })
+
+  it('a grade tem a barra de rolagem dos painéis ANTES da caixa que rola (ela fica no alto, não no pé)', async () => {
+    const w = await montarComBusca(OrdemDeServico)
+    const barra = w.findComponent({ name: 'BarraDeRolagem' })
+    expect(barra.exists()).toBe(true)
+    expect(barra.props('rolo')).toBe(w.find('.os__rolavel').element)
+    expect(w.html().indexOf('os__rolavel')).toBeGreaterThan(-1)
+  })
+
+  it('a grade tem as colunas do mockup e a OS com número, cliente, status e prazo', async () => {
+    const w = await montarComBusca(OrdemDeServico)
     expect(w.findAll('thead th').map((x) => x.text()).filter(Boolean)).toEqual(['Nº', 'Abertura', 'Cliente', 'Descrição', 'Responsável', 'Tipo', 'Situação', 'Status', 'Prazo'])
     for (const r of ['17251', 'Pastelaria Velasco', 'cód. 30652', 'Franck', 'Ordem de Serviço', 'Agendar serviço', 'Agendado', 'no prazo', '1 de 47 OS']) expect(w.text()).toContain(r)
   })
 
-  it('nasce no mês atual, e os filtros de DATA e os avançados vão ao servidor', async () => {
-    const w = await montar(OrdemDeServico)
+  it('o período sugerido é o DIA DE HOJE, e os filtros de DATA e os avançados vão ao servidor', async () => {
+    const w = await montarComBusca(OrdemDeServico)
     const primeira = estado.gets.find((g) => g.startsWith('os?'))
-    expect(primeira).toMatch(/abertura_de=\d{4}-\d{2}-01/); expect(primeira).toMatch(/abertura_ate=\d{4}-\d{2}-\d{2}/)
+    const d = new Date(); const hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    expect(primeira).toContain('abertura_de=' + hoje); expect(primeira).toContain('abertura_ate=' + hoje)
     expect(w.text()).not.toContain('Placa (oficina)')
     await botao(w, 'Filtros avançados').trigger('click')
     for (const r of ['Nº da OS', 'Problema', 'Prioridade', 'Produto / Serviço', 'Material / Serviço', 'Status do técnico', 'Agendamento — de', 'Agendamento — até', 'Placa (oficina)', 'Cidade', 'Estado', 'Fechar filtros avançados']) expect(w.text()).toContain(r)
@@ -171,7 +203,7 @@ describe('OPE_1.1 — Lista (com a Consulta dentro)', () => {
   })
 
   it('o seletor de prazo filtra; as visões trocam a grade pelas colunas da Consulta', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await comeca(w, 'Em atraso').trigger('click'); await flushPromises()
     expect(estado.gets.at(-1)).toContain('prazo=em_atraso')
     await botao(w, 'Por produto/serviço').trigger('click'); await flushPromises()
@@ -183,7 +215,7 @@ describe('OPE_1.1 — Lista (com a Consulta dentro)', () => {
   })
 
   it('o seletor de colunas liga a coluna Origem e guarda a escolha', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Colunas').trigger('click')
     const origem = w.findAll('.os__colunas-lista label').find((l) => l.text() === 'Origem')
     await origem.find('input').setValue(true)
@@ -306,7 +338,7 @@ describe('OPE_1.1 — A OS (a ficha)', () => {
   })
 
   it('Nova OS abre o formulário em branco, com a prioridade Normal, e o Salvar cria', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await comeca(w, 'Nova OS').trigger('click'); await flushPromises()
     expect(w.text()).toContain('Nova OS'); expect(w.findAll('.os__sec-nome').map((x) => x.text())).toEqual(['Cabeçalho', 'Cliente', 'Veículo', 'Itens', 'Técnicos e agendamento', 'Equipamentos (oficina)', 'Solução técnica'])
     /* 🔵 Dele, 14/12: "não há campo de técnico na OS" -- o técnico e a data ficam à vista já na OS em branco, e vão junto no Salvar. */
@@ -380,7 +412,7 @@ describe('OPE_1.1 — o checklist do técnico dentro da OS (link por OS)', () =>
 
 describe('OPE_1.1 — Gerar do termo (as etapas da Operações do FPSL, mais "Itens por placa")', () => {
   async function ateAsPlacas() {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Gerar do termo').trigger('click'); await flushPromises()
     await w.find('#opPerfil').setValue('contrato_novo')
     const entrada = w.find('input[type="file"]')
@@ -391,7 +423,7 @@ describe('OPE_1.1 — Gerar do termo (as etapas da Operações do FPSL, mais "It
   const avancar = async (w) => { await comeca(w, 'Avançar').trigger('click'); await flushPromises() }
 
   it('cinco etapas numeradas, trancadas na ordem; o Avançar diz o que falta', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Gerar do termo').trigger('click'); await flushPromises()
     expect(w.findAll('.op__nome').map((x) => x.text())).toEqual(['Documento', 'Cliente', 'Placas', 'Itens por placa', 'Ordens de serviço'])
     expect(w.findAll('.op__marca').map((x) => x.text())).toEqual(['1', '2', '3', '4', '5'])
@@ -450,7 +482,7 @@ describe('OPE_1.1 — Gerar do termo (as etapas da Operações do FPSL, mais "It
   })
 
   it('a recusa da leitura aparece na etapa 1', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Gerar do termo').trigger('click'); await flushPromises()
     await w.find('#opPerfil').setValue('rescisao')
     expect(w.text()).toContain('Termo (PDF)')
@@ -459,14 +491,14 @@ describe('OPE_1.1 — Gerar do termo (as etapas da Operações do FPSL, mais "It
 
 describe('OPE_1.1 — Relatório e Cadastros', () => {
   it('relatório: filtros da raspagem e o detalhe Material/Serviço por OS', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Relatório').trigger('click'); await flushPromises()
     for (const r of ['Nome / Razão social', 'Este mês', 'Últimos 90 dias', 'No prazo e em atraso', 'Imprimir', 'Exportar', 'Descrição detalhada', 'OS Nº 17251 — Material/Serviço', 'Serviços', 'S-045']) expect(w.text()).toContain(r)
     expect(estado.gets.filter((g) => g.includes('com_itens=1')).length).toBe(2)
   })
 
   it('os cinco cadastros ficam juntos na aba Cadastros, com as colunas de cada tela de origem', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Cadastros').trigger('click'); await flushPromises()
     for (const a of ['Prioridade', 'Problema', 'Tipo', 'Situação', 'Status']) expect(botao(w, a)).toBeTruthy()
     for (const r of ['SLA', 'Limite', 'SLA Ordem de Serviço', 'Somente dias úteis', 'Ativo', 'Baixa', '48:00', '24:00', 'Urgente', '1:00', 'Nova prioridade', 'Editar']) expect(w.text()).toContain(r)
@@ -482,7 +514,7 @@ describe('OPE_1.1 — Relatório e Cadastros', () => {
   })
 
   it('prioridade: editar manda o SLA em minutos', async () => {
-    const w = await montar(OrdemDeServico)
+    const w = await montarComBusca(OrdemDeServico)
     await botao(w, 'Cadastros').trigger('click'); await flushPromises()
     await botao(w, 'Editar').trigger('click')
     const campos = w.findAll('form.ope__nova input[type="text"]')

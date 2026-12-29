@@ -1375,7 +1375,7 @@ async def passagem_painel_fpsl(caminho: str, request: Request,
 async def passagem_fpsl_interno(caminho: str, request: Request,
                                 usuario: dict = Depends(auth.get_usuario)):
     try:
-        ponte_fpsl_interno.conferir(usuario, caminho)
+        ponte_fpsl_interno.conferir(usuario, caminho, request.method)
     except ponte_fpsl_interno.CaminhoInvalido:
         raise HTTPException(status_code=404, detail="Caminho inválido.")
     except ponte_fpsl_interno.SemTela:
@@ -4897,6 +4897,11 @@ def minhas_notificacoes(usuario: dict = Depends(auth.get_usuario)):
         "ativa": bool(linha and linha["notificacao_ativa"]),
         **preferencia.notificacao(eu),
         "abas": {"minhas": len(minhas), "time": len(do_time)},
+        # 🔵 28/12, dele: *"ao chegar mensagem interna, notificação com som, como do
+        # whatsapp externo também"*. A conta é a mesma do selo do menu (`chat.nao_lidas`);
+        # vem por AQUI porque esta rota roda de 8 em 8 s também com a aba oculta, que é
+        # quando o som e o balão importam. Quem não tem a tela do chat recebe 0.
+        "chat_nao_lidas": _chat_nao_lidas_para_o_toque(usuario, eu),
         # 🔵 22/10: o terceiro selo do menu. Sai daqui, e nao de rota
         # propria, porque esta rota ja bate em toda tela -- um ritmo so.
         "email_nao_lidos": _email_nao_lidos(eu),
@@ -5039,10 +5044,57 @@ class MeuMenuUmGrupo(BaseModel):
     ligado: bool
 
 
+def _chat_nao_lidas_para_o_toque(usuario: dict, eu: int) -> int:
+    try:
+        if not any(t["codigo"] == "ATD_6.1" for t in registro_telas.do_usuario(usuario)):
+            return 0
+        return int(chat.nao_lidas(eu) or 0)
+    except Exception:  # o toque do chat nunca derruba as notificações do WhatsApp
+        return 0
+
+
 @app.get("/api/eu/menu")
 def meu_menu(usuario: dict = Depends(auth.get_usuario)):
-    """🔵 15/12: o menu lateral com um grupo aberto por vez, por pessoa."""
-    return {"um_grupo": preferencia.menu_um_grupo(_atendente_do_usuario(usuario))}
+    """🔵 15/12: o menu lateral com um grupo aberto por vez, por pessoa.
+    🔵 28/12: e os 3 atalhos do grupo Início. Atalho de tela que a pessoa deixou de
+    alcançar volta vazio (`None`): o lugar continua lá, a tela não."""
+    eu = _atendente_do_usuario(usuario)
+    pode = _telas_de_atalho(usuario)
+    return {"um_grupo": preferencia.menu_um_grupo(eu),
+            "atalhos": [c if c in pode else None for c in preferencia.menu_atalhos(eu)]}
+
+
+def _telas_de_atalho(usuario: dict) -> dict:
+    """As telas que podem virar atalho: as que ESTA pessoa alcança (`do_usuario`, a mesma
+    lista do menu -- sem régua paralela), fora o próprio Início, a Configuração (dele: "itens
+    da configuração não aparecem na árvore") e rota com parâmetro."""
+    return {t["codigo"]: t for t in registro_telas.do_usuario(usuario)
+            if t.get("grupo") and t.get("grupo") != "Configuração"
+            and t.get("aba_de") != "CFG_0.1" and t["codigo"] != "INI_1.1"
+            and "{" not in (t.get("rota") or "")}
+
+
+class MeusAtalhos(BaseModel):
+    atalhos: list[str | None] = Field(default_factory=list, max_length=3)
+
+
+@app.put("/api/eu/menu-atalhos")
+def definir_meus_atalhos(dados: MeusAtalhos,
+                         usuario: dict = Depends(auth.get_usuario)):
+    """Os 3 atalhos do Início. Sem `requer_tela`: é a pessoa ajustando a si mesma."""
+    eu = _atendente_do_usuario(usuario)
+    if not eu:
+        raise HTTPException(status_code=400,
+                            detail="Sua conta não está vinculada a um atendente.")
+    pode = _telas_de_atalho(usuario)
+    escolhidos = [c or None for c in dados.atalhos]
+    for c in escolhidos:
+        if c and c not in pode:
+            raise HTTPException(status_code=400, detail="Essa tela não está no seu menu.")
+    cheios = [c for c in escolhidos if c]
+    if len(cheios) != len(set(cheios)):
+        raise HTTPException(status_code=400, detail="A mesma tela já está em outro atalho.")
+    return preferencia.definir_menu_atalhos(eu, escolhidos)
 
 
 @app.put("/api/eu/menu-um-grupo")

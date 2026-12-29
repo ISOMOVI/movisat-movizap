@@ -89,3 +89,23 @@ export function decidirToqueNota(antes, depois, aVista = null) {
   if (agora.length > TETO) return { tocar: false, motivo: 'acima do teto', notas: [] }
   return { tocar: true, motivo: 'nota nova', notas: novas }
 }
+
+/* ============================================================================
+   Quando o CHAT INTERNO toca (28/12)
+   ----------------------------------------------------------------------------
+   🔵 Pedido dele: *"ao chegar mensagem interna, notificação com som, como do
+   whatsapp externo também"*.
+
+   A régua, no molde das outras duas:
+     1. Toca quando a conta de não lidas do chat interno SOBE.
+     2. A primeira leitura depois de abrir o painel nunca toca (senão todo F5
+        tocaria).
+     3. Com a tela do chat aberta E à vista não toca: a pessoa está lendo.
+   Ler mensagens faz a conta cair -- queda nunca toca.
+   ============================================================================ */
+export function decidirToqueChat(antes, agora, chatAVista = false) {
+  if (antes === null || antes === undefined) return { tocar: false, motivo: 'primeira leitura' }
+  if (!(Number(agora) > Number(antes))) return { tocar: false, motivo: 'nada novo' }
+  if (chatAVista) return { tocar: false, motivo: 'chat à vista' }
+  return { tocar: true, motivo: 'mensagem nova no chat interno' }
+}

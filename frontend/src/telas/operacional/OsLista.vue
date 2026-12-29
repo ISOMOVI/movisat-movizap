@@ -6,16 +6,27 @@
 
    Filtros e colunas: raspagem do hControl, 3.1 (Lista) e 4 (Consulta).
    🚨 A tela mostra o dado e age; não comenta o dado.
+
+   🔵 28/12 (dele, com as 1.532 OS de 2026 importadas): *"abre em branco,
+   aguardando dados do filtro, para evitar carregar tudo isso de tela"* e *"o
+   espaço no grid também não cabe na tela, então precisamos de um scroll fixo
+   abaixo do cabeçalho e não no fim da tela"*. A Lista nasce SEM buscar: só o
+   Buscar (ou o seletor de prazo, ou uma visão) vai ao servidor; o Limpar volta
+   ao branco. A grade ganhou a `BarraDeRolagem` dos painéis, grudada no alto.
    ============================================================================ */
 import { computed, onMounted, reactive, ref } from 'vue'
 
+import BarraDeRolagem from '../../componentes/BarraDeRolagem.vue'
 import { interno } from '../../api/fpslInterno.js'
-import { baixarCsv, classeDoStatus, dataHora, din, horas, mesAtual, prazo, txt } from './osUtil.js'
+import { baixarCsv, classeDoStatus, dataHora, din, horas, prazo, txt } from './osUtil.js'
 
 const emit = defineEmits(['abrir'])
 
-const [inicio, fim] = mesAtual()
-const VAZIO = { abertura_de: inicio, abertura_ate: fim, fechamento_de: '', fechamento_ate: '', cliente_codigo: '', cliente: '', contato: '',
+/* 28/12 (dele): *"o filtro sugerido também pode ser sempre do dia de hoje, para evitar clique automático e
+   lotar a base"*. O período sugerido é HOJE (data local), não o mês. */
+const agora = new Date(); const p2 = (n) => String(n).padStart(2, '0')
+const hoje = `${agora.getFullYear()}-${p2(agora.getMonth() + 1)}-${p2(agora.getDate())}`
+const VAZIO = { abertura_de: hoje, abertura_ate: hoje, fechamento_de: '', fechamento_ate: '', cliente_codigo: '', cliente: '', contato: '',
   numero: '', tipo_id: '', problema_id: '', prioridade_id: '', situacao_id: '', status_codigo: '', produto: '', material: '', tecnico: '',
   status_tecnico: '', agendamento_de: '', agendamento_ate: '', placa: '', placa_oficina: '', cidade: '', uf: '' }
 const f = reactive({ ...VAZIO })
@@ -27,6 +38,9 @@ const linhasVisao = ref([])
 const dom = reactive({ tipo: [], problema: [], prioridade: [], situacao: [], status: [], tecnicos: [] })
 const erro = ref('')
 const carregando = ref(false)
+const buscou = ref(false)          // a Lista nasce em branco: nada vem do servidor antes do primeiro gesto
+const rolo = ref(null)             // a caixa que rola a grade de lado; a barra do alto é um controle para ela
+const SEM_DADOS = () => ({ contagem: { todas: 0, no_prazo: 0, em_atraso: 0, finalizadas: 0 }, total: 0, itens: [], agora: '' })
 
 const PRAZOS = [['', 'Todas', 'todas'], ['no_prazo', 'No prazo', 'no_prazo'], ['em_atraso', 'Em atraso', 'em_atraso'], ['finalizadas', 'Finalizadas', 'finalizadas']]
 const VISOES = [['geral', 'Visão geral'], ['produto', 'Por produto/serviço'], ['material', 'Por material/serviço'], ['tecnico', 'Por técnico'], ['hora', 'Por hora']]
@@ -51,7 +65,7 @@ function consulta() {
   return p
 }
 async function buscar() {
-  erro.value = ''; carregando.value = true
+  erro.value = ''; carregando.value = true; buscou.value = true
   try {
     const p = consulta()
     if (visao.value === 'geral') {
@@ -62,7 +76,7 @@ async function buscar() {
     }
   } catch (e) { erro.value = txt(e) } finally { carregando.value = false }
 }
-function limpar() { Object.assign(f, VAZIO); prazoSel.value = ''; buscar() }
+function limpar() { Object.assign(f, VAZIO); prazoSel.value = ''; visao.value = 'geral'; buscou.value = false; dados.value = SEM_DADOS(); linhasVisao.value = [] }
 function escolherPrazo(p) { prazoSel.value = p; visao.value = 'geral'; buscar() }
 function escolherVisao(v) { visao.value = v; buscar() }
 
@@ -100,7 +114,7 @@ async function carregarDominios() {
     Object.assign(dom, { tipo: tipo.itens, problema: problema.itens, prioridade: prioridade.itens, situacao: situacao.itens, status: status.itens, tecnicos: tecnicos.itens })
   } catch (e) { erro.value = txt(e) }
 }
-onMounted(() => { carregarDominios(); buscar() })
+onMounted(() => { carregarDominios() })
 defineExpose({ buscar })
 </script>
 
@@ -143,7 +157,7 @@ defineExpose({ buscar })
 
       <div class="os__barra">
         <div class="os__seg" role="group" aria-label="Prazo">
-          <button v-for="p in PRAZOS" :key="p[0]" type="button" :aria-pressed="prazoSel === p[0] && visao === 'geral'" @click="escolherPrazo(p[0])">{{ p[1] }} · {{ dados.contagem[p[2]] }}</button>
+          <button v-for="p in PRAZOS" :key="p[0]" type="button" :aria-pressed="prazoSel === p[0] && visao === 'geral'" @click="escolherPrazo(p[0])">{{ p[1] }}<template v-if="buscou"> · {{ dados.contagem[p[2]] }}</template></button>
         </div>
         <div class="os__grupo">
           <button type="button" class="botao botao--contorno botao--pequeno" @click="avancados = !avancados">{{ avancados ? 'Fechar filtros avançados' : 'Filtros avançados' }}</button>
@@ -164,10 +178,12 @@ defineExpose({ buscar })
       <button v-for="v in VISOES" :key="v[0]" type="button" :aria-pressed="visao === v[0]" @click="escolherVisao(v[0])">{{ v[1] }}</button>
     </div>
 
+    <template v-if="buscou">
     <p v-if="carregando" class="apagado">Carregando…</p>
 
     <template v-else-if="visao === 'geral'">
-      <div class="cartao os__rolavel">
+      <BarraDeRolagem :rolo="rolo" rotulo="lista de OS" />
+      <div ref="rolo" class="cartao os__rolavel">
         <table class="tabela">
           <thead><tr><th v-for="c in colunas" :key="c[0]">{{ c[1] }}</th><th></th></tr></thead>
           <tbody>
@@ -223,6 +239,7 @@ defineExpose({ buscar })
         </tbody>
       </table>
     </div>
+    </template>
   </section>
 </template>
 

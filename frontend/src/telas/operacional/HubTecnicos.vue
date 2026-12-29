@@ -11,6 +11,7 @@ import { onMounted, ref } from 'vue'
 
 import { interno } from '../../api/fpslInterno.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
+import AbasDoHub from './AbasDoHub.vue'
 
 const erro = ref('')
 const tecnicos = ref([])
@@ -45,13 +46,7 @@ onMounted(carregar)
       </div>
     </header>
 
-    <nav class="ope__abas" aria-label="Abas do Hub Técnicos">
-      <span class="ope__aba ope__aba--ativa" aria-current="page">OS do técnico</span>
-      <RouterLink class="ope__aba" to="/tecnicos">Técnicos</RouterLink>
-      <RouterLink class="ope__aba" to="/agendamentos">Agenda</RouterLink>
-      <RouterLink class="ope__aba" to="/orcamentos">Orçamentos</RouterLink>
-      <RouterLink class="ope__aba" to="/paineis/financeiro">Serviços e pagamento</RouterLink>
-    </nav>
+    <AbasDoHub atual="os" />
 
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
 

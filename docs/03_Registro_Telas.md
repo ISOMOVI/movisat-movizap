@@ -208,7 +208,7 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `CAD_3.4` | Interno | `/cadastro/interno` | `owner` | 1 |
 | `CAD_3.5` | Catálogo | `/cadastro/catalogo` | `owner` | 1 |
 | `OPE_1.1` | Ordem de serviço | `/operacional/os` | `owner` | 1 |
-| `OPE_2.1` | Hub Técnicos | `/operacional/tecnicos` | `owner` | 1 |
+| `OPE_2.1` | Hub Técnicos | `/operacional/tecnicos` | `atendimento` | 1 |
 | `OPE_3.1` | Checklist interno | `/operacional/checklist` | `owner` | 1 |
 | `EST_1.1` | Resumo (Estoque) | `/estoque/resumo` | `owner` | 1 |
 | `EST_1.2` | Compras (Estoque) | `/estoque/compras` | `owner` | 1 |
@@ -1218,3 +1218,13 @@ Dele, depois dos mockups (`C:\code\fpsl_interno\mockup\tema_natal.html` e `temas
 - **Faixa "Conversa interna" removida (17/12, ~12:05)** — dele: *"pode remover essa mensagem finalmente"*. Saíram do Chat interno a faixa "Conversa interna. Nada aqui chega ao cliente — para falar com ele, use o WhatsApp." e as regras de CSS dela; o selo "interno" na barra da conversa ficou. Nenhum teste dependia do texto. Só frontend; build anterior em `dist_anterior_1712j`; o texto não existe mais no build publicado. Não abri a tela depois dessa retirada.
 - **Correção desta nota e dos testes (17/12, ~18:50).** A linha acima dizia "Nenhum teste dependia do texto", e era falso: `tests/teste_esconder_chat.py` tinha dois testes que EXIGIAM a faixa (`class="barra-interna"` e a posição dela antes do cabeçalho). Ficaram vermelhos na suíte inteira do mesmo dia. A trava mudou de alvo: `test_a_faixa_saiu_por_decisao_dele` guarda agora que a faixa e o CSS dela não voltam. Na mesma rodada: `teste_aparencia_0912::test_rota_e_sessao` falhava conforme o calendário dos temas (com tema aplicado a rota recusa trocar cor); a pessoa de sentinela passou a escolher "Sem tema", e nasceu `test_com_tema_aplicado_a_cor_nao_muda_e_a_fonte_muda`, porque a regra dele de 17/12 não tinha teste de rota. E `teste_paineis.py` passou a contar 6 formulários no Contratual (formulário "Compra de equipamento", migração 159). Regra dele do dia: falha na suíte se investiga sempre.
 - **Título de TODAS as telas na letra da marca, com o fio do tema (17/12, ~12:15) — fecha a edição de temas** — dele, sobre o mockup `C:\code\fpsl_interno\mockup\titulo_e_sugestoes_natal.html`: *"pode montar, mas sem as sugestões - depende de validação do DP para isso // vale para todas as telas e os temas tbm, para todas elas, daí fechamos essa edição de tema"*. O título (`.tela h1`, em `estilo/base.css`) ganhou a forma da marca do menu (`.menu__nome`): peso forte, MAIÚSCULAS, letras afastadas (.08em), 17 px; com tema de época aplicado, um fio de 120 × 3 px nas cores do tema embaixo (`--tema-fio`, declarado em `tokens.css` e posto na raiz por `aplicarTema`, que o `estado/sessao.js` chama a cada mudança de `sessao.tema`). Só dentro de `.tela`: Login e formulário público não mudam. Build anterior em `dist_anterior_1712k`. **Provas:** a suíte inteira de tela (152 arquivos, 1.858 testes) e as 13 conferências de CSS; aberto no painel publicado em Início, Chat interno, E-mail e Minha conta, no computador e em 390 px: maiúsculas, mesmo peso e mesma família da marca, fio do Natal presente, sem rolagem lateral, 0 erro. **Não visto:** as outras telas uma a uma (a regra é global) e os painéis (`CabecalhoDoPainel`). **Ficou de fora, por decisão dele:** as sugestões do mockup (lembrete de olhar longe, pausa de descanso, fundo liso, troca suave), que dependem de validação do DP.
+
+## 🆕 28/12 — o Hub Técnicos abre para quem tem Técnicos, e Técnicos, Agenda e Orçamentos entram nele
+
+Dele, 28/12: *"a aba 'Técnicos' já pode vir para dentro da aba dele em 'Hub técnicos'; bem como agendas e orçamentos; 'Serviços e pagamentos' ainda não, pois é financeiro"* e *"só dê a mesma permissão dele para quem tem o 'técnicos'"*.
+
+- `OPE_2.1` passou de `owner` para `atendimento`, a mesma permissão da `TEC_1.1`.
+- `TEC_1.1`, `ATD_7.1` e `ORC_1.1` ganharam `aba_de: OPE_2.1`: saem do menu de quem alcança o Hub e são alcançadas pelas abas dele (`telas/operacional/AbasDoHub.vue`). Rota e permissão delas não mudaram.
+- A ponte do FPSL interno (`ponte_fpsl_interno.conferir`) não abriu junto: quem tem só a `OPE_2.1` lê `os/por-tecnico` e `os` (GET) e mais nada. `OPE_1.1` e `OPE_3.1` seguem `owner`.
+- Na página Operacional da `CFG_15.1` a `OPE_2.1` deixa de aparecer (só tela `owner` é concedida página a página).
+- No mesmo dia: os 3 atalhos do grupo Início (`/api/eu/menu`, `/api/eu/menu-atalhos`) e o toque do chat interno (`chat_nao_lidas` em `/api/eu/notificacoes`).

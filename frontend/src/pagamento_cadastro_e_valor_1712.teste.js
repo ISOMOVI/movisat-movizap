@@ -87,23 +87,20 @@ const OPC = { attachTo: document.body, global: { stubs: { teleport: true } } }
 const botao = (w, texto) => w.findAll('button').find((b) => b.text() === texto)
 const comeca = (w, texto) => w.findAll('button').find((b) => b.text().startsWith(texto))
 
-describe('técnico sem cadastro no Harmonit não se aprova', () => {
+describe('28/12: técnico sem vínculo com o Harmonit se aprova (o cadastro que vale é o daqui)', () => {
   beforeEach(() => {
     estado.grupos.grupos[0].harmonit_tecnico_id = null
     estado.grupos.grupos[0].tecnico = 'Bruno de Góis | Barueri - SP'
   })
 
-  it('os três botões de aprovar ficam travados e a tela diz por quê', async () => {
+  it('os três botões de aprovar ficam livres e não há aviso de Harmonit', async () => {
     const w = mount(PagamentoTecnicos, OPC)
     await flushPromises()
     await w.findAll('button').find((b) => b.text().includes('Bruno de Góis')).trigger('click')
-    expect(w.find('[data-e="sem-cadastro"]').text()).toBe('Técnico sem cadastro no Harmonit: cadastre o técnico para poder aprovar.')
-    expect(botao(w, 'Aprovar').attributes('disabled')).toBeDefined()
-    expect(botao(w, 'Aprovar com justificativa').attributes('disabled')).toBeDefined()
-    expect(comeca(w, 'Aprovar os').attributes('disabled')).toBeDefined()
-    await botao(w, 'Aprovar').trigger('click')
-    await flushPromises()
-    expect(estado.posts).toEqual([])
+    expect(w.find('[data-e="sem-cadastro"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('sem cadastro no Harmonit')
+    expect(botao(w, 'Aprovar').attributes('disabled')).toBeUndefined()
+    expect(botao(w, 'Aprovar com justificativa').attributes('disabled')).toBeUndefined()
     w.unmount()
   })
 

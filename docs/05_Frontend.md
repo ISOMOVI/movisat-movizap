@@ -596,3 +596,13 @@ Pedido dele: *"alterou, muda tudo"*; *"seja no menu lateral, seja Minha conta, s
   - **Não mexido:** a janela fixa do prazo de chamado (`horas_uteis.py`, 08:30–17:00, decisão dele de 11/11) é outra régua.
   - Backups `*.bak_2026-12-18_expediente`; build anterior em `dist_anterior_1812e`.
   - **Borda perdida de 18/12, aplicada às 17:55:** a jornada nova foi gravada às 17:38, depois da saída nova de sexta (17:30), e a régua só age na borda. Às 17:30 a jornada ainda dizia 18:00, e a borda das 18:00 deixou de existir: ninguém sairia sozinho hoje. Por pergunta dele, rodei a mesma `presenca.aplicar_jornada` com a janela (17:29, agora]. Ficaram "Fora do expediente" Aline, Claudia, Erika, Ludmila, Karla e Iago; Rodrigo, Relison e Thiago já estavam. O Iago tinha desmarcado o "sempre online" minutos antes (dele: *"desmarquei o meu e tudo certo"*); com ele ligado, a régua pula o dono, de propósito.
+
+## 🆕 28/12 — Lista de OS em branco, atalhos do Início, toque do chat interno, abas do Hub e pagamento sem Harmonit
+
+- **`OPE_1.1` › Lista (`OsLista.vue`):** nasce em branco e só vai ao servidor no Buscar, no seletor de prazo ou numa visão (dele: *"abre em branco, aguardando dados do filtro"*); o Limpar volta ao branco; o período sugerido é o dia de hoje (*"para evitar clique automático e lotar a base"*); a grade usa a `BarraDeRolagem` dos painéis, grudada no alto.
+- **Atalhos do grupo Início (`MenuLateral.vue`):** 3 lugares por pessoa ("Atalho 1/2/3"); o modal anda pela árvore de telas da própria pessoa (`sessao.telas`), fora Início e Configuração; `GET /api/eu/menu` devolve `atalhos`, `PUT /api/eu/menu-atalhos` grava (`preferencia.menu_atalhos`). Teste: `tests/teste_menu_atalhos_2812.py`.
+- **Toque do chat interno (`Notificador.vue`, `util/regraToque.js::decidirToqueChat`):** `/api/eu/notificacoes` devolve `chat_nao_lidas`; conta que sobe toca e mostra balão, com o mesmo interruptor, tom e volume do WhatsApp; primeira leitura e chat à vista não tocam.
+- **Hub Técnicos (`OPE_2.1`):** permissão `atendimento`, igual à `TEC_1.1`; `TEC_1.1`, `ATD_7.1` e `ORC_1.1` são `aba_de: OPE_2.1` e mostram `telas/operacional/AbasDoHub.vue`. A ponte do FPSL interno só deixa quem tem SÓ o Hub ler `os/por-tecnico` e `os`.
+- **Pagamento de técnicos (`PagamentoTecnicos.vue`, `pagamento_tecnicos.py`):** aprovar não exige mais o vínculo com o Harmonit; o cadastro que vale é a ficha do técnico aqui.
+- **Publicação:** `sh scripts/publicar_por_troca.sh <sufixo>` (o arquivo está sem permissão de execução). Builds do dia: `dist_anterior_2812a` a `_2812f`.
+- ⚠️ `visual_1612.teste.js` falha em 2 casos por causa do botão "Continuar editando" (`botao--fantasma`) de 18/12; já falhava antes de 28/12.

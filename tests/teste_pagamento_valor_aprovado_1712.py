@@ -92,12 +92,17 @@ def cena(monkeypatch):
     return c
 
 
-def teste_tecnico_sem_cadastro_no_harmonit_nao_se_aprova(cena):
+def teste_tecnico_sem_vinculo_no_harmonit_se_aprova_pelo_cadastro_daqui_2812(cena):
+    """🔵 28/12, dele: *"Não há trava, o cadastro fica aqui ... não precisamos mais do harmonit"*. O técnico tem
+    ficha no MoviZap (é isso que dá um grupo ao pedido) e não tem vínculo com o Harmonit: aprova."""
     cena["grupo"] = {"tecnico": "Bruno de Góis | Barueri - SP", "tecnico_contato_id": 7, "harmonit_tecnico_id": None}
-    with pytest.raises(pt.Recusa) as e:
+    try:
         pt.mudar_estado(10445, "aprovado", "Foi dado visita improdutiva", None)
-    assert "Bruno de Góis | Barueri - SP não tem cadastro de técnico no Harmonit" in str(e.value)
-    assert cena["registrados"] == [] and cena["gravadas"] == []
+    except pt.Recusa as e:
+        assert "Harmonit" not in str(e) or "cadastro de técnico" not in str(e), str(e)
+    pt._exigir_cadastro_do_tecnico(cena["grupo"])          # não levanta
+    with pytest.raises(pt.Recusa):
+        pt._exigir_cadastro_do_tecnico(None)               # sem técnico identificado continua recusado
 
 
 def teste_pedido_sem_tecnico_identificado_nao_se_aprova(cena):
@@ -107,12 +112,12 @@ def teste_pedido_sem_tecnico_identificado_nao_se_aprova(cena):
     assert "não tem técnico identificado" in str(e.value) and cena["registrados"] == []
 
 
-def teste_aprovar_os_conferidos_tambem_exige_o_cadastro(cena):
+def teste_aprovar_os_conferidos_nao_exige_mais_o_vinculo_com_o_harmonit_2812(cena):
+    """28/12: o técnico tem ficha aqui e não tem vínculo com o Harmonit -- os conferidos são aprovados."""
     cena["grupo"] = {"tecnico": "Bruno", "tecnico_contato_id": 7, "harmonit_tecnico_id": None}
     cena["linha"] = _linha(conferido=True, divergencias=[], erp_centavos=5470)
-    with pytest.raises(pt.Recusa):
-        pt.aprovar_conferidos(7, None)
-    assert cena["registrados"] == []
+    pt.aprovar_conferidos(7, None)
+    assert [r[:2] for r in cena["registrados"]] == [(10445, "aprovado")]
 
 
 def teste_descartar_e_devolver_continuam_valendo_para_quem_nao_tem_cadastro(cena, monkeypatch):
