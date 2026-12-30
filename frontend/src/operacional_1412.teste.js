@@ -228,7 +228,7 @@ describe('OPE_1.1 — A OS (a ficha)', () => {
   it('traz as seções da raspagem, que recolhem, com o resumo na linha', async () => {
     const w = await abrirFicha()
     expect(estado.gets).toContain('os/17251')
-    expect(w.findAll('.os__sec-nome').map((x) => x.text())).toEqual(['Cabeçalho', 'Cliente', 'Veículo', 'Itens', 'Técnicos e agendamento', 'Equipamentos (oficina)', 'Checklist do técnico', 'Anexos', 'Solução técnica', 'Histórico'])
+    expect(w.findAll('.os__sec-nome').map((x) => x.text())).toEqual(['Cabeçalho', 'Cliente', 'Veículo', 'Itens', 'Técnicos e agendamento', 'Equipamentos (oficina)', 'Checklist interno', 'Anexos', 'Solução técnica', 'Histórico'])
     for (const r of ['OS 17251', 'Agendado', 'no prazo', 'Recolher tudo', 'Expandir tudo', 'Nº da OS', 'Solicitado em', 'Previsão de entrega', 'Situação', 'Produto / Serviço', 'Observação interna (não sai para o cliente)',
                      'Telefone do cliente', 'CEP', 'Complemento', 'Celular', 'E-mail', 'Placa', 'Chassi', 'XT40 - RASTREADOR', 'Comodato', 'Cobrar', 'Executado por', 'Total 1.150,00', 'Total a cobrar 0,00',
                      'Franck', 'Reagendar', 'Finalizar técnico', '356354871998424', 'a instalar', 'Trocar', 'Desinstalar', 'Técnico agendado',

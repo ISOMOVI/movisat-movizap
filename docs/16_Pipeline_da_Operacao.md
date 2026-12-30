@@ -2265,3 +2265,66 @@ por outro.
 ## 17/12/2026 — textos das 8 etapas que estavam vazias
 
 Dele, 17/12: *"faça o 14"*. Gravados pelo `disparo_etapa.definir`, TODOS DESLIGADOS (nada é enviado até ele ligar em Configurações › Disparos Operação): 16487 Pendente de ação da Movisat · 677 Enviar por correio/transportadora · 15747 Aguardando recebimento (leva o código de acompanhamento) · 15797 Rescisão Aguardando Aviso Prévio · 16489 Confirmação agendamento · 15696 Aguardando devolução de equipamento · 16490 Análise de Equipamentos Retornados · 16491 Não atendido. Só usam variáveis que não dependem da descrição da OS (`{{Nome}}`, `{{Tipo de Solicitação}}`, o primeiro nome e, na 15747, o código de envio). As 5 etapas que já estavam ligadas não foram tocadas.
+
+
+## 29/12/2026 — Espelho na hora (a OS interna acompanha cada escrita da ponte)
+
+```
+Objetivo:     os leitores da OS poderem passar para a OS interna (FPSL interno)
+              sem o card "voltar" por até 30 min depois de o operador mexer
+Hoje:         depois de cada escrita que DEU CERTO pela ponte, o MoviZap manda
+              reler só aquela OS no Harmonit e a OS interna se atualiza (~2 s)
+Por quê:      gravar nos dois lados marcaria a OS interna como "tocada" e o
+              importador pararia de atualizá-la. O Harmonit segue a única fonte
+Reavaliar se: os leitores já estiverem na OS interna e a escrita for cortada
+              do Harmonit (passo 4 do plano) -- aí a escrita vai direto nela
+```
+
+- **Onde:** `movizap/fpsl_ponte.py` — `espelhar_na_hora(numero_os)` e `_depois_de_gravar(resposta, numero_os)`. Chama, destacado, `~/fpsl_interno/deploy/espelhar_os_harmonit.py uma <numero>` com o Python do `~/fpsl_weso/venv`; saída em `~/logs/os_espelho.log` (linha `uma [n]`).
+- **As 8 escritas ligadas:** situação, prioridade, endereço, agendar, reagendar, cancelar agenda, criar OS (o número vem de `resposta["numero_os"]`) e valores de serviço.
+- **Travas:** falha do espelho nunca derruba a escrita; ensaio (`conferir=True`) não espelha; com `PYTEST_CURRENT_TEST` no ambiente o interruptor fica desligado (os testes da ponte devolvem `ok` com OS inventada).
+- **Interruptor:** `config.os_espelho_na_hora` (migração 170).
+- **Ritmo:** 2 leituras por OS; o modo `uma` espera a rodada em andamento (trava `/dev/shm/espelho_os_harmonit.trava`) por até 150 s. O Harmonit bloqueia o IP a 10 leituras/s.
+- **Testes:** `tests/teste_espelho_na_hora_2912.py` (7).
+- **Não cobre:** mudança feita direto no hControl (chega pela rodada de 30 min).
+- **Cópia do arquivo anterior:** `movizap/fpsl_ponte.py.bak_2026-12-29_espelho`.
+
+
+## 29/12/2026 — O quadro lê a OS interna (`config.os_quadro_fonte`)
+
+```
+Objetivo:     o quadro da Operação parar de depender do espelho do FPSL atual
+              (passo 3 da saída do Harmonit)
+Hoje:         fpsl_ponte.os_por_situacao lê GET /api/os/por-situacao do FPSL
+              interno (127.0.0.1:8016), na mesma forma; a interna falhando,
+              cai sozinha para o FPSL atual e avisa no log
+Por quê:      dele, 29/12: "siga para o passo 3, o quadro da Operação"
+Reavaliar se: o operador notar OS mexida no hControl demorando (o espelho roda
+              aos 07 e 37 de cada hora, 7h-19h, seg-sáb)
+```
+
+- **Chamadores (os 4):** `paineis.quadro`, `paineis.quadro_da_aba` (2) e `checklist_financeiro`.
+- **Interruptor:** migração 173. Voltar sem publicar: `UPDATE config SET valor='atual' WHERE chave='os_quadro_fonte'`.
+- **Medição e provas:** `~/fpsl_interno/deploy/comparar_quadro.py` e `comparar_quadro_inteiro.py` (rodar com o venv do MoviZap); resultado de 29/12 e o resto do detalhe em `C:\code\fpsl_interno\docs\Plano_Cadastros_e_Saida_do_Harmonit.md`, seção 7.3.
+- **Testes:** `tests/teste_quadro_fonte_2912.py` (4). Cópia do arquivo anterior: `movizap/fpsl_ponte.py.bak_2026-12-29_quadro`.
+
+
+## 29/12/2026 — As outras leituras da OS vêm da OS interna (`config.os_leituras_fonte`)
+
+```
+Objetivo:     aba Agendar, endereço e card aberto pararem de depender do
+              FPSL atual (fim do passo 3 da saída do Harmonit)
+Hoje:         fpsl_ponte.os_do_cliente, clientes_com_os, endereco_da_os e
+              ficha_da_os_da_tela leem o FPSL interno (127.0.0.1:8016), na
+              mesma forma; a interna falhando, caem para o FPSL atual
+Por quê:      dele, 29/12: "siga pelos que faltam e não precisa parar"
+Reavaliar se: no passo 4 (corte das escritas), quando ficha_da_os (disparo de
+              mensagem e auditoria) também deve vir da OS interna
+```
+
+- **Não mudou:** `fpsl_ponte.ficha_da_os` segue ao vivo no Harmonit. Chamadores: `disparo_etapa` (3) e `auditoria_os` (1). Mensagem a cliente não sai de dado com até 30 min.
+- **Ficha da tela:** `main._ficha_da_os` chama `ficha_da_os_da_tela`. Por 90 s depois de uma escrita pela ponte naquela OS ela lê ao vivo (`JANELA_AO_VIVO_S`; quem marca é `espelhar_na_hora`).
+- **Interruptor:** migração 174. Voltar sem publicar: `UPDATE config SET valor='atual' WHERE chave='os_leituras_fonte'`. Sob pytest fica desligado.
+- **Rotas do FPSL interno:** `/api/os/por-cliente`, `/api/os/clientes-com-os`, `/api/os/endereco`, `/api/os/ficha` (`fpsl_interno/leituras.py`).
+- **Medição:** `~/fpsl_interno/deploy/comparar_leituras.py listas|fichas [n]` (venv do MoviZap; `fichas` lê o Harmonit, 1 leitura por OS). Resultado de 29/12 no plano, seção 7.4.
+- **Testes:** `tests/teste_leituras_fonte_2912.py` (7). Cópias: `movizap/fpsl_ponte.py.bak_2026-12-29_leituras`, `movizap/main.py.bak_2026-12-29_leituras`.

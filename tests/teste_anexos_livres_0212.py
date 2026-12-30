@@ -186,7 +186,9 @@ def test_os_dois_campos_da_base_sao_os_que_eu_medi():
         """SELECT f.slug, c.rotulo FROM formulario_campo c
              JOIN formulario f ON f.id = c.formulario_id
             WHERE c.tipo = 'list' AND c.multiplo ORDER BY f.slug""")
-    assert [a["slug"] for a in achados] == ["administrativo", "ficha-cadastral"]
+    # 29/12: o "administrativo" deixou de ter campo de lista multipla em 18/12 (migracao 166, pedido dele:
+    # o formulario ficou com 11 opcoes de escolha unica). A medida de hoje e 1 campo.
+    assert [a["slug"] for a in achados] == ["ficha-cadastral"]
 
 
 # ============================================================================
@@ -282,7 +284,9 @@ def test_o_formulario_INTERNO_nao_aparece_na_conversa_com_cliente():
     assert not [f for f in cliente if f.get("interno")]
     assert [f for f in interno if f.get("interno")], (
         "nenhum formulario interno aparece nem no chat interno")
-    assert len(interno) == len(cliente) + 1
+    # 29/12: em 18/12 nasceu o "visita-improdutiva" (migracao 162), que tambem e interno; a conta passa a ser
+    # "os do cliente + os internos", sem prender o numero.
+    assert len(interno) == len(cliente) + len([f for f in interno if f.get("interno")])
 
 
 def test_o_formulario_DESLIGADO_nao_aparece():

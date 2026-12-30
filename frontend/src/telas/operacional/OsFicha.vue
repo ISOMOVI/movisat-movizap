@@ -231,10 +231,18 @@ async function abrirChecklist() {
     if (ck.imagens[a.id]) continue
     try { ck.imagens[a.id] = URL.createObjectURL(await interno.blob('checklist/arquivo/' + a.id)) } catch { /* a miniatura fica vazia; o Abrir tenta de novo */ }
   }
+  // 29/12: os checklists do DataScope daquela OS (só consulta); as miniaturas vêm do arquivo baixado
+  for (const d of ficha.value.checklists_datascope || []) for (const x of d.arquivos) {
+    const k = 'ds' + d.id + '/' + x.codigo
+    if (ck.imagens[k]) continue
+    try { ck.imagens[k] = URL.createObjectURL(await interno.blob('checklist/datascope/' + d.id + '/arquivo/' + x.codigo)) } catch { /* a miniatura fica vazia */ }
+  }
 }
 async function abrirArquivoDoChecklist(a) {
   await agir(async () => { const u = ck.imagens[a.id] || URL.createObjectURL(await interno.blob('checklist/arquivo/' + a.id)); window.open(u, '_blank') })
 }
+async function abrirPdfDoDataScope(d) { await agir(async () => { window.open(URL.createObjectURL(await interno.blob('checklist/datascope/' + d.id + '/pdf')), '_blank') }) }
+function abrirImagemDoDataScope(d, x) { const u = ck.imagens['ds' + d.id + '/' + x.codigo]; if (u) window.open(u, '_blank') }
 async function estadoDoChecklist(c, estado) {
   const ok = await agir(async () => { await interno.post(`checklist/resposta/${c.id}/estado`, { estado, motivo: estado === 'devolvido' ? ck.motivo : '' }); await recarregar() },
     estado === 'aprovado' ? 'Checklist aprovado.' : 'Checklist devolvido. Gere um link novo para o técnico refazer.')
@@ -282,7 +290,7 @@ const resumo = computed(() => {
     itens: f ? `${itens.length} ${itens.length === 1 ? 'item' : 'itens'} · ${itens.filter((i) => i.comodato).length} em comodato · total a cobrar ${din(f.total_cobrar_cent)}` : '',
     tecnicos: f && f.tecnicos.length ? f.tecnicos.map((t) => [t.nome, t.data_inicial ? dataHora(t.data_inicial) : '', t.status].filter(Boolean).join(' · ')).join(' | ') : 'nenhum técnico',
     equip: f && f.equipamentos.length ? f.equipamentos.map((e) => `${e.id_aparelho} · ${e.status}`).join(' | ') : 'nenhum equipamento',
-    checklist: f.checklists.length ? `${f.checklists.length} resposta(s) · última ${f.checklists[0].estado}` : (link.value ? 'link gerado · aguardando o técnico' : 'nenhum link gerado'),
+    checklist: (f.checklists.length ? `${f.checklists.length} resposta(s) · última ${f.checklists[0].estado}` : (link.value ? 'link gerado · aguardando o técnico' : 'nenhum link gerado')) + ((f.checklists_datascope || []).length ? ' · ' + f.checklists_datascope.length + ' do DataScope' : ''),
     anexos: f && f.anexos.length ? `${f.anexos.length} anexo(s)` : 'nenhum anexo',
     solucao: (form.solucao || '').trim() ? (form.solucao || '').trim().slice(0, 90) : 'em branco · obrigatória para finalizar',
     historico: f && f.historico.length ? `${f.historico.length} registros · último ${dataHora(f.historico[0].quando)}, ${f.historico[0].evento}` : '',
@@ -496,7 +504,7 @@ const resumo = computed(() => {
 
       <!-- I) Checklist do técnico: o link desta OS, o envio ao técnico e os DADOS do checklist recebido -->
       <details v-if="!nova && ficha" class="os__sec os__sec--checklist" :open="aberta.checklist" @toggle="aberta.checklist = $event.target.open; if (aberta.checklist) abrirChecklist()">
-        <summary><span class="os__seta"></span><span class="os__sec-nome">Checklist do técnico</span><span class="os__sec-valor">{{ resumo.checklist }}</span>
+        <summary><span class="os__seta"></span><span class="os__sec-nome">Checklist interno</span><span class="os__sec-valor">{{ resumo.checklist }}</span>
           <span v-if="link" class="os__selo os__selo--aviso">link vale até {{ dataHora(link.expira_em) }}</span></summary>
         <div class="os__corpo">
           <div v-if="!excluida" class="os__grupo">
@@ -543,7 +551,28 @@ const resumo = computed(() => {
               </tbody>
             </table>
           </article>
-          <p v-if="!ficha.checklists.length" class="os__fraco os__nota">Nenhuma resposta recebida para esta OS.</p>
+          <article v-for="d in ficha.checklists_datascope || []" :key="'ds' + d.id" class="os__ck">
+            <header class="os__ck-topo">
+              <strong>Checklist nº {{ d.id }} · {{ d.tipo }}</strong>
+              <span class="os__selo os__selo--azul">DataScope</span>
+              <span class="os__selo">{{ d.estado }}</span>
+              <span class="os__fraco pequeno">{{ d.tecnico }} · envio {{ dataHora(d.enviado_em) }}</span>
+              <button v-if="d.tem_pdf" type="button" class="botao botao--contorno botao--pequeno" :disabled="ocupado" @click="abrirPdfDoDataScope(d)">PDF</button>
+            </header>
+            <table class="tabela os__ck-tabela">
+              <tbody>
+                <tr v-for="(c, i) in d.campos" :key="i"><td class="os__ck-rotulo">{{ c.pergunta }}</td><td>{{ c.valor }}</td></tr>
+                <tr v-if="d.arquivos.length"><td colspan="2">
+                  <div class="os__fotos">
+                    <figure v-for="x in d.arquivos" :key="x.codigo">
+                      <button type="button" class="os__foto" :aria-label="'Abrir: ' + x.pergunta" @click="abrirImagemDoDataScope(d, x)"><img v-if="ck.imagens['ds' + d.id + '/' + x.codigo]" :src="ck.imagens['ds' + d.id + '/' + x.codigo]" :alt="x.pergunta"><span v-else>…</span></button>
+                      <figcaption>{{ x.pergunta }}</figcaption>
+                    </figure>
+                  </div></td></tr>
+              </tbody>
+            </table>
+          </article>
+          <p v-if="!ficha.checklists.length && !(ficha.checklists_datascope || []).length" class="os__fraco os__nota">Nenhuma resposta recebida para esta OS.</p>
         </div>
       </details>
 

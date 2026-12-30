@@ -198,6 +198,7 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `FIN_1.1` | Conferência de Fechamento | `/financeiro/conferencia` | `owner` | 1 |
 | `COB_2.1` | Regras de Cobrança | `/financeiro/regras-de-cobranca` | `owner` | 1 |
 | `FIN_3.1` | Gastos | `/financeiro/gastos` | `owner` | 1 |
+| `FIN_4.1` | Notas fiscais | `/financeiro/notas-fiscais` | `owner` | 1 |
 | `CTR_2.1` | Resumo (Contratual) | `/contratual/resumo` | `owner` | 1 |
 | `CTR_1.1` | Gestão de Contratos | `/contratual/gestao` | `owner` | 1 |
 | `CTR_2.2` | Movimentação | `/contratual/movimentacao` | `owner` | 1 |
@@ -236,6 +237,7 @@ e duplicá-los quebraria a tela quando o tema mudar.
 | `CFG_14.1` | Vínculo dos técnicos | `/config/vinculo-tecnicos` | `owner` | 1 |
 | `CFG_15.1` | Permissão dos painéis | `/config/permissao-paineis` | `owner` | 1 |
 | `CFG_17.1` | Checklist de Cards | `/config/checklist-de-cards` | `owner` | 1 |
+| `CFG_18.1` | Caixas de e-mail | `/config/caixas-de-email` | `owner` | 1 |
 | `CFG_16.1` | Disparos Operação | `/config/disparos-operacao` | `owner` | 1 |
 | `TEC_1.1` | Técnicos | `/tecnicos` | `atendimento` | 1 |
 | `TEC_1.2` | Credenciamento de técnicos | `/tecnicos/credenciar` | `atendimento` | 1 |
@@ -304,6 +306,7 @@ O campo **`icone`** deste registro é o que o menu desenha, e ele é **a fonte
 | `CFG_14.1` Vínculo dos técnicos | `bi-person-vcard` | aba |
 | `CFG_15.1` Permissão dos painéis | `bi-shield-lock` | aba |
 | `CFG_17.1` Checklist de Cards | `bi-list-check` | aba |
+| `CFG_18.1` Caixas de e-mail | `bi-envelope-at` | aba |
 | `CFG_16.1` Disparos Operação | `bi-send` | aba |
 | `TEC_1.1` Técnicos | `bi-person-badge` | menu |
 | `TEC_1.2` Credenciamento de técnicos | `bi-patch-check` | aba (sem tela própria) |
@@ -327,6 +330,7 @@ O campo **`icone`** deste registro é o que o menu desenha, e ele é **a fonte
 | `FIN_1.1` Conferência de Fechamento | `bi-clipboard-check` | menu (migrada do FPSL, 09/12) |
 | `COB_2.1` Regras de Cobrança | `bi-bell` | menu (09/12, nova) |
 | `FIN_3.1` Gastos | `bi-wallet2` | menu (09/12, nova) |
+| `FIN_4.1` Notas fiscais | `bi-file-earmark-text` | menu (29/12, nova) |
 | `CTR_2.1` Resumo (Contratual) | `bi-graph-up` | menu (migrada do FPSL, 09/12) |
 | `CTR_1.1` Gestão de Contratos | `bi-file-earmark-text` | menu (migrada do FPSL, 09/12) |
 | `CTR_2.2` Movimentação | `bi-arrow-left-right` | menu (migrada do FPSL, 09/12) |

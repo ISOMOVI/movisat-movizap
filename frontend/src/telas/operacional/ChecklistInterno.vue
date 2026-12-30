@@ -21,13 +21,79 @@ import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import ChecklistPerguntas from './ChecklistPerguntas.vue'
 
 const rota = useRoute()
-const aba = ref('respostas')
+const aba = ref('lista')
 const erro = ref('')
 const aviso = ref('')
 const txt = (e) => (e && e.message) || String(e)
 const quando = (iso) => (iso || '').replace('T', ' ').slice(0, 16)
 function limpar() { erro.value = ''; aviso.value = '' }
 const ROTULO_ESTADO = { recebido: 'Recebido', aprovado: 'Aprovado', devolvido: 'Devolvido' }
+
+/* --------------------------------- Lista -------------------------------- */
+/* 29/12/2026 (dele: "o checklist interno precisa de uma aba 'lista' como a de OS, adaptado da aba 'Respostas'", com o
+   cabeçalho padrão; mockup aprovado no mesmo dia). As respostas internas e o histórico do DataScope numa lista só, com
+   os filtros e a barra da Lista de OS. O DataScope é só consulta. O que não casa com OS aparece aqui, achado por placa,
+   cliente, técnico e período. */
+/* 29/12, dele: "a tela de checklist interno nasce como a de OS, filtro, data, etc": os dois campos de data nascem em HOJE
+   e a lista nasce em branco -- nada vem do servidor antes do primeiro gesto (Buscar ou um recorte). */
+const hojeLocal = (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') })()
+const FL_VAZIO = { de: hojeLocal, ate: hojeLocal, os: '', placa: '', cliente: '', tecnico: '', tipo: '', estado: '', recorte: '' }
+const buscouLista = ref(false)
+const avancadosLista = ref(false)
+const fl = reactive({ ...FL_VAZIO })
+const lista = ref({ contagem: null, total: 0, itens: [], tipos: [], estados: [] })
+const RECORTES = [['', 'Todos', 'todos'], ['com_os', 'Com OS', 'com_os'], ['sem_os', 'Sem OS', 'sem_os'], ['interno', 'Interno', 'interno'], ['datascope', 'DataScope', 'datascope']]
+const COLUNAS_LISTA = [['id', 'Nº'], ['origem', 'Origem'], ['tipo', 'Tipo'], ['os', 'OS'], ['placa', 'Placa'], ['cliente', 'Cliente'], ['tecnico', 'Técnico'], ['enviado', 'Enviado'], ['arquivos', 'Arquivos'], ['estado', 'Estado']]
+const colunasVisiveis = ref(COLUNAS_LISTA.map((c) => c[0]))
+const colunasAberto = ref(false)
+const ve = (c) => colunasVisiveis.value.includes(c)
+function alternarColuna(c) { colunasVisiveis.value = COLUNAS_LISTA.map((x) => x[0]).filter((x) => (x === c ? !ve(c) : ve(x))) }
+const dataHoraLocal = (t) => (t ? t.slice(8, 10) + '/' + t.slice(5, 7) + '/' + t.slice(0, 4) + ' ' + t.slice(11, 16) : '—')
+const rotuloDaOrigem = (x) => (x.origem === 'interno' ? 'Interno' : 'DataScope')
+const abertaDs = ref(null)
+const imagensDs = reactive({})
+async function dominiosDaLista() {
+  // só os tipos e os estados para os filtros; nenhuma linha (a data pedida não existe)
+  try { const d = await interno.get('checklist/lista?de=9999-12-31&limite=1'); lista.value = { ...lista.value, tipos: d.tipos, estados: d.estados } } catch (e) { erro.value = txt(e) }
+}
+async function buscarLista() {
+  limpar(); buscouLista.value = true
+  try {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(fl)) if (String(v).trim()) p.set(k, String(v).trim())
+    lista.value = await interno.get('checklist/lista' + (p.toString() ? '?' + p.toString() : ''))
+  } catch (e) { erro.value = txt(e) }
+}
+function escolherRecorte(r) { fl.recorte = r; buscarLista() }
+function limparLista() { Object.assign(fl, FL_VAZIO); abertaDs.value = null; buscouLista.value = false; lista.value = { ...lista.value, contagem: null, total: 0, itens: [] } }
+async function abrirDaLista(x) {
+  if (x.origem === 'interno') { await trocar('respostas'); await abrir(x.id); return }
+  limpar()
+  try {
+    const d = await interno.get('checklist/datascope/' + x.id)
+    abertaDs.value = d
+    for (const a of d.arquivos) {
+      const k = d.id + '/' + a.codigo
+      if (!imagensDs[k]) interno.blob('checklist/datascope/' + d.id + '/arquivo/' + a.codigo).then((b) => { imagensDs[k] = URL.createObjectURL(b) }).catch(() => {})
+    }
+  } catch (e) { erro.value = txt(e) }
+}
+function abrirImagemDs(k) { if (imagensDs[k]) window.open(imagensDs[k], '_blank') }
+/* 29/12, dele: "consegue pegar o pdf? ... só quando for solicitado": o PDF que o DataScope gerou é baixado na hora do clique
+   e fica guardado junto do checklist, no FPSL interno. */
+const baixandoPdf = ref(false)
+async function abrirPdfDs(id) {
+  limpar(); baixandoPdf.value = true
+  try { window.open(URL.createObjectURL(await interno.blob('checklist/datascope/' + id + '/pdf')), '_blank') } catch (e) { erro.value = txt(e) } finally { baixandoPdf.value = false }
+}
+function exportarLista() {
+  const cel = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'
+  const linhas = [COLUNAS_LISTA.map((c) => cel(c[1])).join(';')]
+  for (const x of lista.value.itens) linhas.push([x.id, rotuloDaOrigem(x), x.tipo, x.numero_os || x.os_digitada || '', x.placa, x.cliente, x.tecnico, dataHoraLocal(x.enviado_em), x.arquivos, x.estado].map(cel).join(';'))
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([String.fromCharCode(0xFEFF) + linhas.join('\n')], { type: 'text/csv;charset=utf-8' }))
+  a.download = 'checklists.csv'; a.click()
+}
 
 /* ------------------------------- Respostas ------------------------------ */
 const respostas = ref([])
@@ -194,6 +260,7 @@ async function enviar() {
 
 async function trocar(a) {
   aba.value = a; limpar()
+  if (a === 'lista' && !lista.value.tipos.length) dominiosDaLista()
   if (a === 'respostas') carregar()
   if (a === 'tecnico') await preparar()
 }
@@ -201,7 +268,7 @@ onMounted(async () => {
   if (rota.query.os) {
     form.numero_os = String(rota.query.os)
     await trocar('tecnico'); await carregarOS()
-  } else carregar()
+  } else dominiosDaLista()
 })
 </script>
 
@@ -214,9 +281,11 @@ onMounted(async () => {
           O checklist do técnico: as <strong>respostas</strong> recebidas, o <strong>preenchimento</strong> pelo operador a partir do número da OS, e as <strong>perguntas</strong> de cada tipo de OS. O técnico preenche pelo link gerado dentro da OS.
         </AjudaDaTela>
       </div>
+      <div class="linha"><button type="button" class="botao botao--primario" @click="trocar('tecnico')">Novo checklist</button></div>
     </header>
 
     <nav class="ope__abas" role="tablist" aria-label="Abas do Checklist interno">
+      <button type="button" role="tab" class="ope__aba" :class="{ 'ope__aba--ativa': aba === 'lista' }" :aria-selected="aba === 'lista'" @click="trocar('lista')">Lista</button>
       <button type="button" role="tab" class="ope__aba" :class="{ 'ope__aba--ativa': aba === 'respostas' }" :aria-selected="aba === 'respostas'" @click="trocar('respostas')">Respostas</button>
       <button type="button" role="tab" class="ope__aba" :class="{ 'ope__aba--ativa': aba === 'tecnico' }" :aria-selected="aba === 'tecnico'" @click="trocar('tecnico')">Checklist técnico</button>
       <button type="button" role="tab" class="ope__aba" :class="{ 'ope__aba--ativa': aba === 'perguntas' }" :aria-selected="aba === 'perguntas'" @click="trocar('perguntas')">Perguntas</button>
@@ -224,6 +293,95 @@ onMounted(async () => {
 
     <p v-if="erro" class="aviso aviso--erro" role="alert">{{ erro }}</p>
     <p v-if="aviso" class="ope__ok" role="status">{{ aviso }}</p>
+
+    <!-- ================================= LISTA ================================ -->
+    <section v-if="aba === 'lista'">
+      <form class="cartao os__bloco" @submit.prevent="buscarLista">
+        <div class="os__filtros">
+          <label class="os__campo">Enviado — de<input v-model="fl.de" type="date"></label>
+          <label class="os__campo">Enviado — até<input v-model="fl.ate" type="date"></label>
+          <label class="os__campo">Nº da OS<input v-model="fl.os" type="text" inputmode="numeric"></label>
+          <label class="os__campo">Placa<input v-model="fl.placa" type="text" placeholder="placa ou série"></label>
+          <label class="os__campo os__duplo">Nome / Razão social<input v-model="fl.cliente" type="text" placeholder="cliente"></label>
+        </div>
+
+        <div v-if="avancadosLista" class="os__avancados">
+          <strong>Filtros avançados</strong>
+          <div class="os__filtros">
+            <label class="os__campo">Técnico<input v-model="fl.tecnico" type="text"></label>
+            <label class="os__campo os__duplo">Tipo<select v-model="fl.tipo"><option value="">Todos</option><option v-for="t in lista.tipos" :key="t" :value="t">{{ t }}</option></select></label>
+            <label class="os__campo">Estado<select v-model="fl.estado"><option value="">Todos</option><option v-for="e in lista.estados" :key="e" :value="e">{{ e }}</option></select></label>
+          </div>
+        </div>
+
+        <div class="os__barra">
+          <div class="os__seg" role="group" aria-label="Recorte">
+            <button v-for="r in RECORTES" :key="r[0]" type="button" :aria-pressed="fl.recorte === r[0]" @click="escolherRecorte(r[0])">{{ r[1] }}<template v-if="buscouLista && lista.contagem"> · {{ lista.contagem[r[2]] }}</template></button>
+          </div>
+          <div class="os__grupo">
+            <button type="button" class="botao botao--contorno botao--pequeno" @click="avancadosLista = !avancadosLista">{{ avancadosLista ? 'Fechar filtros avançados' : 'Filtros avançados' }}</button>
+            <button type="button" class="botao botao--contorno botao--pequeno" @click="limparLista">Limpar</button>
+            <div class="os__colunas">
+              <button type="button" class="botao botao--contorno botao--pequeno" :aria-expanded="colunasAberto" @click="colunasAberto = !colunasAberto">Colunas</button>
+              <div v-if="colunasAberto" class="os__colunas-lista">
+                <label v-for="c in COLUNAS_LISTA" :key="c[0]" class="os__marca"><input type="checkbox" :checked="ve(c[0])" @change="alternarColuna(c[0])"> {{ c[1] }}</label>
+              </div>
+            </div>
+            <button type="button" class="botao botao--contorno botao--pequeno" @click="exportarLista">Exportar</button>
+            <button type="submit" class="botao botao--primario botao--pequeno">Buscar</button>
+          </div>
+        </div>
+      </form>
+
+      <template v-if="buscouLista">
+      <div class="cartao os__bloco os__rolavel">
+        <table class="tabela">
+          <thead><tr><template v-for="c in COLUNAS_LISTA" :key="c[0]"><th v-if="ve(c[0])">{{ c[1] }}</th></template><th></th></tr></thead>
+          <tbody>
+            <tr v-for="x in lista.itens" :key="x.origem + x.id">
+              <td v-if="ve('id')">{{ x.id }}</td>
+              <td v-if="ve('origem')"><span class="os__selo" :class="x.origem === 'interno' ? 'os__selo--ok' : 'os__selo--azul'">{{ rotuloDaOrigem(x) }}</span></td>
+              <td v-if="ve('tipo')">{{ x.tipo || '—' }}</td>
+              <td v-if="ve('os')"><template v-if="x.numero_os">{{ x.numero_os }}</template><span v-else-if="x.os_digitada" class="os__fraco">{{ x.os_digitada }} (sem OS)</span><template v-else>—</template></td>
+              <td v-if="ve('placa')">{{ x.placa || '—' }}</td>
+              <td v-if="ve('cliente')">{{ x.cliente || '—' }}</td>
+              <td v-if="ve('tecnico')">{{ x.tecnico || '—' }}</td>
+              <td v-if="ve('enviado')">{{ dataHoraLocal(x.enviado_em) }}</td>
+              <td v-if="ve('arquivos')">{{ x.arquivos }}</td>
+              <td v-if="ve('estado')">{{ x.estado || '—' }}</td>
+              <td><button type="button" class="botao botao--contorno botao--pequeno" @click="abrirDaLista(x)">Abrir</button></td>
+            </tr>
+            <tr v-if="!lista.itens.length"><td :colspan="colunasVisiveis.length + 1" class="apagado">Nenhum checklist.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="os__fraco pequeno">{{ lista.itens.length }} de {{ lista.total }} checklists</p>
+      </template>
+
+      <div v-if="abertaDs" class="cartao ope__bloco">
+        <div class="ope__ficha-topo">
+          <h2>Checklist nº {{ abertaDs.id }} · {{ abertaDs.tipo }} · {{ abertaDs.estado }}</h2>
+          <div class="linha">
+            <button v-if="abertaDs.tem_pdf" type="button" class="botao botao--contorno botao--pequeno" :disabled="baixandoPdf" @click="abrirPdfDs(abertaDs.id)">PDF</button>
+            <button type="button" class="botao botao--contorno botao--pequeno" @click="abertaDs = null">Fechar</button>
+          </div>
+        </div>
+        <dl class="ope__dados">
+          <dt>Origem</dt><dd>DataScope</dd>
+          <dt>OS</dt><dd>{{ abertaDs.numero_os || (abertaDs.os_digitada ? abertaDs.os_digitada + ' (sem OS com esse número)' : '—') }}</dd>
+          <dt>Veículo</dt><dd>{{ abertaDs.placa || '—' }} · {{ abertaDs.cliente || '—' }}</dd>
+          <dt>Técnico</dt><dd>{{ abertaDs.tecnico || '—' }}</dd>
+          <dt>Envio</dt><dd>{{ dataHoraLocal(abertaDs.enviado_em) }}</dd>
+          <template v-for="(c, i) in abertaDs.campos" :key="i"><dt>{{ c.pergunta }}</dt><dd>{{ c.valor }}</dd></template>
+        </dl>
+        <div class="ope__fotos">
+          <figure v-for="a in abertaDs.arquivos" :key="a.codigo">
+            <img v-if="imagensDs[abertaDs.id + '/' + a.codigo]" :src="imagensDs[abertaDs.id + '/' + a.codigo]" :alt="a.pergunta" @click="abrirImagemDs(abertaDs.id + '/' + a.codigo)">
+            <figcaption>{{ a.pergunta }}</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
 
     <!-- =============================== RESPOSTAS ============================== -->
     <section v-if="aba === 'respostas'">
@@ -324,3 +482,5 @@ onMounted(async () => {
 </template>
 
 <style scoped src="./operacional.css"></style>
+<!-- 29/12: a aba Lista usa os filtros e a barra da Lista de OS -->
+<style scoped src="./os.css"></style>

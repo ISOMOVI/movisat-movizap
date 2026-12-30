@@ -4730,3 +4730,20 @@ Apaga as abas 161 (`PNL_1.2`) e 162 (`PNL_1.3`) de `painel_aba`; pela cascata sa
 - **`config.pagamento_aprovado_escreve_os`** (`1`/`0`): ao aprovar pedido de pagamento com valor diferente do ERP, grava o valor do pedido na OS. Criada e ligada em 17/12 por `INSERT` direto, sem migração. Separada de `orcamento_escreve_os`, que segue desligada.
 - Nenhuma tabela ou coluna nova no dia. A 158 continua sendo só o arquivo de proposta da API externa.
 - Detalhe e provas: `05_Frontend.md` (seções de 17/12).
+
+
+## 29/12/2026 — cadastros e saída do Harmonit
+
+- **Migração 170** — `config.os_espelho_na_hora = 'true'`. Interruptor do espelho na hora (ver `16_Pipeline_da_Operacao.md`, seção de 29/12). Desliga com `UPDATE config SET valor='false' WHERE chave='os_espelho_na_hora'`, sem publicar.
+- **`cliente_copia_ativo_2912`** — cópia inteira de `cliente` (1.014 linhas) tirada antes da inativação das 428 fichas. Não é lida por código nenhum; existe só para desfazer. Não apagar sem a palavra dele.
+- **`cliente.ativo`** — passou a significar "mantém contrato ativo" (dele, 29/12) e é NOSSO: o `sync.py` só o define quando o cliente nasce. 585 ativos e 429 inativos depois da limpeza.
+- **`catalogo_item`** — 3 itens novos: `P-129` GARRA JACARÉ VERMELHA, `P-130` GARRA JACARÉ PRETA (subgrupo 106 "A classificar") e `P-131` RASTREADOR VEICULAR (XT40-CAT1) (subgrupo 66, controle por série). 330 → 333.
+- Plano e estado: `C:\code\fpsl_interno\docs\Plano_Cadastros_e_Saida_do_Harmonit.md`, seção 0.
+- **Migração 171 (29/12, 12:37)** — `email_conta.compartilhada` + tabela `email_conta_acesso` + `config.email_caixas_compartilhadas_teto`. Uma caixa, N acessos. Detalhe: `22_Email_Caixas_Compartilhadas.md`, seção 9.
+- **Migração 172 (29/12, 12:57)** — só dado: `config.email_caixa_propria_automatica = 'true'` e `tela_concedida` `CFG_18.1` para o Rodrigo. Detalhe: `22_Email_Caixas_Compartilhadas.md`, seção 10.
+- **Migração 173 (29/12, 13:47)** — só dado: `config.os_quadro_fonte = 'interna'`. Detalhe: `16_Pipeline_da_Operacao.md`, seção de 29/12.
+
+- **Migração 174 (29/12, 15:20)** — só dado: `config.os_leituras_fonte = 'interna'` (OS do cliente, clientes com OS, endereço e ficha da tela leem a OS interna). Detalhe: `16_Pipeline_da_Operacao.md`, seção de 29/12.
+
+- **Migração 164 (18/12) — documentada em 29/12, a suíte acusou a falta:** checklist por tipo de card do Financeiro. Cria `checklist_fin_tipo` (os tipos de card: rescisão/aviso prévio, ressarcimento–manutenção, aditivo/contrato novo, transferência de titularidade), `checklist_fin_item` (os itens de cada tipo), `checklist_fin_card` (o tipo escolhido para cada card) e `checklist_fin_marca` (o que foi marcado em cada card). Editável em Configurações, aba Checklist de Cards. Pedido dele na lista de 17/12, item 30 (e).
+- **Migração 168 (18/12) — documentada em 29/12:** jornada nova de todos (segunda a quinta 08:15–18:00, sexta 08:15–17:30). Cria `atendente_jornada_bak_168`, a cópia das linhas de `atendente_jornada` como estavam antes da mudança (serve para voltar).

@@ -363,6 +363,12 @@ const rotas = [
     meta: { codigo: 'FIN_3.1', titulo: 'Gastos', largo: true },
   },
   {
+    path: '/financeiro/notas-fiscais',
+    name: 'FIN_4.1',
+    component: () => import('../telas/financeiro/NotasFiscais.vue'),
+    meta: { codigo: 'FIN_4.1', titulo: 'Notas fiscais', largo: true },
+  },
+  {
     path: '/contratual/resumo',
     name: 'CTR_2.1',
     component: () => import('../telas/contratual/ContratualResumo.vue'),
@@ -580,6 +586,13 @@ const rotas = [
     name: 'CFG_17.1',
     component: Configuracoes,
     meta: { codigo: 'CFG_17.1', titulo: 'Checklist de Cards' },
+  },
+  {
+    // 🔵 29/12: a aba das caixas de e-mail compartilhadas (`CFG_18.1`).
+    path: '/config/caixas-de-email',
+    name: 'CFG_18.1',
+    component: Configuracoes,
+    meta: { codigo: 'CFG_18.1', titulo: 'Caixas de e-mail' },
   },
   {
     // 🔵 11/11: a aba dos *Disparos Operação* (`CFG_16.1`). 🚨 Governa a

@@ -2047,9 +2047,9 @@ def _caixas_do_usuario(usuario: dict) -> list[dict]:
     eu = _atendente_do_usuario(usuario)
     if not eu:
         return []
-    return banco.varios(
-        "SELECT id, endereco, nome_exibicao FROM email_conta "
-        " WHERE atendente_id = %s AND ativa ORDER BY id", (eu,))
+    # 🆕 29/12 (migração 171): a régua é `email_contas.caixas_visiveis` -- a
+    # própria + as compartilhadas a que a pessoa tem acesso. Sem acesso = 404.
+    return email_contas.caixas_visiveis(eu)
 
 
 def _caixa_permitida(usuario: dict, conta_id: int | None) -> list[int]:
@@ -2091,6 +2091,8 @@ def email_caixas(usuario: dict = Depends(auth.requer_tela("EML_1.1"))):
     eu = _atendente_do_usuario(usuario)
     if not eu:
         return {"caixas": [], "precisam_reconectar": []}
+    # 🆕 29/12: a caixa própria entra sozinha pela delegação (só na 1ª vez).
+    email_contas.garantir_propria(eu)
     return email_contas.abas_do_atendente(eu)
 
 
@@ -2133,6 +2135,59 @@ def contas_google_da_ficha(atendente_id: int,
     d = email_contas.contas_google_da_ficha(atendente_id)
     d["pode_pendurar"] = email_contas.pode_pendurar(usuario)
     return d
+
+
+# ---- 🆕 29/12/2026: caixas COMPARTILHADAS (aba CFG_18.1) ---------------------
+# Dele: "o Rodrigo logará em um painel e definirá neste quem verá qual e-mail".
+# Regras em `email_contas.py`; plano em docs/22_Email_Caixas_Compartilhadas.md.
+class CaixaCompartilhada(BaseModel):
+    endereco: str = Field(min_length=3, max_length=200)
+    nome_exibicao: str | None = Field(default=None, max_length=60)
+
+
+class AcessosDasCaixas(BaseModel):
+    acessos: dict[int, list[int]]
+
+
+def _compartilhadas(funcao, *args):
+    try:
+        return funcao(*args)
+    except email_contas.Recusa as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.get("/api/email/compartilhadas")
+def email_compartilhadas(usuario: dict = Depends(auth.requer_tela("CFG_18.1"))):
+    return email_contas.grade()
+
+
+@app.post("/api/email/compartilhadas")
+def email_conectar_compartilhada(corpo: CaixaCompartilhada,
+                                 usuario: dict = Depends(auth.requer_tela("CFG_18.1"))):
+    _compartilhadas(email_contas.conectar_compartilhada, _atendente_do_usuario(usuario),
+                    corpo.endereco, corpo.nome_exibicao)
+    return email_contas.grade()
+
+
+@app.put("/api/email/compartilhadas/acessos")
+def email_acessos_das_compartilhadas(corpo: AcessosDasCaixas,
+                                     usuario: dict = Depends(auth.requer_tela("CFG_18.1"))):
+    return _compartilhadas(email_contas.definir_acessos, _atendente_do_usuario(usuario),
+                           corpo.acessos)
+
+
+@app.post("/api/email/compartilhadas/{conta_id}/reconectar")
+def email_reconectar_compartilhada(conta_id: int,
+                                   usuario: dict = Depends(auth.requer_tela("CFG_18.1"))):
+    _compartilhadas(email_contas.reconectar_compartilhada, conta_id)
+    return email_contas.grade()
+
+
+@app.delete("/api/email/compartilhadas/{conta_id}")
+def email_remover_compartilhada(conta_id: int,
+                                usuario: dict = Depends(auth.requer_tela("CFG_18.1"))):
+    _compartilhadas(email_contas.remover_compartilhada, _atendente_do_usuario(usuario), conta_id)
+    return email_contas.grade()
 
 
 def _conta_do_pedido(usuario: dict, conta_id: int | None) -> dict:
@@ -4842,10 +4897,9 @@ def _email_nao_lidos(eu: int) -> int:
     linha = banco.um(
         f"""SELECT count(*) AS quantas
              FROM email_mensagem e
-            WHERE e.conta_id IN (SELECT id FROM email_conta
-                                  WHERE atendente_id = %s AND ativa)
+            WHERE e.conta_id = ANY(%s)
               AND NOT e.lida
-              AND {FILTRO_ENTRADA}""", (eu,))
+              AND {FILTRO_ENTRADA}""", (email_contas.ids_visiveis(eu),))
     return int(linha["quantas"] if linha else 0)
 
 
@@ -7930,7 +7984,7 @@ def _ficha_da_os(numero_os: int, usuario: dict) -> dict:
     no card de uma aba. Pôr uma regra fixa aqui recusaria uma das duas.
     """
     try:
-        ficha = fpsl_ponte.ficha_da_os(numero_os)
+        ficha = fpsl_ponte.ficha_da_os_da_tela(numero_os)
     except Exception as e:  # noqa: BLE001
         # 🚨 ESTA LINHA É A TAREFA 3.4, e ela existe porque a falta dela
         # custou uma investigação. Em 19/11 a ficha devolveu 502 quatro

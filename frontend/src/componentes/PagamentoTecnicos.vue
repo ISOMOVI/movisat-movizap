@@ -445,7 +445,7 @@ defineExpose({ carregar })
           <h2 id="pgt-fechar-pergunta" class="pgt__titulo">Manter as alterações?</h2>
           <p class="pgt__sub">O motivo digitado ainda não foi confirmado. Manter fecha e guarda o motivo; Descartar fecha e apaga.</p>
           <div class="pgt__cabeca-acoes">
-            <button class="botao botao--fantasma" type="button" @click="perguntandoFechar = false">Continuar editando</button>
+            <button class="botao botao--contorno" type="button" @click="perguntandoFechar = false">Continuar editando</button>
             <button class="botao botao--contorno" type="button" @click="descartarEFechar">Descartar</button>
             <button class="botao" type="button" @click="manterEFechar">Manter</button>
           </div>

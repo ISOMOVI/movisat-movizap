@@ -44,6 +44,7 @@ import VinculoTecnicos from './VinculoTecnicos.vue'
 import PermissaoPaineis from './PermissaoPaineis.vue'
 import ChecklistDeCards from './ChecklistDeCards.vue'
 import DisparosOperacao from './DisparosOperacao.vue'
+import CaixasEmail from './CaixasEmail.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -68,6 +69,7 @@ const COMPONENTE = {
   'CFG_15.1': PermissaoPaineis,
   'CFG_17.1': ChecklistDeCards,
   'CFG_16.1': DisparosOperacao,
+  'CFG_18.1': CaixasEmail,
 }
 // Atalhos fica ANTES de Telas: e preferencia de quem usa, nao registro do
 // sistema -- e quem procura ajuste pessoal nao vai olhar no fim da fila.
@@ -86,7 +88,9 @@ const COMPONENTE = {
 // 🔵 11/11: a `CFG_17.1` entra junto das do SISTEMA, depois da
 // permissão dos painéis -- as duas são do painel da Operação, e
 // quem for mexer numa vai olhar a outra.
-const ORDEM = ['CFG_7.1', 'CFG_2.1', 'CFG_1.1', 'CFG_5.1', 'CFG_4.1', 'CFG_3.1', 'CFG_15.1', 'CFG_17.1', 'CFG_16.1', 'CFG_14.1', 'CFG_13.1', 'CFG_10.1', 'CFG_11.1', 'CFG_12.1', 'CFG_6.1', 'CFG_8.1', 'CFG_9.1']
+// 🔵 29/12: 'Caixas de e-mail' (CFG_18.1) fica ao lado de Canais -- as duas são
+// "por onde a mensagem entra".
+const ORDEM = ['CFG_7.1', 'CFG_2.1', 'CFG_1.1', 'CFG_18.1', 'CFG_5.1', 'CFG_4.1', 'CFG_3.1', 'CFG_15.1', 'CFG_17.1', 'CFG_16.1', 'CFG_14.1', 'CFG_13.1', 'CFG_10.1', 'CFG_11.1', 'CFG_12.1', 'CFG_6.1', 'CFG_8.1', 'CFG_9.1']
 
 /* Título curto para a aba. O do registro é bom para o menu e comprido para uma
    barra de abas ("IA — prompt" vira só "IA", porque a escada mora aqui). */
@@ -110,6 +114,7 @@ const ROTULO = {
   'CFG_15.1': 'Permissão dos painéis',
   'CFG_17.1': 'Checklist de Cards',
   'CFG_16.1': 'Disparos Operação',
+  'CFG_18.1': 'Caixas de e-mail',
 }
 
 /* 🚨 SÓ AS ABAS QUE ESTE USUÁRIO ENXERGA. A permissão continua sendo por tela,
@@ -133,7 +138,7 @@ const ativa = ref(null)
    ⚠️ A permissão continua por tela: grupo sem nenhuma aba visível não aparece. */
 const GRUPOS = [
   { nome: 'Geral', codigos: ['CFG_7.1', 'CFG_10.1', 'CFG_11.1', 'CFG_6.1'] },
-  { nome: 'Atendimento', codigos: ['CFG_1.1', 'CFG_4.1', 'CFG_12.1', 'CFG_5.1', 'CFG_2.1'] },
+  { nome: 'Atendimento', codigos: ['CFG_1.1', 'CFG_18.1', 'CFG_4.1', 'CFG_12.1', 'CFG_5.1', 'CFG_2.1'] },
   { nome: 'Operação e painéis', codigos: ['CFG_15.1', 'CFG_17.1', 'CFG_16.1', 'CFG_14.1', 'CFG_13.1'] },
   { nome: 'Sistema', codigos: ['CFG_3.1', 'CFG_8.1', 'CFG_9.1'] },
 ]

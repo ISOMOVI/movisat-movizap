@@ -428,6 +428,19 @@ TELAS = [
         "fase": 1,
     },
     {
+        # 29/12/2026, dele: "ja pode propor a aba notas fiscais ... apenas a aba lista para consulta, no padrao
+        # das demais"; mockup aprovado no mesmo dia. So consulta; o dado mora no FPSL interno (banco proprio de leitura).
+        "codigo": "FIN_4.1",
+        "titulo": "Notas fiscais",
+        "rota": "/financeiro/notas-fiscais",
+        "icone": "bi-file-earmark-text",
+        "descricao": "Notas fiscais de serviço emitidas, para consulta.",
+        "grupo": "Financeiro",
+        "subgrupo": "Contas",
+        "permissao": "owner",
+        "fase": 1,
+    },
+    {
         "codigo": "CTR_2.1",
         "titulo": "Resumo",
         "rota": "/contratual/resumo",
@@ -1218,6 +1231,23 @@ TELAS = [
         "rota": "/config/checklist-de-cards",
         "icone": "bi-list-check",
         "descricao": "A lista fixa de cada etapa do painel da Operação.",
+        "permissao": "owner",
+        "grupo": "Configuração",
+        "fase": 1,
+        "aba_de": "CFG_0.1",
+    },
+    {
+        # 🔵 29/12/2026, dele: "o Rodrigo logará em um painel e definirá neste
+        # quem verá qual e-mail nas abas - [...] aba tela de configurações que
+        # aparecerá para ele e owner apenas". Nasce `owner`; o Rodrigo entra por
+        # concessão nomeada (`tela_concedida`, migração 172), não por perfil --
+        # o perfil admin daria a aba também a quem não deve administrar caixa.
+        # ⚠️ Código conferido contra os em uso e os aposentados: `CFG_18.1` livre.
+        "codigo": "CFG_18.1",
+        "titulo": "Caixas de e-mail",
+        "rota": "/config/caixas-de-email",
+        "icone": "bi-envelope-at",
+        "descricao": "As caixas compartilhadas e quem vê cada uma na tela de E-mail.",
         "permissao": "owner",
         "grupo": "Configuração",
         "fase": 1,

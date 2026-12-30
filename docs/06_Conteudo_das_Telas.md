@@ -10556,3 +10556,51 @@ Não visto no navegador: a conversa aberta (a sonda não abre conversa de verdad
 | Pagamento técnicos, recusa do servidor | "<técnico> não tem cadastro de técnico no Harmonit. Cadastre o técnico antes de aprovar o pedido." · "O pedido vale R$ X e a OS está com R$ Y no ERP. ..." · "Não consegui gravar o valor aprovado na OS N: ... O pedido não foi aprovado." | aprovação recusada |
 | Configurações (`CFG_0.1`) | grupos "Geral", "Atendimento", "Operação e painéis", "Sistema" · campo "buscar configuração" · "Nada com esse nome." | sempre; a última só com busca sem resultado |
 | Formulário público "Compra de equipamento" | etapas "Contrato", "Seus dados", "O pedido" · "Quantidade. Deixe em branco se não precisar." · botão "Solicitar pedido" | formulário desligado até ele ligar |
+
+
+## CFG_18.1 — Caixas de e-mail (29/12/2026)
+
+```
+Objetivo:     uma caixa do domínio (o sac@, por exemplo) aparecer como aba na
+              tela de E-mail de várias pessoas, sem cada uma conectar a sua cópia
+Hoje:         aba das Configurações, dele e do Rodrigo. Conecta a caixa pelo
+              domínio e marca, numa grade pessoa × caixa, quem vê cada uma.
+              Cada pessoa tem a própria (entra sozinha) + até 3 compartilhadas
+Por quê:      dele, 29/12: "o Rodrigo logará em um painel e definirá neste quem
+              verá qual e-mail nas abas"; antes, a mesma caixa em duas pessoas
+              eram duas cópias sincronizadas
+Reavaliar se: o teto de 3 apertar (é um valor em config) ou alguém precisar só
+              ler sem responder (hoje quem vê também responde)
+```
+
+- **Blocos:** caixas compartilhadas (estado, última leitura, Reconectar, Remover, Conectar caixa) · grade "quem vê cada caixa" com contador "n de 3" e barra de Salvar que lista as mudanças · prévia das abas de uma pessoa · quem administra.
+- **Regras do servidor** (`email_contas.py`): só `@movisat.com.br`; a delegação é provada antes de gravar; caixa própria de alguém não vira compartilhada; o teto é conferido no servidor; remover tira a aba de todos e guarda a linha e as mensagens; quem conecta não vê a caixa por ter conectado.
+- **Lida, estrela, arquivada e lixeira são da caixa**, não da pessoa: o que um faz aparece para todos que veem aquela caixa.
+- **Rotas:** `GET/POST /api/email/compartilhadas`, `PUT /api/email/compartilhadas/acessos`, `POST /api/email/compartilhadas/{id}/reconectar`, `DELETE /api/email/compartilhadas/{id}` — todas `CFG_18.1`.
+- **Pendurar pela ficha Interno** deixou de ser do perfil admin: só quem tem a `CFG_18.1`.
+- Plano, decisões e o que foi ao ar: `22_Email_Caixas_Compartilhadas.md`.
+
+
+## 29/12/2026 — OPE_3.1 Checklist interno: aba Lista e o histórico do DataScope
+
+- Abas: **Lista** (primeira, a que abre) · Respostas · Checklist técnico · Perguntas. Cabeçalho com "Novo checklist" à direita (leva à aba Checklist técnico).
+- Lista: filtros Enviado de/até, Nº da OS, Placa, Nome / Razão social, Técnico, Tipo, Estado; recortes Todos · Com OS · Sem OS · Interno · DataScope, com a contagem; Limpar, Colunas, Exportar (CSV do que está na tela), Buscar. Colunas: Nº, Origem, Tipo, OS, Placa, Cliente, Técnico, Enviado, Arquivos, Estado. Até 300 linhas.
+- "Abrir": resposta interna abre na aba Respostas (onde se aprova ou devolve); resposta do DataScope abre embaixo da lista, com os campos e as fotos, só para consulta.
+- Dado: FPSL interno, `checklist/lista`, `checklist/datascope/{id}` e `.../arquivo/{codigo}`. O DataScope mora em banco próprio de leitura (`~/fpsl_interno/dados/historico_datascope/datascope.db`).
+- OPE_1.1, aba A OS: a seção "Checklist do técnico" passou a se chamar **Checklist interno** e lista também os checklists do DataScope daquela OS (selo DataScope, sem ações).
+- Dele, 29/12: "o checklist interno precisa de uma aba 'lista' como a de OS, adaptado da aba 'Respostas'", "não esqueça do cabeçalho também padrão"; mockup aprovado: "esta otimo - pode seguir com isso".
+
+- **Ajustes do mesmo dia (17:51 e 18:11):** a Lista nasce como a de OS — "Enviado de/até" em hoje, sem tabela e sem contagem até o primeiro Buscar ou recorte; Técnico, Tipo e Estado ficam em "Filtros avançados"; Limpar volta a esse estado. No checklist do DataScope aberto (na Lista e dentro da OS) há o botão **PDF**, que busca no DataScope na hora do clique o PDF daquela resposta e o guarda no FPSL interno (`checklist/datascope/{id}/pdf`); só aparece quando a resposta tem PDF.
+- OPE_1.1, aba Lista: a OS de origem "histórico" (2017 a 2024, importadas do retrato do Harmonit) mostra o selo de prazo **histórico** e não conta em "No prazo" nem em "Em atraso" (`osUtil.js`, `prazo`).
+
+
+## FIN_4.1 — Notas fiscais (29/12, nova)
+
+- Tela de consulta das notas fiscais de serviço emitidas. Só a aba **Lista**. Nasce só para o owner.
+- Nasce como a Lista de OS: Emissão de/até em hoje, sem tabela e sem contagem até o primeiro Buscar ou recorte.
+- Filtros: Emissão de/até, Nº da nota, CNPJ / CPF, Nome / Razão social. Filtros avançados: Competência, Série, Situação, Descrição do serviço, Valor de/até.
+- Recortes com contagem: Todas · Com cliente · Sem cliente · Canceladas. Botões Limpar, Colunas, Exportar (CSV do que está na tela) e Buscar.
+- Colunas: Nº, Emissão, Competência, Tomador (selo "sem cliente" quando o CNPJ/CPF não está no cadastro), CNPJ / CPF, Serviço, Valor do serviço, Valor líquido, Situação. Até 300 linhas. Rodapé com a quantidade e a soma do serviço e do líquido, sem as canceladas.
+- Abrir: os dados da nota embaixo da lista e o botão XML, que baixa o arquivo original. Nada é emitido, alterado ou cancelado por aqui.
+- Dado: FPSL interno, `notas/lista`, `notas/{chave}` e `notas/{chave}/xml`; banco próprio de leitura em `~/fpsl_interno/dados/notas_fiscais/notas.db`, montado dos XML raspados (`deploy/montar_base_notas.py`).
+- Dele, 29/12: "ja pode propor a aba notas fiscais ... apenas a aba 'lista' para consulta, no padrao das demais"; "mockup aprovado - go".

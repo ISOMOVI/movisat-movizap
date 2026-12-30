@@ -75,8 +75,13 @@ def _pessoa(sufixo, perfil):
 @pytest.fixture(scope="module")
 def gente():
     banco.abrir()
-    return {"admin": _pessoa("adm", "admin"), "comum": _pessoa("com", "atendimento"),
-            "alvo": _pessoa("alvo", "atendimento")}
+    g = {"admin": _pessoa("adm", "admin"), "comum": _pessoa("com", "atendimento"),
+         "alvo": _pessoa("alvo", "atendimento")}
+    # 29/12: pendurar deixou de ser do perfil admin e passou a ser de quem tem a
+    # aba CFG_18.1 (concessão nomeada). O "admin" destes testes é quem a tem.
+    banco.executar("INSERT INTO tela_concedida (atendente_id, codigo_tela) VALUES (%s, 'CFG_18.1')",
+                   (g["admin"],))
+    return g
 
 
 @pytest.fixture(scope="module")

@@ -28,6 +28,8 @@ export const horas = (min) => (min == null ? '—' : `${Math.floor(min / 60)}:${
 export function prazo(o, agora) {
   if (o.prazo === 'finalizada') return { rotulo: dataCurta(o.fechado_em), classe: '' }
   if (o.prazo === 'excluida') return { rotulo: 'excluída', classe: '' }
+  // 29/12: OS antiga importada do retrato do Harmonit (2017 a 2024): não tem prazo correndo.
+  if (o.prazo === 'historico') return { rotulo: 'histórico', classe: '' }
   if (o.prazo === 'em_atraso') {
     const dias = Math.floor((new Date(agora || Date.now()) - new Date(o.previsao_entrega)) / 86400000)
     return { rotulo: 'em atraso' + (dias >= 1 ? ` · ${dias} d` : ''), classe: 'os__selo--erro' }

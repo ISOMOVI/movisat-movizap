@@ -2836,7 +2836,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', aoTeclar))
           fecha e apaga.
         </p>
         <div class="modal__acoes">
-          <button class="botao botao--fantasma" type="button" @click="continuarEditando">Continuar editando</button>
+          <button class="botao botao--contorno" type="button" @click="continuarEditando">Continuar editando</button>
           <button class="botao botao--contorno" type="button" @click="descartarAlteracoes">Descartar</button>
           <button class="botao" type="button" @click="manterAlteracoes">Manter</button>
         </div>

@@ -605,4 +605,24 @@ Pedido dele: *"alterou, muda tudo"*; *"seja no menu lateral, seja Minha conta, s
 - **Hub Técnicos (`OPE_2.1`):** permissão `atendimento`, igual à `TEC_1.1`; `TEC_1.1`, `ATD_7.1` e `ORC_1.1` são `aba_de: OPE_2.1` e mostram `telas/operacional/AbasDoHub.vue`. A ponte do FPSL interno só deixa quem tem SÓ o Hub ler `os/por-tecnico` e `os`.
 - **Pagamento de técnicos (`PagamentoTecnicos.vue`, `pagamento_tecnicos.py`):** aprovar não exige mais o vínculo com o Harmonit; o cadastro que vale é a ficha do técnico aqui.
 - **Publicação:** `sh scripts/publicar_por_troca.sh <sufixo>` (o arquivo está sem permissão de execução). Builds do dia: `dist_anterior_2812a` a `_2812f`.
-- ⚠️ `visual_1612.teste.js` falha em 2 casos por causa do botão "Continuar editando" (`botao--fantasma`) de 18/12; já falhava antes de 28/12.
+- ⚠️ `visual_1612.teste.js` falha em 2 casos por causa do botão "Continuar editando" (`botao--fantasma`) de 18/12; já falhava antes de 28/12. **Corrigido em 29/12 (dele: "corrija"):** os dois "Continuar editando" (`PainelServicoDosTecnicos.vue` e `componentes/PagamentoTecnicos.vue`) passaram a `botao--contorno`; `visual_1612.teste.js` 6 de 6; publicado (`dist_anterior_2912b`). A regra "botão de texto sempre tem borda" vale só para essas duas telas; no resto do painel há 132 botões de texto sem borda em 44 arquivos, que são o estilo `botao--fantasma` em uso normal e não foram mexidos.
+
+
+## 29/12/2026 — a regra da borda dos botões, conferida (dele: "verifique se a regra é essa")
+
+**A regra NÃO é "todo botão de texto tem borda" no painel inteiro.** O que está escrito:
+
+- **25/11 (`06_Conteudo_das_Telas.md`, "os 19 botões da aba 2"):** ação que faz algo = `botao--contorno`; desistir, fechar, limpar = `botao--fantasma` (sem borda); a ação principal do bloco = `botao` puro.
+- **16/12 (dele, sobre a aba Serviço dos técnicos):** *"nessa mesma aba tem botões meio tortos, com os cards abertos ou sem bordas"*. Só NESSA aba o botão de texto passou a ter sempre borda; sem borda, só os de ícone. A trava é `visual_1612.teste.js` e lê duas telas: `PainelServicoDosTecnicos.vue` e `componentes/PagamentoTecnicos.vue`.
+
+**Medido em 29/12:** fora dessas duas telas há 132 botões de texto `botao--fantasma` em 44 arquivos (E-mail 27, Caixa de entrada 17, Agendamentos 10, Chat interno 8...). Estão dentro da regra de 25/11 e não foram mexidos. Os dois que quebravam a regra de 16/12 ("Continuar editando", entrados em 18/12 e 28/12) foram corrigidos e publicados em 29/12.
+
+**Para não repetir:** botão novo nessas duas telas nasce `botao--contorno` ou `botao`; e falha conhecida de suíte se corrige na hora, não se anota para depois (esta ficou anotada de 28/12 a 29/12).
+
+
+## 29/12/2026 — Operacional: selo "histórico" na Lista de OS e Checklist interno com o DataScope
+
+- `telas/operacional/osUtil.js`, função `prazo`: o FPSL interno devolve `prazo: 'historico'` para a OS importada do retrato do Harmonit (2017 a 2024); o selo mostra "histórico", sem cor. Sem isso a OS antiga ainda aberta sairia com o selo verde "no prazo". Cópia: `osUtil.js.bak_2026-12-29_historico`. Publicação `2912c`.
+- `telas/operacional/ChecklistInterno.vue`: aba **Lista** (a que abre), com os estilos da Lista de OS (segundo bloco `<style scoped src="./os.css">`). `telas/operacional/OsFicha.vue`: a seção "Checklist do técnico" virou **Checklist interno** e lista os checklists do DataScope da OS. Detalhe em `06_Conteudo_das_Telas.md`, seção de 29/12. Cópias `.bak_2026-12-29_lista`. Publicações `2912d`, `2912e` (nasce em branco) e `2912f` (botão PDF).
+- Testes: `src/checklist_lista_2912.teste.js` (5); `operacional_1412.teste.js` segue com 36 (o nome da seção mudou no teste).
+- Visto por sonda no painel publicado, só leitura; falta o uso dele (M17).

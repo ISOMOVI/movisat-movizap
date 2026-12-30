@@ -143,7 +143,9 @@ def _gravar_cliente(cur, bruto: dict, fonte_fpsl: bool = False) -> tuple[int, bo
             documento      = CASE WHEN %s THEN cliente.documento ELSE EXCLUDED.documento END,
             tipo_pessoa    = EXCLUDED.tipo_pessoa,
             email          = CASE WHEN %s THEN cliente.email ELSE EXCLUDED.email END,
-            ativo          = EXCLUDED.ativo,
+            -- 29/12/2026 (dele: "o que estiver no movizap será a lei"; ativo = mantém contrato
+            -- ativo): o `ativo` de quem JÁ EXISTE é nosso. O Harmonit só o define ao NASCER.
+            ativo          = cliente.ativo,
             cadastrado_em  = EXCLUDED.cadastrado_em,
             revisar        = EXCLUDED.revisar,
             motivo_revisao = EXCLUDED.motivo_revisao,

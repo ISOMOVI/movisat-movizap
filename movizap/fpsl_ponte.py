@@ -21,6 +21,9 @@ para o valor seguir configurável sem mexer em código.
 FPSL (`os_historico.cliente_id`). A conversão mora aqui, num lugar só.
 """
 import logging
+import os
+import subprocess
+import time
 
 import httpx
 
@@ -118,10 +121,10 @@ def os_do_cliente(harmonit_id: str, meses: int = 6, abertas: bool = True) -> lis
         # Cliente sem harmonit_id não tem OS do lado de lá: é ausência de
         # vínculo, não falha de ponte.
         return []
-    dados = _pedir(
-        "/api/os/por-cliente",
-        {"cliente_id": cliente_id, "meses": meses, "abertas": 1 if abertas else 0},
-    )
+    params = {"cliente_id": cliente_id, "meses": meses, "abertas": 1 if abertas else 0}
+    dados = _da_interna_ou_nada("/api/os/por-cliente", params, "os")
+    if dados is None:
+        dados = _pedir("/api/os/por-cliente", params)
     return dados.get("os") or []
 
 
@@ -346,7 +349,7 @@ def agendar_tecnico(*, numero_os: int, inicio, fim=None,
     if fim is not None:
         corpo["fim"] = fim.isoformat() if hasattr(fim, "isoformat") else fim
     try:
-        return _postar("/api/os/agendar-tecnico", corpo)
+        return _depois_de_gravar(_postar("/api/os/agendar-tecnico", corpo), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "numero_os": int(numero_os), "motivo": str(e)}
 
@@ -364,12 +367,12 @@ def cancelar_agendamento(*, numero_os: int, agendamento_id: int,
     recusa -- e é a recusa certa, porque quem não sabe não apaga.
     """
     try:
-        return _postar("/api/os/cancelar-agendamento", {
+        return _depois_de_gravar(_postar("/api/os/cancelar-agendamento", {
             "numero_os": int(numero_os),
             "agendamento_id": int(agendamento_id),
             "vinculo_id": int(vinculo_id),
             "vinculo_criado": bool(vinculo_criado),
-        })
+        }), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "apagou": False, "numero_os": int(numero_os),
                 "motivo": str(e)}
@@ -405,7 +408,7 @@ def reagendar_tecnico(*, numero_os: int, inicio, fim=None,
     if fim is not None:
         corpo["fim"] = fim.isoformat() if hasattr(fim, "isoformat") else fim
     try:
-        return _postar("/api/os/reagendar-tecnico", corpo)
+        return _depois_de_gravar(_postar("/api/os/reagendar-tecnico", corpo), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "reagendou": False, "apagou_o_antigo": False,
                 "numero_os": int(numero_os), "motivo": str(e)}
@@ -424,6 +427,9 @@ def endereco_da_os(numero_os: int) -> dict:
     🚨 Estoura `FpslIndisponivel` quando a ponte cai: endereço vazio por falha
     de rede faria o operador digitar por cima de um cadastro que existe.
     """
+    dados = _da_interna_ou_nada("/api/os/endereco", {"numero_os": int(numero_os)}, "endereco")
+    if dados is not None:
+        return dados
     return _pedir("/api/os/endereco", {"numero_os": int(numero_os)})
 
 
@@ -445,7 +451,8 @@ def gravar_endereco_da_os(numero_os: int, endereco: dict,
     corpo = {"numero_os": int(numero_os), "conferir": bool(conferir)}
     corpo.update({c: endereco.get(c) for c in CAMPOS_DE_ENDERECO})
     try:
-        return _postar("/api/os/endereco", corpo)
+        resposta = _postar("/api/os/endereco", corpo)
+        return resposta if conferir else _depois_de_gravar(resposta, numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "numero_os": int(numero_os), "motivo": str(e)}
 
@@ -458,10 +465,10 @@ def clientes_com_os(meses: int = 6, abertas: bool = True) -> dict[str, int]:
     `cliente.harmonit_id` deste lado -- converter aqui evita cast em toda
     junção lá na frente.
     """
-    dados = _pedir(
-        "/api/os/clientes-com-os",
-        {"meses": meses, "abertas": 1 if abertas else 0},
-    )
+    params = {"meses": meses, "abertas": 1 if abertas else 0}
+    dados = _da_interna_ou_nada("/api/os/clientes-com-os", params, "clientes")
+    if dados is None:
+        dados = _pedir("/api/os/clientes-com-os", params)
     return {
         str(c["cliente_id"]): int(c.get("quantas") or 0)
         for c in (dados.get("clientes") or [])
@@ -507,7 +514,8 @@ def criar_os(*, cliente_id: int, tipo_id: int, problema_id: int,
         "conferir": bool(conferir),
     }
     try:
-        return _postar("/api/os/criar", corpo)
+        resposta = _postar("/api/os/criar", corpo)
+        return resposta if conferir else _depois_de_gravar(resposta)
     except FpslIndisponivel as e:
         # Ver a advertência do docstring: `None` quando a escrita pode ter
         # chegado, `False` só quando é certo que não chegou.
@@ -528,9 +536,169 @@ def os_por_situacao(desde: str, so_abertas: bool = True,
     operador concluir que não há trabalho — justo na hora em que há. O painel
     pega a exceção e DIZ que está vendo menos.
     """
+    # 🆕 29/12/2026 (passo 3 da saída do Harmonit; dele: "siga para o passo 3, o
+    # quadro da Operação"): com `config.os_quadro_fonte` = 'interna', a lista
+    # vem da OS INTERNA (FPSL interno), na MESMA forma. Se a interna falhar,
+    # cai para o FPSL atual e avisa no log -- o quadro nunca fica sem fonte.
+    if _quadro_da_interna():
+        try:
+            return _por_situacao_da_interna(desde, so_abertas, teto)
+        except Exception as e:  # noqa: BLE001
+            log.warning("quadro: a OS interna nao respondeu (%s); lendo do FPSL atual", e)
     return _pedir("/api/os/por-situacao",
                   {"desde": desde, "so_abertas": 1 if so_abertas else 0,
                    "teto": teto})
+
+
+CHAVE_QUADRO_FONTE = "os_quadro_fonte"   # 'interna' = OS interna; outra coisa ou ausente = FPSL atual
+
+
+def _quadro_da_interna() -> bool:
+    # 🚨 Dentro de teste NUNCA: os testes trocam `_pedir` por um duplo, e ir ao
+    # serviço de verdade leria produção.
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_QUADRO_FONTE,))
+    except Exception:  # noqa: BLE001 -- o interruptor nunca derruba o quadro
+        return False
+    return bool(linha) and str(linha["valor"]).strip().lower() == "interna"
+
+
+def _por_situacao_da_interna(desde: str, so_abertas: bool, teto: int) -> dict:
+    from . import ponte_fpsl_interno
+    r = httpx.get(ponte_fpsl_interno.BASE + "/api/os/por-situacao",
+                  params={"desde": desde, "so_abertas": 1 if so_abertas else 0, "teto": teto},
+                  headers={"X-Interno-Key": ponte_fpsl_interno._chave()}, timeout=20.0)
+    r.raise_for_status()
+    corpo = r.json()
+    if not isinstance(corpo, dict) or not isinstance(corpo.get("os"), list):
+        raise ValueError("resposta da OS interna sem a lista de OS")
+    return corpo
+
+
+# ── 29/12/2026: as outras leituras da OS também vêm da OS interna ────────────
+# 🔵 Dele, 29/12: "siga pelos que faltam". Com `config.os_leituras_fonte` =
+# 'interna', as OS do cliente, os clientes com OS, o endereço e a ficha DA TELA
+# vêm do FPSL interno, na mesma forma. Qualquer falha (fora do ar, OS que ainda
+# não chegou lá) cai para o FPSL atual, como sempre foi.
+# ⚠️ `ficha_da_os` NÃO muda: quem a chama é o disparo de mensagem ao cliente e
+# a auditoria, que precisam do Harmonit ao vivo enquanto ele for a fonte. Muda
+# no corte das escritas (passo 4).
+CHAVE_LEITURAS_FONTE = "os_leituras_fonte"
+
+# Depois de gravar pela ponte, a OS interna leva alguns segundos para reler
+# aquela OS. Nesse intervalo a ficha da tela lê ao vivo, para não mostrar o
+# valor de antes logo depois de salvar.
+JANELA_AO_VIVO_S = 90.0
+_gravadas_agora: dict = {}
+
+
+def _leituras_da_interna() -> bool:
+    # 🚨 Dentro de teste NUNCA: os testes trocam `_pedir` por um duplo.
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_LEITURAS_FONTE,))
+    except Exception:  # noqa: BLE001 -- o interruptor nunca derruba a leitura
+        return False
+    return bool(linha) and str(linha["valor"]).strip().lower() == "interna"
+
+
+def _ler_da_interna(caminho: str, params: dict, chave: str) -> dict:
+    from . import ponte_fpsl_interno
+    r = httpx.get(ponte_fpsl_interno.BASE + caminho, params=params,
+                  headers={"X-Interno-Key": ponte_fpsl_interno._chave()}, timeout=10.0)
+    r.raise_for_status()
+    corpo = r.json()
+    if not isinstance(corpo, dict) or chave not in corpo:
+        raise ValueError(f"resposta da OS interna sem '{chave}'")
+    return corpo
+
+
+def _da_interna_ou_nada(caminho: str, params: dict, chave: str):
+    """A resposta da OS interna, ou None para quem chama seguir pelo FPSL atual."""
+    if not _leituras_da_interna():
+        return None
+    try:
+        return _ler_da_interna(caminho, params, chave)
+    except Exception as e:  # noqa: BLE001
+        log.warning("%s: a OS interna nao respondeu (%s); lendo do FPSL atual", caminho, e)
+        return None
+
+
+def _gravada_agora(numero_os) -> bool:
+    quando = _gravadas_agora.get(int(numero_os))
+    return quando is not None and (time.monotonic() - quando) < JANELA_AO_VIVO_S
+
+
+def ficha_da_os_da_tela(numero_os: int) -> dict:
+    """A ficha do card aberto. Vem da OS interna; cai para a leitura ao vivo
+    (`ficha_da_os`) se a interna falhar ou se a OS acabou de ser gravada."""
+    if not _gravada_agora(numero_os):
+        dados = _da_interna_ou_nada("/api/os/ficha", {"numero_os": int(numero_os)}, "numero_os")
+        if dados is not None:
+            return dados
+    return ficha_da_os(numero_os)
+
+
+# ── 29/12/2026: a OS interna fica em dia NA HORA ─────────────────────────────
+# 🔵 Dele, 29/12: "sim, siga" à saída do Harmonit começando pela situação da OS.
+# O quadro lê E grava a situação: para a leitura poder ir para a OS interna, ela
+# não pode esperar o espelho de 30 min. Depois de cada escrita que DEU CERTO, o
+# espelho do FPSL interno relê só aquela OS no Harmonit (2 leituras) e atualiza
+# a OS interna. O Harmonit segue sendo a fonte até o corte: nada é gravado em
+# dobro, e por isso não há duas verdades para divergir.
+# ⚠️ Interruptor próprio: `config.os_espelho_na_hora` = 'true' liga. Sem a
+# linha, fica desligado.
+CHAVE_ESPELHO_NA_HORA = "os_espelho_na_hora"
+_ESPELHO_PY = os.path.expanduser("~/fpsl_weso/venv/bin/python")
+_ESPELHO_RAIZ = os.path.expanduser("~/fpsl_interno")
+_ESPELHO_LOG = os.path.expanduser("~/logs/os_espelho.log")
+
+
+def _espelho_na_hora_ligado() -> bool:
+    # 🚨 Teste NUNCA dispara o espelho de verdade (ele lê o Harmonit): os testes
+    # da ponte devolvem `ok` com número de OS inventado.
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s",
+                         (CHAVE_ESPELHO_NA_HORA,))
+    except Exception:  # noqa: BLE001 -- o interruptor nunca derruba a escrita
+        return False
+    return bool(linha) and str(linha["valor"]).strip().lower() == "true"
+
+
+def espelhar_na_hora(numero_os) -> bool:
+    """Pede ao FPSL interno para reler UMA OS agora. Não espera e NUNCA estoura:
+    a escrita no Harmonit já aconteceu, e a rodada de 30 min cobre a falha."""
+    if numero_os is None:
+        return False
+    try:
+        numero = int(numero_os)
+        if numero > 0:
+            _gravadas_agora[numero] = time.monotonic()
+        if numero <= 0 or not _espelho_na_hora_ligado():
+            return False
+        with open(_ESPELHO_LOG, "ab") as saida:
+            subprocess.Popen(
+                [_ESPELHO_PY, "deploy/espelhar_os_harmonit.py", "uma", str(numero)],
+                cwd=_ESPELHO_RAIZ, stdin=subprocess.DEVNULL, stdout=saida,
+                stderr=subprocess.STDOUT, start_new_session=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("espelho na hora da OS %s não saiu: %s", numero_os, e)
+        return False
+
+
+def _depois_de_gravar(resposta, numero_os=None):
+    """As outras 7 escritas da ponte: gravou (`ok`), a OS interna relê aquela OS.
+    `numero_os` None = não espelhar (ensaio com `conferir`); na criação o número
+    vem na resposta."""
+    if isinstance(resposta, dict) and resposta.get("ok"):
+        espelhar_na_hora(numero_os if numero_os is not None else resposta.get("numero_os"))
+    return resposta
 
 
 def gravar_situacao_da_os(numero_os: int, situacao_id: int,
@@ -559,6 +727,8 @@ def gravar_situacao_da_os(numero_os: int, situacao_id: int,
     }
     try:
         resposta = _postar("/api/os/situacao", corpo)
+        if resposta.get("ok"):
+            espelhar_na_hora(numero_os)
         # 🔵 Pendência dele, 18/11: a tela recebe a FRASE, não o diagnóstico.
         # ⚠️ O cru fica em `motivo`, intocado: a frase é um acréscimo, nunca
         # uma substituição — quem for depurar precisa do texto do ERP.
@@ -607,7 +777,7 @@ def gravar_prioridade_da_os(numero_os: int, prioridade_id: int,
              "prioridade_esperada": prioridade_esperada,
              "conferir_antes": True}
     try:
-        return _postar("/api/os/prioridade", corpo)
+        return _depois_de_gravar(_postar("/api/os/prioridade", corpo), numero_os)
     except FpslIndisponivel as e:
         incerto = bool(getattr(e, "incerto", False))
         return {"ok": False, "gravou": None if incerto else False,
@@ -747,10 +917,11 @@ def gravar_valores_de_servico(numero_os: int, pagamento: float, km: float, *,
     nunca remove, é tudo ou nada, relê para provar, e recusa OS que já entrou
     em lote. 🚨 Devolve `{"ok": False, "motivo"}` em vez de estourar."""
     try:
-        return _postar("/api/os/valores-de-servico", {
+        resposta = _postar("/api/os/valores-de-servico", {
             "numero_os": int(numero_os), "pagamento": round(float(pagamento), 2),
             "km": round(float(km), 2), "por": por, "detalhe": detalhe,
             "conferir": bool(conferir)})
+        return resposta if conferir else _depois_de_gravar(resposta, numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "gravou": False, "numero_os": int(numero_os),
                 "causa": "fpsl", "motivo": str(e)}

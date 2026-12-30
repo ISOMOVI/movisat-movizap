@@ -103,3 +103,21 @@ O grupo **Cadastro** migrou do FPSL para o MoviZap, no estilo do MoviZap, nascen
   - na ficha da `CAD_3.2`, a linha *"Ficha nascida do contrato, sem cadastro no Harmonit."*;
   - na ficha do cliente do MoviZap (`CAD_1.1`, `Clientes.vue`), para `origem = 'fpsl'`: *"Ficha vinda do cadastro do FPSL (contrato), sem cadastro no Harmonit."*
 - ⚠️ O que ficou diferente do HTML: o "Mais ações" virou um botão à vista (só sobrou o espelho nele); a aba Contatos é nova; o filtro Origem é novo.
+
+
+## 29/12/2026 — O `ativo` do cliente é nosso
+
+```
+Objetivo:     "ativo" = cliente que mantém contrato ativo (dele, 29/12), e o
+              MoviZap é a lei
+Hoje:         o sync.py só define o ativo quando o cliente NASCE; em quem já
+              existe ele não toca (no upsert: ativo = cliente.ativo)
+Por quê:      o Harmonit mantinha gente ativa só para a consulta de OS; sem
+              isso a limpeza era desfeita na rodada seguinte (05:45 e 17:45)
+Reavaliar se: em 31/01/2027, quando rodar_sync.py for desligado
+```
+
+- **Não mudou:** o `ativo` do CONTATO e o `_inativar_sumidos` ainda seguem o Harmonit.
+- **Limpeza feita:** 428 fichas sem contrato, sem placa ativa e sem sinal (conversa, OS aberta, WESO) passaram a inativas; cópia em `cliente_copia_ativo_2912`; lista com evidências na Área de Trabalho dele (`Clientes_Ativo_x_Inativo_proposta_2026-12-29.csv`). 68 "conferir antes" ficaram ativas. Os contatos dessas fichas não foram mexidos.
+- **FPSL interno:** passa a obedecer esse `ativo` (`deploy/exportar_clientes_movizap.py` + gancho no `clonar_bases.py`).
+- **Teste:** `test_ativo_de_quem_ja_existe_e_nosso` em `tests/teste_sync.py`. Cópia do arquivo anterior: `movizap/sync.py.bak_2026-12-29_ativo`.

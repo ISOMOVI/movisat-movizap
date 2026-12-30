@@ -132,6 +132,21 @@ class TestUpsertCliente:
         cur.execute("SELECT ativo FROM cliente WHERE id=%s", (cliente_id,))
         assert cur.fetchone()["ativo"] is False
 
+    def test_ativo_de_quem_ja_existe_e_nosso(self, cur):
+        """29/12: o MoviZap é a lei. Inativado aqui não volta porque o Harmonit
+        diz ativo, e ativo aqui não cai porque o Harmonit diz inativo."""
+        bruto = velasco()
+        cliente_id, _ = sync._gravar_cliente(cur, bruto)
+        cur.execute("UPDATE cliente SET ativo = false WHERE id=%s", (cliente_id,))
+        sync._gravar_cliente(cur, bruto)
+        cur.execute("SELECT ativo FROM cliente WHERE id=%s", (cliente_id,))
+        assert cur.fetchone()["ativo"] is False, "o sync reativou ficha inativada aqui"
+        cur.execute("UPDATE cliente SET ativo = true WHERE id=%s", (cliente_id,))
+        bruto["ativo"] = False
+        sync._gravar_cliente(cur, bruto)
+        cur.execute("SELECT ativo FROM cliente WHERE id=%s", (cliente_id,))
+        assert cur.fetchone()["ativo"] is True, "o sync inativou ficha ativa aqui"
+
     def test_cliente_sem_nome_nao_derruba_o_lote(self, cur):
         bruto = velasco()
         bruto["nome"] = "   "
