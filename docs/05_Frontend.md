@@ -626,3 +626,14 @@ Pedido dele: *"alterou, muda tudo"*; *"seja no menu lateral, seja Minha conta, s
 - `telas/operacional/ChecklistInterno.vue`: aba **Lista** (a que abre), com os estilos da Lista de OS (segundo bloco `<style scoped src="./os.css">`). `telas/operacional/OsFicha.vue`: a seção "Checklist do técnico" virou **Checklist interno** e lista os checklists do DataScope da OS. Detalhe em `06_Conteudo_das_Telas.md`, seção de 29/12. Cópias `.bak_2026-12-29_lista`. Publicações `2912d`, `2912e` (nasce em branco) e `2912f` (botão PDF).
 - Testes: `src/checklist_lista_2912.teste.js` (5); `operacional_1412.teste.js` segue com 36 (o nome da seção mudou no teste).
 - Visto por sonda no painel publicado, só leitura; falta o uso dele (M17).
+
+## 30/12/2026 — OS e Checklist interno ligados um ao outro (publicação `3012a`)
+
+Dele: *"linkar os itens de OS interno e checklist interno do movizap"*.
+
+- **Do checklist para a OS:** o número da OS virou caminho para a própria OS nos quatro lugares em que aparece no `ChecklistInterno.vue` (Lista, checklist do DataScope aberto, aba Respostas e resposta aberta). Só para quem tem a `OPE_1.1`; os outros veem o número como antes. Número só digitado, sem OS ligada, não vira caminho.
+- **`/operacional/os?os=17165`** abre aquela OS direto na aba "A OS" (`OrdemDeServico.vue`); só dígitos entram; sem `?os=` a tela abre na Lista, como antes.
+- **Da OS para os checklists:** na seção Checklist interno da ficha (`OsFicha.vue`), "Abrir na lista de checklists" leva a `/operacional/checklist?ver=17165`, que abre a Lista já filtrada por aquela OS, em qualquer data. Só para quem tem a `OPE_3.1`. O `?os=` do Checklist interno continua sendo o do checklist técnico.
+- **Testes:** `os_checklist_ligados_3012.teste.js` (7). O `operacional_1412.teste.js` simulava `?os=17251` em todas as telas; passou a ter o endereço por teste (`estado.query`) e a sessão simulada ganhou `codigosPermitidos`. Suíte do frontend: 168 arquivos, 1.981 testes.
+- **Prova no ar (8008, sonda `fpsl_interno/sonda/sonda_3012lig.cjs`, usuário efêmero):** na Lista o número 17165 é link; o clique abre a OS 17165 na aba "A OS"; da seção Checklist interno o caminho abre a Lista filtrada com 1 linha, da OS; no checklist aberto a OS também é link; sem `?os=` e com `?os=abc` a tela abre na Lista. Nenhum erro de página nem resposta 4xx.
+- Cópias `*.bak_2026-12-30_ligar`; build anterior em `dist_anterior_3012a`.

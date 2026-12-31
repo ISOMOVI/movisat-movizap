@@ -16,6 +16,8 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
+import { codigosPermitidos } from '../../estado/sessao.js'
+
 import { interno } from '../../api/fpslInterno.js'
 import AjudaDaTela from '../../componentes/AjudaDaTela.vue'
 import ChecklistPerguntas from './ChecklistPerguntas.vue'
@@ -41,6 +43,10 @@ const FL_VAZIO = { de: hojeLocal, ate: hojeLocal, os: '', placa: '', cliente: ''
 const buscouLista = ref(false)
 const avancadosLista = ref(false)
 const fl = reactive({ ...FL_VAZIO })
+/* 30/12 (dele: "linkar os itens de OS interno e checklist interno"): o número da OS vira o caminho para a própria OS
+   (`OPE_1.1`), para quem tem a tela; quem não tem vê só o número. */
+const veOS = computed(() => codigosPermitidos.value.has('OPE_1.1'))
+const ehNumeroDeOS = (v) => /^\d{1,7}$/.test(String(v == null ? '' : v))
 const lista = ref({ contagem: null, total: 0, itens: [], tipos: [], estados: [] })
 const RECORTES = [['', 'Todos', 'todos'], ['com_os', 'Com OS', 'com_os'], ['sem_os', 'Sem OS', 'sem_os'], ['interno', 'Interno', 'interno'], ['datascope', 'DataScope', 'datascope']]
 const COLUNAS_LISTA = [['id', 'Nº'], ['origem', 'Origem'], ['tipo', 'Tipo'], ['os', 'OS'], ['placa', 'Placa'], ['cliente', 'Cliente'], ['tecnico', 'Técnico'], ['enviado', 'Enviado'], ['arquivos', 'Arquivos'], ['estado', 'Estado']]
@@ -268,6 +274,9 @@ onMounted(async () => {
   if (rota.query.os) {
     form.numero_os = String(rota.query.os)
     await trocar('tecnico'); await carregarOS()
+  } else if (ehNumeroDeOS(rota.query.ver)) {
+    // 30/12: `?ver=17165` chega da ficha da OS e abre a Lista já com os checklists daquela OS, em qualquer data
+    await dominiosDaLista(); Object.assign(fl, FL_VAZIO, { de: '', ate: '', os: String(rota.query.ver) }); await buscarLista()
   } else dominiosDaLista()
 })
 </script>
@@ -342,7 +351,7 @@ onMounted(async () => {
               <td v-if="ve('id')">{{ x.id }}</td>
               <td v-if="ve('origem')"><span class="os__selo" :class="x.origem === 'interno' ? 'os__selo--ok' : 'os__selo--azul'">{{ rotuloDaOrigem(x) }}</span></td>
               <td v-if="ve('tipo')">{{ x.tipo || '—' }}</td>
-              <td v-if="ve('os')"><template v-if="x.numero_os">{{ x.numero_os }}</template><span v-else-if="x.os_digitada" class="os__fraco">{{ x.os_digitada }} (sem OS)</span><template v-else>—</template></td>
+              <td v-if="ve('os')"><template v-if="x.numero_os"><RouterLink v-if="veOS" :to="{ path: '/operacional/os', query: { os: x.numero_os } }" :title="'Abrir a OS ' + x.numero_os">{{ x.numero_os }}</RouterLink><template v-else>{{ x.numero_os }}</template></template><span v-else-if="x.os_digitada" class="os__fraco">{{ x.os_digitada }} (sem OS)</span><template v-else>—</template></td>
               <td v-if="ve('placa')">{{ x.placa || '—' }}</td>
               <td v-if="ve('cliente')">{{ x.cliente || '—' }}</td>
               <td v-if="ve('tecnico')">{{ x.tecnico || '—' }}</td>
@@ -368,7 +377,7 @@ onMounted(async () => {
         </div>
         <dl class="ope__dados">
           <dt>Origem</dt><dd>DataScope</dd>
-          <dt>OS</dt><dd>{{ abertaDs.numero_os || (abertaDs.os_digitada ? abertaDs.os_digitada + ' (sem OS com esse número)' : '—') }}</dd>
+          <dt>OS</dt><dd><RouterLink v-if="abertaDs.numero_os && veOS" :to="{ path: '/operacional/os', query: { os: abertaDs.numero_os } }" :title="'Abrir a OS ' + abertaDs.numero_os">{{ abertaDs.numero_os }}</RouterLink><template v-else>{{ abertaDs.numero_os || (abertaDs.os_digitada ? abertaDs.os_digitada + ' (sem OS com esse número)' : '—') }}</template></dd>
           <dt>Veículo</dt><dd>{{ abertaDs.placa || '—' }} · {{ abertaDs.cliente || '—' }}</dd>
           <dt>Técnico</dt><dd>{{ abertaDs.tecnico || '—' }}</dd>
           <dt>Envio</dt><dd>{{ dataHoraLocal(abertaDs.enviado_em) }}</dd>
@@ -397,7 +406,7 @@ onMounted(async () => {
           <thead><tr><th>Nº</th><th>OS</th><th>Veículo</th><th>Cliente</th><th>Técnico</th><th>Enviado</th><th>Arquivos</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             <tr v-for="r in respostas" :key="r.id">
-              <td>{{ r.id }}</td><td>{{ r.numero_os || '—' }}</td><td>{{ r.ident || '—' }}</td><td>{{ r.razao || '—' }}</td><td>{{ r.tecnico }}</td>
+              <td>{{ r.id }}</td><td><RouterLink v-if="veOS && ehNumeroDeOS(r.numero_os)" :to="{ path: '/operacional/os', query: { os: r.numero_os } }" :title="'Abrir a OS ' + r.numero_os">{{ r.numero_os }}</RouterLink><template v-else>{{ r.numero_os || '—' }}</template></td><td>{{ r.ident || '—' }}</td><td>{{ r.razao || '—' }}</td><td>{{ r.tecnico }}</td>
               <td>{{ quando(r.enviado_em) }}</td><td>{{ r.arquivos }}</td><td>{{ ROTULO_ESTADO[r.estado] }}</td>
               <td><button type="button" class="botao botao--contorno botao--pequeno" @click="abrir(r.id)">Abrir</button></td>
             </tr>
@@ -412,7 +421,7 @@ onMounted(async () => {
           <button type="button" class="botao botao--contorno botao--pequeno" @click="aberta = null">Fechar</button>
         </div>
         <dl class="ope__dados">
-          <dt>OS</dt><dd>{{ aberta.resposta.numero_os || '—' }}</dd>
+          <dt>OS</dt><dd><RouterLink v-if="veOS && ehNumeroDeOS(aberta.resposta.numero_os)" :to="{ path: '/operacional/os', query: { os: aberta.resposta.numero_os } }" :title="'Abrir a OS ' + aberta.resposta.numero_os">{{ aberta.resposta.numero_os }}</RouterLink><template v-else>{{ aberta.resposta.numero_os || '—' }}</template></dd>
           <dt>Veículo</dt><dd>{{ aberta.resposta.ident || '—' }} · {{ aberta.resposta.razao || '—' }}</dd>
           <dt>Técnico</dt><dd>{{ aberta.resposta.tecnico }}</dd>
           <dt>Início</dt><dd>{{ quando(aberta.resposta.iniciado_em) }}</dd>

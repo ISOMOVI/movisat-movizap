@@ -15,6 +15,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { codigosPermitidos } from '../../estado/sessao.js'
+
 import { api } from '../../api/cliente.js'
 import { interno } from '../../api/fpslInterno.js'
 import OsImpressa from './OsImpressa.vue'
@@ -37,6 +39,8 @@ const aberta = reactive({ cab: true, cliente: true, veiculo: true, itens: true, 
 const erro = ref(''); const aviso = ref(''); const ocupado = ref(false)
 
 const nova = computed(() => props.numero === 'nova' || !props.numero)
+/* 30/12 (dele: "linkar os itens de OS interno e checklist interno"): da OS para a lista de checklists dela (`OPE_3.1`). */
+const veChecklist = computed(() => codigosPermitidos.value.has('OPE_3.1'))
 const os = computed(() => (ficha.value ? ficha.value.os : null))
 /* 🔵 Dele, 14/12: "não há campo de técnico na OS" -- a Nova OS só mostrava Cabeçalho, Cliente e Veículo.
    Itens, Técnicos (o agendamento) e Equipamentos existem desde a OS em branco: ficam aqui até o Salvar,
@@ -573,6 +577,7 @@ const resumo = computed(() => {
             </table>
           </article>
           <p v-if="!ficha.checklists.length && !(ficha.checklists_datascope || []).length" class="os__fraco os__nota">Nenhuma resposta recebida para esta OS.</p>
+          <p v-else-if="veChecklist" class="os__nota"><RouterLink :to="{ path: '/operacional/checklist', query: { ver: props.numero } }">Abrir na lista de checklists</RouterLink></p>
         </div>
       </details>
 

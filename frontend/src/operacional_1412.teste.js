@@ -21,7 +21,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const estado = vi.hoisted(() => ({ gets: [], posts: [], envios: [], api: [], rotas: [], falhar: '', status: 1, link: null, checklists: [], telefone: '+5519999990000' }))
+const estado = vi.hoisted(() => ({ gets: [], posts: [], envios: [], api: [], rotas: [], falhar: '', status: 1, link: null, checklists: [], telefone: '+5519999990000', query: {} }))
 const NOMES = { 1: 'Agendado', 2: 'Nova', 4: 'Finalizado', 18: 'Excluído' }
 const OS = () => ({ numero: 17251, origem: 'termo', termo: 8990, tipo_id: 1784, tipo: 'Ordem de Serviço', problema_id: 7502, problema: 'INSTALAÇÃO', prioridade_id: 382, prioridade: 'Normal',
   situacao_id: 890, situacao: 'Agendar serviço', status_codigo: estado.status, status: NOMES[estado.status], prazo: estado.status === 4 ? 'finalizada' : 'no_prazo',
@@ -112,8 +112,11 @@ vi.mock('./api/cliente.js', () => ({ api: { post: (rota, corpo) => {
   return Promise.resolve({ ok: true, destino: corpo.por === 'whatsapp' ? '+5518999990000' : 'contato@exemplo.test' })
 } } }))
 /* 28/12: o Hub desenha as abas por `AbasDoHub`, que pergunta à sessão se a pessoa alcança o Hub. */
-vi.mock('./estado/sessao.js', () => ({ sessao: { telas: [{ codigo: 'OPE_2.1' }] } }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: { os: '17251' } }), useRouter: () => ({ push: (x) => estado.rotas.push(x) }) }))
+/* 30/12: a OS e o Checklist interno perguntam à sessão se a pessoa alcança a outra tela, para ligar uma à outra. */
+vi.mock('./estado/sessao.js', () => ({ sessao: { telas: [{ codigo: 'OPE_2.1' }] }, codigosPermitidos: { value: new Set(['OPE_1.1', 'OPE_3.1']) } }))
+/* 30/12: a Ordem de serviço passou a abrir a OS pedida em ?os=; o endereço de cada teste vem de estado.query
+   (vazio por padrão; o Checklist interno liga ?os=17251 no seu bloco). */
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: estado.query }), useRouter: () => ({ push: (x) => estado.rotas.push(x) }) }))
 
 import OrdemDeServico from './telas/operacional/OrdemDeServico.vue'
 import HubTecnicos from './telas/operacional/HubTecnicos.vue'
@@ -140,6 +143,7 @@ async function abrirFicha() {
 }
 
 beforeEach(() => {
+  estado.query = {}
   estado.gets.length = 0; estado.posts.length = 0; estado.envios.length = 0; estado.api.length = 0; estado.rotas.length = 0; estado.link = null; estado.checklists = []; estado.telefone = '+5519999990000'
   estado.falhar = ''; estado.status = 1; document.body.innerHTML = ''; localStorage.clear()
 })
@@ -538,6 +542,7 @@ describe('OPE_2.1 — Hub Técnicos', () => {
 })
 
 describe('OPE_3.1 — Checklist interno', () => {
+  beforeEach(() => { estado.query = { os: '17251' } })
   it('abre pela OS: carrega placa, cliente e técnico responsável, e mostra as etapas do modelo', async () => {
     const w = await montar(ChecklistInterno)
     for (const r of ['Checklist interno', 'Respostas', 'Checklist técnico', 'Perguntas', 'Tipo de checklist', 'Nº da OS', 'Carregar OS', 'Veículo', 'Cliente', 'Técnico',
@@ -551,6 +556,7 @@ describe('OPE_3.1 — Checklist interno', () => {
 })
 
 describe('OPE_3.1 — aba Perguntas: grade dos checklists por TIPO de OS, novo tipo e edição de uma pergunta por vez', () => {
+  beforeEach(() => { estado.query = { os: '17251' } })
   async function naAba() {
     const w = await montar(ChecklistInterno)
     await botao(w, 'Perguntas').trigger('click'); await flushPromises()
