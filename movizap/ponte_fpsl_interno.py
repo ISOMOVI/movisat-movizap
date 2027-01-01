@@ -45,6 +45,10 @@ SO_DO_HUB = ("os/por-tecnico", "os")
 def conferir(usuario: dict, caminho: str, metodo: str = "GET") -> None:
     if not caminho.strip("/") or ".." in caminho:
         raise CaminhoInvalido(caminho)
+    # 🆕 31/12: o pagamento dos técnicos passou a existir também no FPSL interno (desligado). Esta passagem é do
+    # Operacional e NÃO leva a ele: 404, para qualquer pessoa. O FPSL interno também recusa (falta o cabeçalho da ponte).
+    if caminho.strip("/").lower().split("/")[0] == "pagamento":
+        raise CaminhoInvalido(caminho)
     tem = [t for t in TELAS if registro_telas.pode_acessar(usuario, t)]
     if not tem:
         raise SemTela(caminho)

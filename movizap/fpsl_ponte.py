@@ -279,6 +279,8 @@ FRASE_DA_CAUSA = {
 CAUSAS_QUE_NAO_SE_RETENTA = frozenset({
     "recusa_do_erp", "conflito_de_situacao", "vinculo_nao_e_nosso",
     "escrita_sem_resposta", "os_nao_encontrada",
+    # 31/12: as da escrita feita na OS interna (`_postar_na_interna`). `interna_fora_do_ar` fica de fora: nada saiu, pode repetir.
+    "interna_sem_resposta", "os_fora_da_interna", "interna_recusou",
 })
 
 
@@ -349,6 +351,8 @@ def agendar_tecnico(*, numero_os: int, inicio, fim=None,
     if fim is not None:
         corpo["fim"] = fim.isoformat() if hasattr(fim, "isoformat") else fim
     try:
+        if _escrita_na_interna("agendar"):
+            return _postar_na_interna("agendar", corpo)
         return _depois_de_gravar(_postar("/api/os/agendar-tecnico", corpo), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "numero_os": int(numero_os), "motivo": str(e)}
@@ -366,13 +370,12 @@ def cancelar_agendamento(*, numero_os: int, agendamento_id: int,
     dizer se a linha é nossa. Omitir viraria `False` do outro lado, que é
     recusa -- e é a recusa certa, porque quem não sabe não apaga.
     """
+    corpo = {"numero_os": int(numero_os), "agendamento_id": int(agendamento_id),
+             "vinculo_id": int(vinculo_id), "vinculo_criado": bool(vinculo_criado)}
     try:
-        return _depois_de_gravar(_postar("/api/os/cancelar-agendamento", {
-            "numero_os": int(numero_os),
-            "agendamento_id": int(agendamento_id),
-            "vinculo_id": int(vinculo_id),
-            "vinculo_criado": bool(vinculo_criado),
-        }), numero_os)
+        if _escrita_na_interna("cancelar"):
+            return _postar_na_interna("cancelar", corpo)
+        return _depois_de_gravar(_postar("/api/os/cancelar-agendamento", corpo), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "apagou": False, "numero_os": int(numero_os),
                 "motivo": str(e)}
@@ -408,6 +411,8 @@ def reagendar_tecnico(*, numero_os: int, inicio, fim=None,
     if fim is not None:
         corpo["fim"] = fim.isoformat() if hasattr(fim, "isoformat") else fim
     try:
+        if _escrita_na_interna("reagendar"):
+            return _postar_na_interna("reagendar", corpo)
         return _depois_de_gravar(_postar("/api/os/reagendar-tecnico", corpo), numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "reagendou": False, "apagou_o_antigo": False,
@@ -451,6 +456,8 @@ def gravar_endereco_da_os(numero_os: int, endereco: dict,
     corpo = {"numero_os": int(numero_os), "conferir": bool(conferir)}
     corpo.update({c: endereco.get(c) for c in CAMPOS_DE_ENDERECO})
     try:
+        if _escrita_na_interna("endereco"):
+            return _postar_na_interna("endereco", corpo)
         resposta = _postar("/api/os/endereco", corpo)
         return resposta if conferir else _depois_de_gravar(resposta, numero_os)
     except FpslIndisponivel as e:
@@ -701,6 +708,73 @@ def _depois_de_gravar(resposta, numero_os=None):
     return resposta
 
 
+# 🆕 31/12/2026 — AS ESCRITAS DA OS TAMBÉM EXISTEM NA OS INTERNA, CONSTRUÍDAS E DESLIGADAS (dele: "pode começar pelas 8
+# escritas"; "deixe-os demais desligados pois quando precisarmos ja temos pronto para migrar"). Um interruptor POR
+# ESCRITA: `config.os_escrita_<nome>` = 'interna' manda aquela escrita para o FPSL interno (`/api/ponte-os/<nome>`), com
+# o MESMO corpo; a resposta volta com as mesmas chaves. Ausente ou outro valor: Harmonit, pelo FPSL atual, como sempre.
+# 🚨 SEM VOLTA AUTOMÁTICA: escrita que falha na interna NÃO é refeita no Harmonit -- gravaria em dois lugares.
+# 🚨 Escrita feita na interna NÃO pede "espelho na hora": não há o que trazer do Harmonit, e o espelho de 30 min não
+# desfaz o campo (o FPSL interno marca o campo como "daqui" naquela OS).
+# Prontas: situação, prioridade, endereço, valores de serviço e a agenda do técnico (agendar, cancelar, reagendar).
+# Falta só criar OS, que entra aqui quando a rota dela existir do outro lado.
+# 🚨 AS TRÊS DA AGENDA LIGAM JUNTAS: o número do compromisso que o `agendar` devolve é o que o `cancelar` e o `reagendar`
+# recebem depois. Compromisso criado na interna não existe no Harmonit, e o de lá a interna acha pelo número de lá.
+# 🚨 `os_escrita_valores` só depois de `pagamento_fonte` = 'interna': a trava "OS em lote não muda de valor" olha o
+# pagamento do banco de quem grava, e antes disso o lote mora no FPSL atual.
+ROTAS_DE_ESCRITA_NA_INTERNA = {"situacao": "/api/ponte-os/situacao", "prioridade": "/api/ponte-os/prioridade",
+                               "endereco": "/api/ponte-os/endereco", "valores": "/api/ponte-os/valores-de-servico",
+                               "agendar": "/api/ponte-os/agendar-tecnico", "cancelar": "/api/ponte-os/cancelar-agendamento",
+                               "reagendar": "/api/ponte-os/reagendar-tecnico"}
+ESCRITAS_DA_AGENDA = ("agendar", "cancelar", "reagendar")
+CHAVE_DE_ESCRITA = "os_escrita_"          # + o nome da escrita
+
+
+def _escrita_na_interna(nome: str) -> bool:
+    # 🚨 Dentro de teste NUNCA: os testes trocam `_postar` por um duplo.
+    if nome not in ROTAS_DE_ESCRITA_NA_INTERNA or "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    # as três da agenda têm UM interruptor só (`os_escrita_agenda`): ligar uma sem as outras deixaria compromisso órfão
+    chave = "agenda" if nome in ESCRITAS_DA_AGENDA else nome
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_DE_ESCRITA + chave,))
+    except Exception:  # noqa: BLE001 -- o interruptor nunca derruba a escrita
+        return False
+    return bool(linha) and str(linha["valor"]).strip().lower() == "interna"
+
+
+def _recusa_da_interna(texto: str, causa: str, incerto: bool = False) -> FpslIndisponivel:
+    erro = FpslIndisponivel(texto)
+    erro.causa = causa
+    erro.incerto = incerto
+    return erro
+
+
+def _postar_na_interna(nome: str, corpo: dict) -> dict:
+    """A escrita `nome` na OS interna. Estoura `FpslIndisponivel` com `causa` própria: a frase da tela não pode dizer
+    "o Harmonit não respondeu" de uma escrita que nem foi ao Harmonit (`M12`)."""
+    from . import ponte_fpsl_interno
+    try:
+        r = httpx.post(ponte_fpsl_interno.BASE + ROTAS_DE_ESCRITA_NA_INTERNA[nome], json=corpo,
+                       headers={"X-Interno-Key": ponte_fpsl_interno._chave(), "X-Ponte-Os": "1"}, timeout=20.0)
+    except httpx.TimeoutException:
+        raise _recusa_da_interna("a OS interna não respondeu no tempo: não se sabe se gravou. Recarregue antes de tentar de novo",
+                                 "interna_sem_resposta", incerto=True) from None
+    except (httpx.HTTPError, OSError):
+        raise _recusa_da_interna("não foi possível falar com a OS interna. Nada foi escrito", "interna_fora_do_ar") from None
+    if r.status_code == 404:
+        raise _recusa_da_interna(f"a OS {corpo.get('numero_os')} não está na OS interna. Nada foi escrito", "os_fora_da_interna")
+    if r.status_code >= 400:
+        try:
+            detalhe = str(r.json().get("detail") or "")[:300]
+        except Exception:  # noqa: BLE001
+            detalhe = ""
+        raise _recusa_da_interna(f"a OS interna recusou ({r.status_code}){': ' + detalhe if detalhe else ''}. Nada foi escrito", "interna_recusou")
+    try:
+        return r.json()
+    except ValueError:
+        raise _recusa_da_interna("a OS interna respondeu algo que não é JSON: não se sabe se gravou", "interna_sem_resposta", incerto=True) from None
+
+
 def gravar_situacao_da_os(numero_os: int, situacao_id: int,
                           situacao_esperada: int | None = None,
                           conferir_antes: bool = True) -> dict:
@@ -725,9 +799,10 @@ def gravar_situacao_da_os(numero_os: int, situacao_id: int,
         "situacao_esperada": situacao_esperada,
         "conferir_antes": bool(conferir_antes),
     }
+    na_interna = _escrita_na_interna("situacao")
     try:
-        resposta = _postar("/api/os/situacao", corpo)
-        if resposta.get("ok"):
+        resposta = _postar_na_interna("situacao", corpo) if na_interna else _postar("/api/os/situacao", corpo)
+        if resposta.get("ok") and not na_interna:
             espelhar_na_hora(numero_os)
         # 🔵 Pendência dele, 18/11: a tela recebe a FRASE, não o diagnóstico.
         # ⚠️ O cru fica em `motivo`, intocado: a frase é um acréscimo, nunca
@@ -742,7 +817,7 @@ def gravar_situacao_da_os(numero_os: int, situacao_id: int,
         # ter chegado e a resposta ter se perdido. Depois de 18/11 ele passou a
         # ser raro -- o orçamento de 18s/60s existe para a rota desistir antes
         # de nós --, mas raro não é nunca, e quem resolve é a auditoria.
-        causa = "escrita_sem_resposta" if incerto else "leitura_falhou"
+        causa = getattr(e, "causa", None) or ("escrita_sem_resposta" if incerto else "leitura_falhou")
         resposta = {"ok": False, "gravou": None if incerto else False,
                     "incerto": incerto, "numero_os": int(numero_os),
                     "para": int(situacao_id), "causa": causa,
@@ -777,6 +852,8 @@ def gravar_prioridade_da_os(numero_os: int, prioridade_id: int,
              "prioridade_esperada": prioridade_esperada,
              "conferir_antes": True}
     try:
+        if _escrita_na_interna("prioridade"):
+            return _postar_na_interna("prioridade", corpo)
         return _depois_de_gravar(_postar("/api/os/prioridade", corpo), numero_os)
     except FpslIndisponivel as e:
         incerto = bool(getattr(e, "incerto", False))
@@ -802,9 +879,54 @@ def gravar_prioridade_da_os(numero_os: int, prioridade_id: int,
 # disser quais OS estão lá -- é o conserto do funil de 11/11 (70 → 16 → 8 OS).
 
 
+# 🆕 31/12/2026 — o Serviço dos Técnicos também existe no FPSL INTERNO (o mesmo código, lendo a OS interna), construído
+# e DESLIGADO (dele: "deixe-os demais desligados pois quando precisarmos ja temos pronto para migrar"). Com
+# `config.pagamento_fonte` = 'interna', TODAS as chamadas do pagamento vão para lá; ausente ou outro valor, FPSL atual.
+# 🚨 SEM VOLTA AUTOMÁTICA, ao contrário das leituras da OS: o pagamento tem ESTADO (artefatos, lotes, eventos). Se a
+# interna falhar e a chamada caísse no FPSL atual, um "preparar" gravaria num lado e o quadro leria do outro. Falha da
+# interna é falha: a tela diz que não conseguiu.
+# 🚨 Virar a chave NÃO é só o UPDATE: antes, levar o estado (`~/fpsl_interno/deploy/levar_pagamento_para_o_interno.py`).
+CHAVE_PAGAMENTO_FONTE = "pagamento_fonte"
+
+
+def _pagamento_da_interna() -> bool:
+    # 🚨 Dentro de teste NUNCA: os testes trocam `_pedir` e `_postar` por duplos.
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    try:
+        linha = banco.um("SELECT valor FROM config WHERE chave = %s", (CHAVE_PAGAMENTO_FONTE,))
+    except Exception:  # noqa: BLE001 -- o interruptor nunca derruba a tela
+        return False
+    return bool(linha) and str(linha["valor"]).strip().lower() == "interna"
+
+
+def _pagamento_na_interna(metodo: str, caminho: str, dados: dict | None) -> dict:
+    """Uma chamada ao pagamento do FPSL interno. Estoura `FpslIndisponivel`, com as mesmas frases da ponte."""
+    from . import ponte_fpsl_interno
+    try:
+        r = httpx.request(
+            metodo, ponte_fpsl_interno.BASE + "/api/pagamento" + caminho,
+            params=(dados or None) if metodo == "GET" else None,
+            json=(dados or {}) if metodo != "GET" else None,
+            # 🚨 `X-Ponte-Pagamento`: sem ele o FPSL interno responde 404. A passagem genérica
+            # (`/api/fpsl-interno/...`) não o manda, e por isso quem tem tela do Operacional não alcança o pagamento.
+            headers={"X-Interno-Key": ponte_fpsl_interno._chave(), "X-Ponte-Pagamento": "1"},
+            timeout=60.0)
+    except (httpx.HTTPError, OSError):
+        raise FpslIndisponivel("não foi possível falar com o FPSL interno (pagamento)") from None
+    if r.status_code >= 400:
+        raise FpslIndisponivel(f"o FPSL interno respondeu {r.status_code}")
+    try:
+        return r.json()
+    except ValueError:
+        raise FpslIndisponivel("o FPSL interno respondeu algo que não é JSON") from None
+
+
 def _pagamento(caminho: str, corpo: dict) -> dict:
     """Uma chamada à ponte de pagamento. 🚨 Recusa é resposta, não exceção."""
     try:
+        if _pagamento_da_interna():
+            return _pagamento_na_interna("POST", caminho, corpo)
         return _postar("/api/pagamento" + caminho, corpo)
     except FpslIndisponivel as e:
         return {"ok": False, "motivo": str(e)}
@@ -916,11 +1038,13 @@ def gravar_valores_de_servico(numero_os: int, pagamento: float, km: float, *,
     que o orçamento diz (em REAIS). Lá a rota altera só linha `cobrar: false`,
     nunca remove, é tudo ou nada, relê para provar, e recusa OS que já entrou
     em lote. 🚨 Devolve `{"ok": False, "motivo"}` em vez de estourar."""
+    corpo = {"numero_os": int(numero_os), "pagamento": round(float(pagamento), 2),
+             "km": round(float(km), 2), "por": por, "detalhe": detalhe,
+             "conferir": bool(conferir)}
     try:
-        resposta = _postar("/api/os/valores-de-servico", {
-            "numero_os": int(numero_os), "pagamento": round(float(pagamento), 2),
-            "km": round(float(km), 2), "por": por, "detalhe": detalhe,
-            "conferir": bool(conferir)})
+        if _escrita_na_interna("valores"):
+            return _postar_na_interna("valores", corpo)
+        resposta = _postar("/api/os/valores-de-servico", corpo)
         return resposta if conferir else _depois_de_gravar(resposta, numero_os)
     except FpslIndisponivel as e:
         return {"ok": False, "gravou": False, "numero_os": int(numero_os),
@@ -929,6 +1053,8 @@ def gravar_valores_de_servico(numero_os: int, pagamento: float, km: float, *,
 
 def _pagamento_get(caminho: str, params: dict | None = None) -> dict:
     try:
+        if _pagamento_da_interna():
+            return _pagamento_na_interna("GET", caminho, params or {})
         return _pedir("/api/pagamento" + caminho, params or {})
     except FpslIndisponivel:
         # 🚨 QUADRO VAZIO NUNCA: a tela diz que não conseguiu ler, como o

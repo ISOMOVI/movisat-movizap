@@ -80,6 +80,13 @@
 .os__dialogo-rodape { display: flex; justify-content: flex-end; gap: var(--e-2); padding: var(--e-3) var(--e-4); border-top: var(--borda-fina) solid var(--borda); background: var(--superficie-2); border-radius: 0 0 var(--r-md) var(--r-md); }
 .os__ciencia { display: flex; align-items: center; gap: var(--e-2); margin-top: var(--e-4); font-weight: var(--peso-forte); cursor: pointer; }
 .os__ciencia-nota { margin: var(--e-1) 0 0 26px; font-size: var(--txt-sm); color: var(--texto-fraco); }
+/* 31/12: a pergunta da WESO na oficina e a caixa com a resposta */
+.os__weso-linha { margin: 0 0 var(--e-1); }
+.os__weso-linha b { color: var(--texto-fraco); font-weight: var(--peso-forte); margin-right: var(--e-1); }
+.os__weso-nota { margin: var(--e-3) 0 0; font-size: var(--txt-sm); color: var(--texto-fraco); }
+.os__weso-frase { margin: 0 0 var(--e-3); font-weight: var(--peso-forte); }
+.os__weso-frase--erro { color: var(--erro-texto); }
+.os__weso-rodape { flex-wrap: wrap; }
 
 /* ---- a OS impressa: papel, sempre preto no branco ---- */
 .os__papel { background: #fff; color: #000; max-width: 780px; margin: 0 auto; padding: 30px 38px; border: var(--borda-fina) solid var(--borda-forte); font: 12.5px/1.45 Arial, Helvetica, sans-serif; }

@@ -637,3 +637,16 @@ Dele: *"linkar os itens de OS interno e checklist interno do movizap"*.
 - **Testes:** `os_checklist_ligados_3012.teste.js` (7). O `operacional_1412.teste.js` simulava `?os=17251` em todas as telas; passou a ter o endereço por teste (`estado.query`) e a sessão simulada ganhou `codigosPermitidos`. Suíte do frontend: 168 arquivos, 1.981 testes.
 - **Prova no ar (8008, sonda `fpsl_interno/sonda/sonda_3012lig.cjs`, usuário efêmero):** na Lista o número 17165 é link; o clique abre a OS 17165 na aba "A OS"; da seção Checklist interno o caminho abre a Lista filtrada com 1 linha, da OS; no checklist aberto a OS também é link; sem `?os=` e com `?os=abc` a tela abre na Lista. Nenhum erro de página nem resposta 4xx.
 - Cópias `*.bak_2026-12-30_ligar`; build anterior em `dist_anterior_3012a`.
+
+## 31/12/2026 — a pergunta da WESO na oficina da OS (publicação `3112a`)
+
+Dele: *"pode ligar o desligado da weso pela oficina da OS interna somente, mas com a caixa de pergunta tbm ao confirmar, bem como caixa em caso de erro e etc"*.
+
+- **`OsFicha.vue`, seção Equipamentos (oficina):** o botão Desinstalar abre a caixa "Desativar este rastreador na WESO?" com placa, número de série e cliente. Botões: Cancelar (não faz nada), "Não, só desinstalar" e "Sim, desativar". Com a pergunta desligada no FPSL interno (`weso_ligada` falso na ficha) o Desinstalar age direto, como antes.
+- **O Sim abre sempre a caixa de resposta** (`role="alertdialog"`): desativado, já estava desativado, ou erro com a frase que o FPSL interno devolveu. No erro há "Tentar de novo", que volta à pergunta sem desinstalar de novo. Nada tenta sozinho.
+- **Na linha do equipamento:** selo `WESO: ...` com a última resposta (a frase fica no `title`) e, enquanto não estiver desativado, o botão "Desativar na WESO". Linha desinstalada sem pergunta respondida (OS antiga) não ganha botão.
+- **Ordem dos pedidos:** `os/N/equipamento/E/desinstalar` e, só se ele passar, `os/N/equipamento/E/weso` com `{resposta: 'sim' | 'nao'}`.
+- **Estilo:** classes `os__weso-*` no `os.css`.
+- **Testes:** `os_weso_3112.teste.js` (11, montando a ficha e clicando; 9 de 9 defeitos plantados acusados). Suíte do frontend 1.992 de 1.992.
+- **Prova no ar (8008, sonda `fpsl_interno/sonda/sonda_3112weso.cjs`, usuário efêmero):** 14 de 14; os pedidos de escrita foram interceptados pela sonda e nada foi gravado na OS 17253. Falta o uso dele ou da operação (M17).
+- Cópias `OsFicha.vue.bak_2026-12-31_weso` e `os.css.bak_2026-12-31_weso`; build anterior em `dist_anterior_3112a`.

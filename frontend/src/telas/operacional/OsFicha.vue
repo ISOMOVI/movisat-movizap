@@ -197,6 +197,43 @@ async function trocarEquipamento(e) {
 }
 const gestoEquipamento = (e, gesto) => agir(async () => { await interno.post(`os/${props.numero}/equipamento/${e.id}/${gesto}`, {}); await recarregar() })
 
+/* 🆕 31/12/2026 — dele: "pode ligar o desligado da weso pela oficina da OS interna somente, mas com a caixa de pergunta
+   tbm ao confirmar, bem como caixa em caso de erro". Regra dele de 29/12: pergunta com Sim ou Não ao tirar o equipamento
+   da oficina; UMA tentativa; "se der erro, deve devolver operador e fim" -- nada tenta de novo sozinho.
+   Desinstalar abre a PERGUNTA; o Sim devolve sempre uma CAIXA com o que a WESO respondeu (feito, já estava ou erro).
+   Quem decide e fala com a WESO é o FPSL interno (`weso_desativar.py`); aqui só se pergunta e se mostra a resposta. */
+const WESO_FEITO = ['desativado', 'ja_desativado']
+const WESO_ROTULO = { desativado: 'desativado', ja_desativado: 'já estava desativado', nao: 'não desativar', nao_confirmado: 'conferir', desligado: 'desligada' }
+const WESO_TITULO = { desativado: 'Rastreador desativado na WESO', ja_desativado: 'Já estava desativado na WESO', nao_confirmado: 'Não deu para confirmar na WESO' }
+const weso = reactive({ pergunta: null, desinstalar: false, resultado: null })
+const wesoLigada = computed(() => !!(ficha.value && ficha.value.weso_ligada))
+const rotuloWeso = (w) => 'WESO: ' + (WESO_ROTULO[w.resultado] || 'não desativou')
+const classeWeso = (w) => (WESO_FEITO.includes(w.resultado) ? 'os__selo--ok' : w.resultado === 'nao' ? '' : 'os__selo--erro')
+const podeTentarWeso = (e) => wesoLigada.value && e.status === 'desinstalado' && !!e.weso && !WESO_FEITO.includes(e.weso.resultado)
+function pedirDesinstalar(e) {
+  if (!wesoLigada.value) return gestoEquipamento(e, 'desinstalar')
+  limparAvisos(); Object.assign(weso, { pergunta: e, desinstalar: true, resultado: null })
+}
+function perguntarWeso(e) { limparAvisos(); Object.assign(weso, { pergunta: e, desinstalar: false, resultado: null }) }
+async function responderWeso(resposta) {
+  const e = weso.pergunta; const desinstalar = weso.desinstalar
+  weso.pergunta = null
+  limparAvisos(); ocupado.value = true
+  try {
+    if (desinstalar) {
+      try { await interno.post(`os/${props.numero}/equipamento/${e.id}/desinstalar`, {}) } catch (x) { erro.value = txt(x); return }   // não desinstalou: nada vai à WESO
+    }
+    let r
+    try { r = await interno.post(`os/${props.numero}/equipamento/${e.id}/weso`, { resposta }) } catch (x) {
+      r = { resultado: 'erro', frase: (desinstalar ? 'O equipamento foi desinstalado na OS, mas a pergunta da WESO não foi concluída: ' : '') + txt(x) }
+    }
+    try { await recarregar() } catch (x) { erro.value = txt(x) }
+    if (resposta === 'sim') weso.resultado = { ...r, e }
+    else if (r.resultado === 'nao') aviso.value = desinstalar ? 'Equipamento desinstalado. Não desativado na WESO.' : 'Não desativado na WESO.'
+    else erro.value = r.frase
+  } finally { ocupado.value = false }
+}
+
 /* -------------------------------- Anexos -------------------------------- */
 const anexo = reactive({ tipo: 'Fotos', arquivo: null })
 async function anexar() {
@@ -483,7 +520,8 @@ const resumo = computed(() => {
             <tbody>
               <tr v-for="e in dados.equipamentos" :key="e.id">
                 <td class="os__mono">{{ e.id_aparelho }}</td><td>{{ e.placa || '—' }}</td><td>{{ e.veiculo || '—' }}</td><td class="os__nq">{{ dataHora(e.instalado_em) }}</td><td class="os__nq">{{ dataHora(e.registrado_em) }}</td>
-                <td><span class="os__selo" :class="{ 'os__selo--ok': e.status === 'instalado' }">{{ e.status }}</span></td><td>{{ e.contrato || '—' }}</td>
+                <td><span class="os__selo" :class="{ 'os__selo--ok': e.status === 'instalado' }">{{ e.status }}</span>
+                  <span v-if="e.weso" class="os__selo" :class="classeWeso(e.weso)" :title="e.weso.frase">{{ rotuloWeso(e.weso) }}</span></td><td>{{ e.contrato || '—' }}</td>
                 <td class="os__nq">
                   <button v-if="nova" type="button" class="botao botao--contorno botao--pequeno" @click="local.equipamentos = local.equipamentos.filter((x) => x !== e)">Tirar</button>
                   <template v-else-if="!travada && e.status !== 'trocado' && e.status !== 'desinstalado'">
@@ -495,9 +533,10 @@ const resumo = computed(() => {
                     <template v-else>
                       <button v-if="e.status === 'a instalar'" type="button" class="botao botao--contorno botao--pequeno" :disabled="ocupado" @click="gestoEquipamento(e, 'instalar')">Instalado</button>
                       <button type="button" class="botao botao--contorno botao--pequeno" @click="eq.trocando = e.id; eq.novo = ''">Trocar</button>
-                      <button type="button" class="botao botao--contorno botao--pequeno" :disabled="ocupado" @click="gestoEquipamento(e, 'desinstalar')">Desinstalar</button>
+                      <button type="button" class="botao botao--contorno botao--pequeno" :disabled="ocupado" @click="pedirDesinstalar(e)">Desinstalar</button>
                     </template>
                   </template>
+                  <button v-else-if="podeTentarWeso(e)" type="button" class="botao botao--contorno botao--pequeno" :disabled="ocupado" @click="perguntarWeso(e)">Desativar na WESO</button>
                 </td>
               </tr>
               <tr v-if="!dados.equipamentos.length"><td colspan="8" class="os__fraco">Nenhum equipamento.</td></tr>
@@ -656,6 +695,39 @@ const resumo = computed(() => {
         <div class="os__dialogo-rodape">
           <button type="button" class="botao botao--contorno" @click="dlg.qual = ''">Cancelar</button>
           <button type="button" class="botao botao--primario" :disabled="dlg.palavra.trim() !== (dlg.qual === 'reabrir' ? 'REABRIR' : 'EXCLUIR') || !dlg.motivo.trim()" @click="confirmarPalavra">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 31/12: a pergunta da WESO ao tirar o equipamento da oficina -->
+    <div v-if="weso.pergunta" class="os__fundo" role="dialog" aria-modal="true" aria-label="Desativar na WESO">
+      <div class="os__dialogo">
+        <h2>Desativar este rastreador na WESO?</h2>
+        <div class="os__dialogo-corpo">
+          <p class="os__weso-linha"><b>Placa</b> {{ weso.pergunta.placa || form.placa || '—' }}</p>
+          <p class="os__weso-linha"><b>Nº de série</b> <span class="os__mono">{{ weso.pergunta.id_aparelho }}</span></p>
+          <p class="os__weso-linha"><b>Cliente</b> {{ form.cliente_nome || '—' }}</p>
+          <p class="os__weso-nota">{{ weso.desinstalar ? 'O equipamento sai da oficina desta OS nas duas respostas.' : 'O equipamento já foi desinstalado nesta OS.' }} Com Sim, o rastreador volta ao estoque na WESO e o veículo para de transmitir.</p>
+        </div>
+        <div class="os__dialogo-rodape os__weso-rodape">
+          <button type="button" class="botao botao--contorno" @click="weso.pergunta = null">Cancelar</button>
+          <button type="button" class="botao botao--contorno" @click="responderWeso('nao')">{{ weso.desinstalar ? 'Não, só desinstalar' : 'Não' }}</button>
+          <button type="button" class="botao botao--primario" @click="responderWeso('sim')">Sim, desativar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 31/12: o que a WESO respondeu ao Sim -- feito, já estava ou erro. Nada tenta de novo sozinho. -->
+    <div v-if="weso.resultado" class="os__fundo" role="alertdialog" aria-modal="true" aria-label="Resposta da WESO">
+      <div class="os__dialogo">
+        <h2>{{ WESO_TITULO[weso.resultado.resultado] || 'A WESO não desativou o rastreador' }}</h2>
+        <div class="os__dialogo-corpo">
+          <p :class="WESO_FEITO.includes(weso.resultado.resultado) ? 'os__weso-frase' : 'os__weso-frase os__weso-frase--erro'">{{ weso.resultado.frase }}</p>
+          <p class="os__weso-linha"><b>Placa</b> {{ weso.resultado.e.placa || form.placa || '—' }} · <b>Nº de série</b> <span class="os__mono">{{ weso.resultado.e.id_aparelho }}</span></p>
+        </div>
+        <div class="os__dialogo-rodape">
+          <button v-if="weso.resultado.resultado === 'erro'" type="button" class="botao botao--contorno" :disabled="ocupado" @click="perguntarWeso(weso.resultado.e)">Tentar de novo</button>
+          <button type="button" class="botao botao--primario" @click="weso.resultado = null">Fechar</button>
         </div>
       </div>
     </div>
